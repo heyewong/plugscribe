@@ -1,0 +1,13 @@
+{
+  "source_dir": "/Volumes/录音笔/RECORD",
+  "output_dir": "~/Documents/PlugScribe",
+  "app_data_dir": "~/Library/Application Support/PlugScribe",
+  "model_path": "~/Models/ggml-large-v3-turbo.bin",
+  "language": "zh",
+  "whisper_cli": "whisper-cli",
+  "ffmpeg": "ffmpeg",
+  "scan_interval_seconds": 10,
+  "stable_window_seconds": 5,
+  "retry_backoff_seconds": 5,
+  "threads": 4
+}

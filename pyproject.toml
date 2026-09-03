@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plugscribe"
+version = "0.1.0"
+description = "Reliable local audio import and transcription pipeline for macOS"
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "PlugScribe" }]
+
+[project.scripts]
+plugscribe = "plugscribe.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["plugscribe*"]

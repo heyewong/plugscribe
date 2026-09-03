@@ -1,0 +1,350 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+import wave
+from pathlib import Path
+
+from plugscribe.config import Config
+from plugscribe.export import ExportError, Exporter
+from plugscribe.pipeline import Pipeline
+from plugscribe.transcription import WhisperCppTranscriber, transcript_from_engine_json
+
+
+class FakeTranscriber:
+    def __init__(self, *, speech: bool = True):
+        self.calls = 0
+        self.speech = speech
+
+    def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str):
+        self.calls += 1
+        if not self.speech:
+            return {
+                "schema_version": 1,
+                "task_id": task_id,
+                "content_hash": content_hash,
+                "source_filename": source_filename,
+                "text": "",
+                "segments": [],
+                "processing": {"engine": "fake", "model": "test", "language": "zh"},
+            }
+        return {
+            "schema_version": 1,
+            "task_id": task_id,
+            "content_hash": content_hash,
+            "source_filename": source_filename,
+            "text": "这是测试录音。",
+            "segments": [{"start": 1.2, "end": 3.4, "text": "这是测试录音。"}],
+            "processing": {"engine": "fake", "model": "test", "language": "zh"},
+        }
+
+
+class FailingOnceExporter:
+    def __init__(self, output_root: Path):
+        self.delegate = Exporter(output_root)
+        self.failed = False
+
+    def export(self, task, transcript):
+        if not self.failed:
+            self.failed = True
+            raise ExportError("测试导出失败")
+        return self.delegate.export(task, transcript)
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        self.source = root / "source"
+        self.output = root / "output"
+        self.app_data = root / "app-data"
+        self.source.mkdir()
+        self.config = Config(
+            source_dir=self.source,
+            output_dir=self.output,
+            app_data_dir=self.app_data,
+            model_path=root / "model.bin",
+            stable_window_seconds=0,
+            retry_backoff_seconds=0,
+            scan_interval_seconds=0.01,
+        )
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def make_pipeline(self, transcriber=None, exporter=None, copy_func=None):
+        return Pipeline(
+            self.config,
+            transcriber=transcriber or FakeTranscriber(),
+            exporter=exporter,
+            copy_func=copy_func,
+        )
+
+    def test_normal_import_exports_timestamped_markdown_and_exact_audio_copy(self):
+        source_file = self.source / "meeting.WAV"
+        source_bytes = b"fake wav bytes"
+        source_file.write_bytes(source_bytes)
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+
+        result = pipeline.scan_once()
+
+        self.assertEqual(result["actions"][0]["action"], "processed")
+        self.assertEqual(transcriber.calls, 1)
+        tasks = pipeline.db.list_tasks()
+        self.assertEqual(len(tasks), 1)
+        task = tasks[0]
+        output_dir = Path(task["output_dir"])
+        self.assertEqual((output_dir / "original.wav").read_bytes(), source_bytes)
+        self.assertTrue((output_dir / "transcript.json").is_file())
+        markdown = Path(task["markdown_path"]).read_text(encoding="utf-8")
+        self.assertIn("[00:00:01] 这是测试录音。", markdown)
+        self.assertIn("[original](original.wav)", markdown)
+        payload = json.loads((output_dir / "transcript.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["segments"][0]["start"], 1.2)
+
+    def test_same_content_is_deduplicated_but_sources_are_recorded(self):
+        first = self.source / "one.mp3"
+        second = self.source / "two.m4a"
+        first.write_bytes(b"same audio")
+        second.write_bytes(b"same audio")
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+
+        pipeline.scan_once()
+
+        self.assertEqual(len(pipeline.db.list_tasks()), 1)
+        self.assertEqual(transcriber.calls, 1)
+        with pipeline.db.connection() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM task_sources").fetchone()[0]
+        self.assertEqual(count, 2)
+
+    def test_macos_appledouble_audio_metadata_is_not_scanned(self):
+        (self.source / "._recording.mp3").write_bytes(b"not audio metadata")
+        real_audio = self.source / "recording.mp3"
+        real_audio.write_bytes(b"real audio")
+        pipeline = self.make_pipeline(FakeTranscriber())
+
+        result = pipeline.scan_once()
+
+        self.assertEqual(result["files_seen"], 1)
+        self.assertEqual(len(pipeline.db.list_tasks()), 1)
+
+    def test_single_file_scan_does_not_process_other_recordings(self):
+        first = self.source / "first.mp3"
+        second = self.source / "second.mp3"
+        first.write_bytes(b"first audio")
+        second.write_bytes(b"second audio")
+        pipeline = self.make_pipeline(FakeTranscriber())
+
+        result = pipeline.scan_once(first)
+
+        self.assertEqual(result["files_seen"], 1)
+        self.assertEqual(len(pipeline.db.list_tasks()), 1)
+        self.assertEqual(pipeline.db.list_tasks()[0]["original_filename"], "first.mp3")
+
+    def test_same_filename_with_different_content_is_not_deduplicated(self):
+        source_file = self.source / "recording.wav"
+        source_file.write_bytes(b"first")
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+        pipeline.scan_once()
+        source_file.write_bytes(b"second")
+
+        pipeline.scan_once()
+
+        self.assertEqual(len(pipeline.db.list_tasks()), 2)
+        self.assertEqual(transcriber.calls, 2)
+
+    def test_file_is_not_imported_until_stable_window_has_elapsed(self):
+        self.config = Config(
+            source_dir=self.source,
+            output_dir=self.output,
+            app_data_dir=self.app_data,
+            model_path=self.config.model_path,
+            stable_window_seconds=0.05,
+            retry_backoff_seconds=0,
+            scan_interval_seconds=0.01,
+        )
+        source_file = self.source / "growing.wav"
+        source_file.write_bytes(b"part one")
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+
+        first = pipeline.scan_once()
+        self.assertEqual(first["actions"][0]["action"], "waiting_stable")
+        self.assertEqual(transcriber.calls, 0)
+        time.sleep(0.07)
+        second = pipeline.scan_once()
+        self.assertEqual(second["actions"][0]["action"], "processed")
+
+    def test_interrupted_copy_can_retry_after_source_is_available(self):
+        source_file = self.source / "removed-during-copy.wav"
+        source_file.write_bytes(b"audio")
+        attempts = {"count": 0}
+
+        def copy_func(source, destination, expected_hash):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise IOError("设备在复制时断开")
+            from plugscribe.util import atomic_copy_verified
+
+            return atomic_copy_verified(source, destination, expected_hash)
+
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber, copy_func=copy_func)
+        first = pipeline.scan_once()
+        self.assertEqual(first["actions"][0]["action"], "failed")
+        self.assertEqual(pipeline.db.list_tasks()[0]["failed_stage"], "import")
+        self.assertFalse(list((self.app_data / "inbox").glob("*")))
+
+        second = pipeline.scan_once()
+        self.assertEqual(second["actions"][0]["action"], "retried")
+        self.assertEqual(transcriber.calls, 1)
+        self.assertEqual(pipeline.db.list_tasks()[0]["stage"], "completed")
+
+    def test_export_failure_keeps_result_and_retry_does_not_retranscribe(self):
+        source_file = self.source / "export-failure.wav"
+        source_file.write_bytes(b"audio")
+        transcriber = FakeTranscriber()
+        exporter = FailingOnceExporter(self.output)
+        pipeline = self.make_pipeline(transcriber, exporter=exporter)
+
+        pipeline.scan_once()
+        failed = pipeline.db.list_tasks()[0]
+        self.assertEqual(failed["failed_stage"], "export")
+        self.assertTrue(Path(failed["result_path"]).is_file())
+        self.assertEqual(transcriber.calls, 1)
+
+        pipeline.retry(failed["id"])
+
+        completed = pipeline.db.task_by_id(failed["id"])
+        self.assertEqual(completed["stage"], "completed")
+        self.assertEqual(transcriber.calls, 1)
+
+    def test_retry_never_overwrites_user_edited_markdown(self):
+        source_file = self.source / "edited.wav"
+        source_file.write_bytes(b"audio")
+        pipeline = self.make_pipeline(FakeTranscriber())
+        pipeline.scan_once()
+        task = pipeline.db.list_tasks()[0]
+        original_markdown = Path(task["markdown_path"])
+        original_markdown.write_text(original_markdown.read_text(encoding="utf-8") + "\n用户编辑保留。\n", encoding="utf-8")
+        pipeline.db.update_task(task["id"], stage="failed", status="failed", failed_stage="export", last_error="测试")
+
+        pipeline.retry(task["id"])
+
+        self.assertIn("用户编辑保留。", original_markdown.read_text(encoding="utf-8"))
+        self.assertNotEqual(pipeline.db.task_by_id(task["id"])["markdown_path"], str(original_markdown))
+
+    def test_silent_audio_is_marked_without_inventing_text(self):
+        source_file = self.source / "silence.m4a"
+        source_file.write_bytes(b"silence")
+        pipeline = self.make_pipeline(FakeTranscriber(speech=False))
+
+        pipeline.scan_once()
+
+        task = pipeline.db.list_tasks()[0]
+        self.assertEqual(task["stage"], "no_speech")
+        markdown = Path(task["markdown_path"]).read_text(encoding="utf-8")
+        self.assertIn("未识别到有效语音", markdown)
+        self.assertNotIn("这是测试录音", markdown)
+
+    def test_restart_recovers_atomic_import_before_database_commit(self):
+        source_file = self.source / "detached.wav"
+        source_file.write_bytes(b"audio already copied")
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+        metadata = {
+            "source_path": str(source_file.resolve()),
+            "source_device_id": "st_dev:test",
+            "source_size": source_file.stat().st_size,
+            "source_mtime_ns": source_file.stat().st_mtime_ns,
+            "source_mtime": "2026-09-03T00:00:00+08:00",
+        }
+        from plugscribe.util import file_hash, atomic_copy_verified
+
+        content_hash = file_hash(source_file)
+        values = pipeline._task_values(content_hash, metadata)
+        pipeline.db.create_task(values)
+        inbox_copy = pipeline.config.app_data_dir / "inbox" / f"{content_hash}.wav"
+        atomic_copy_verified(source_file, inbox_copy, content_hash)
+        source_file.unlink()
+
+        pipeline.recover()
+
+        task = pipeline.db.task_by_id(values["id"])
+        self.assertEqual(task["stage"], "completed")
+        self.assertEqual(transcriber.calls, 1)
+
+    def test_missing_source_directory_stays_in_waiting_state(self):
+        self.config = Config(
+            source_dir=self.source / "not-mounted",
+            output_dir=self.output,
+            app_data_dir=self.app_data,
+            model_path=self.config.model_path,
+            stable_window_seconds=0,
+            retry_backoff_seconds=0,
+            scan_interval_seconds=0.01,
+        )
+        pipeline = self.make_pipeline(FakeTranscriber())
+
+        result = pipeline.scan_once()
+
+        self.assertFalse(result["source_available"])
+        self.assertIn("等待设备", result["message"])
+        self.assertEqual(pipeline.db.list_tasks(), [])
+
+    def test_whisper_cpp_json_offsets_are_normalized_to_seconds(self):
+        transcript = transcript_from_engine_json(
+            {
+                "result": {"language": "zh"},
+                "transcription": [
+                    {"offsets": {"from": 500, "to": 2300}, "text": "你好"}
+                ],
+            },
+            language="auto",
+            engine="whisper.cpp",
+            model="test.bin",
+        )
+
+        self.assertEqual(transcript.segments[0].start, 0.5)
+        self.assertEqual(transcript.segments[0].end, 2.3)
+
+    def test_whisper_adapter_decodes_audio_and_normalizes_engine_output(self):
+        audio_file = self.source / "adapter.wav"
+        with wave.open(str(audio_file), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(16000)
+            handle.writeframes(b"\0\0" * 1600)
+        model = self.app_data / "model.bin"
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b"test model marker")
+        fake_whisper = self.app_data / "fake-whisper-cli"
+        fake_whisper.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, pathlib, sys\n"
+            "base = pathlib.Path(sys.argv[sys.argv.index('-of') + 1])\n"
+            "base.with_suffix('.json').write_text(json.dumps({'result': {'language': 'zh'}, 'transcription': [{'offsets': {'from': 500, 'to': 2300}, 'text': '你好'}]}), encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        fake_whisper.chmod(fake_whisper.stat().st_mode | 0o111)
+        transcriber = WhisperCppTranscriber(
+            str(fake_whisper), "ffmpeg", model, "zh", threads=1
+        )
+
+        result = transcriber.transcribe(
+            audio_file, task_id="task", content_hash="hash", source_filename=audio_file.name
+        )
+
+        self.assertEqual(result["text"], "你好")
+        self.assertEqual(result["segments"][0]["start"], 0.5)
+        self.assertEqual(result["processing"]["engine"], "whisper.cpp")
+
+
+if __name__ == "__main__":
+    unittest.main()
