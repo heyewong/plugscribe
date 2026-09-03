@@ -172,6 +172,12 @@ class Database:
                 (source_path, size, mtime_ns),
             ).fetchone()
 
+    def observation_for(self, source_path: str) -> sqlite3.Row | None:
+        with self.connection() as connection:
+            return connection.execute(
+                "SELECT * FROM source_observations WHERE source_path = ?", (source_path,)
+            ).fetchone()
+
     def create_task(self, values: dict[str, Any]) -> str:
         with self.connection() as connection:
             columns = ", ".join(values)

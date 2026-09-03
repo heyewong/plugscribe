@@ -246,6 +246,7 @@ python3 -m plugscribe scan --config config.json --file /path/to/audio.mp3 # 只�
 python3 -m plugscribe status --config config.json
 python3 -m plugscribe retry --config config.json                 # 重试全部失败任务
 python3 -m plugscribe retry --config config.json TASK_ID         # 重试一个任务
+python3 -m plugscribe ui --config config.json                    # 启动本地状态界面
 ```
 
 每条录音的结果目录类似：

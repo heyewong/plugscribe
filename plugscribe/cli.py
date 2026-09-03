@@ -8,6 +8,7 @@ from pathlib import Path
 from .config import Config, write_example
 from .lock import SingleInstanceLock
 from .pipeline import Pipeline
+from .ui import serve
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     retry = subparsers.add_parser("retry", help="重试失败任务")
     retry.add_argument("--config", required=True, type=Path)
     retry.add_argument("task_id", nargs="?", help="任务 ID；省略则重试全部失败任务")
+
+    ui = subparsers.add_parser("ui", help="启动本地状态界面")
+    ui.add_argument("--config", required=True, type=Path)
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", default=8765, type=int)
+    ui.add_argument("--open", action="store_true", help="启动后尝试打开浏览器")
     return parser
 
 
@@ -56,6 +63,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         pipeline = _pipeline(args.config)
+        if args.command == "ui":
+            serve(pipeline.config, host=args.host, port=args.port, open_browser=args.open)
+            return 0
         with SingleInstanceLock(pipeline.config.app_data_dir / "worker.lock"):
             if args.command == "run":
                 print(f"开始监视：{pipeline.config.source_dir}")

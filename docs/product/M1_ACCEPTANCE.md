@@ -30,7 +30,7 @@ M1 已提供单进程命令行工作进程：扫描来源目录、等待文件�
 ## 尚未验证项目
 
 - 已检测到真实 Sony ICD-PX470：以 USB 大容量存储（MSD）挂载，卷标为 `IC RECORDER`，另有 `REC_SDCARD` 卷。
-- 已确认真实录音目录为 `/Volumes/REC_SDCARD/PRIVATE/SONY/REC_FILE/FOLDER01`，其中发现 10 条 MP3 录音；本机内置 `REC_FILE/FOLDER01` 当前为空。
+- 已确认真实录音目录为 `/Volumes/REC_SDCARD/PRIVATE/SONY/REC_FILE/FOLDER01`，其中发现 9 条真实 MP3 录音和 2 个 macOS AppleDouble 元数据文件；本机内置 `REC_FILE/FOLDER01` 当前为空。
 - 已确认一条真实 MP3 可被 FFmpeg 识别并完成完整转录：双声道、44.1 kHz、时长约 58 分 54 秒，文件大小 84.8 MB。
 - 设备拔出时序和重连后的完整手动验收仍未完成。
 - 尚未确认目标设备是否存在专有编码或录音完成后仍继续写入的情况。
