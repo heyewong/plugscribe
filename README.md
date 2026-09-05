@@ -247,7 +247,10 @@ python3 -m plugscribe status --config config.json
 python3 -m plugscribe retry --config config.json                 # 重试全部失败任务
 python3 -m plugscribe retry --config config.json TASK_ID         # 重试一个任务
 python3 -m plugscribe ui --config config.json                    # 启动本地状态界面
+python3 -m plugscribe app --config config.json                   # M2 Beta：后台处理 + 操作界面单入口
 ```
+
+M2 Beta 推荐使用 `app` 单入口。首次使用时即使配置文件不存在，也会打开设置页；预检通过后才保存配置并启动后台 worker。之后 Dashboard 可以查看设备、来源文件、批次、转录中的任务和结果，并执行立即扫描、重试、打开 Markdown/输出目录、设置预检和登录时启动。浏览器关闭不会停止后台处理；应用本身按 Ctrl-C 退出。
 
 每条录音的结果目录类似：
 
@@ -280,22 +283,16 @@ python3 -m unittest discover -s tests -v
 - 完成初步竞品和开源项目调查
 - 形成 MVP 流程和安全清理原则
 - 完成 M1 本地目录原型、自动测试和验收记录
+- 完成 M2 Beta 单入口应用服务、设置预检、Dashboard 操作、批次记录和通知幂等基础能力
 
 当前尚未完成：
 
-- 真实录音笔接入验证
-- 真实中文样本与模型的识别质量、处理耗时记录
+- 菜单栏原生入口和更完整的 macOS 登录项运行态展示
+- 多轮真实设备插拔、转录质量和长时间常驻稳定性验收
 
 ## 下一步
 
-找一支实际的 USB 录音笔，验证以下四件事：
-
-1. 插入后是否被系统识别为可访问的磁盘或文件设备。
-2. 录音文件位于哪个目录。
-3. 文件格式、命名方式和时间信息是什么。
-4. 文件能否在转录成功后安全移动或删除。
-
-验证后记录设备兼容性与识别质量，再决定 M2 的后台启动、通知和状态入口。
+下一轮重点是做 Beta 的手动验收：插拔 Sony 录音笔，验证稳定窗口、批次通知、设备中途断开后的恢复、转录完成通知幂等、登录启动以及结果路径安全边界。原始录音删除/归档仍不在本阶段默认流程内。
 
 ## 名称
 

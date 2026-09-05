@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -190,6 +191,9 @@ class Pipeline:
             raise KeyError(f"找不到任务 {task_id}")
         if task["status"] == "succeeded" and task["stage"] in {"completed", "no_speech"}:
             return
+        started_at = task["started_at"] or now_iso()
+        self.db.update_task(task_id, started_at=started_at, completed_at=None, duration_seconds=None)
+        task = self.db.task_by_id(task_id)
         task = self._recover_import(task) or task
         if not task["imported_path"] or not Path(task["imported_path"]).is_file():
             self._fail(task_id, "import", IOError("本地导入副本不存在，无法开始转录"))
@@ -234,6 +238,8 @@ class Pipeline:
                 failed_stage=None,
                 last_error=None,
                 next_retry_at=None,
+                completed_at=now_iso(),
+                duration_seconds=self._duration_seconds(started_at),
             )
         except Exception as error:
             self._fail(task_id, "export", error)
@@ -242,6 +248,7 @@ class Pipeline:
         task = self.db.task_by_id(task_id)
         retry_count = int(task["retry_count"] or 0) if task else 0
         delay = self.config.retry_backoff_seconds * max(1, min(retry_count + 1, 6))
+        started_at = task["started_at"] if task and task["started_at"] else now_iso()
         self.db.update_task(
             task_id,
             stage="failed",
@@ -250,7 +257,18 @@ class Pipeline:
             last_error=short_error(error),
             retry_count=retry_count + 1,
             next_retry_at=self.clock() + delay,
+            started_at=started_at,
+            completed_at=now_iso(),
+            duration_seconds=self._duration_seconds(started_at),
         )
+
+    @staticmethod
+    def _duration_seconds(started_at: str) -> float:
+        try:
+            started = datetime.fromisoformat(started_at)
+            return round(max(0.0, (datetime.now().astimezone() - started).total_seconds()), 3)
+        except (TypeError, ValueError):
+            return 0.0
 
     def scan_once(self, only_file: Path | None = None) -> dict[str, Any]:
         if not self.config.source_dir.is_dir():

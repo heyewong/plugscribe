@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import os
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from .util import atomic_write_bytes
+
+
+LABEL = "com.plugscribe.app"
+
+
+def plist_path() -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+
+def _own_plist(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            value = plistlib.load(handle)
+        args = value.get("ProgramArguments") or []
+        return value.get("Label") == LABEL and any(str(arg) == "plugscribe" for arg in args)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return False
+
+
+def enabled() -> bool:
+    return _own_plist(plist_path())
+
+
+def _launchctl(*args: str) -> None:
+    if not shutil_which("launchctl"):
+        return
+    subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
+
+
+def shutil_which(value: str) -> str | None:
+    import shutil
+
+    return shutil.which(value)
+
+
+def set_enabled(value: bool, *, config_path: Path, app_data_dir: Path | None = None) -> dict[str, Any]:
+    target = plist_path()
+    if value:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        log_dir = (app_data_dir or target.parent / "PlugScribe") / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        plist = {
+            "Label": LABEL,
+            "ProgramArguments": [sys.executable, "-m", "plugscribe", "app", "--config", str(config_path.resolve())],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(log_dir / "app.stdout.log"),
+            "StandardErrorPath": str(log_dir / "app.stderr.log"),
+        }
+        atomic_write_bytes(target, plistlib.dumps(plist, fmt=plistlib.FMT_XML, sort_keys=False))
+        _launchctl("bootstrap", f"gui/{os.getuid()}", str(target))
+        return {"accepted": True, "action_id": None, "task_id": None, "message": "已开启登录时启动", "error": None, "enabled": True}
+
+    if target.exists() and not _own_plist(target):
+        return {"accepted": False, "action_id": None, "task_id": None, "message": "未修改其他启动项", "error": "目标文件不是 PlugScribe 自己创建的条目", "enabled": False}
+    if target.exists():
+        _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+        target.unlink()
+    return {"accepted": True, "action_id": None, "task_id": None, "message": "已关闭登录时启动", "error": None, "enabled": False}

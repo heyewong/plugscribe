@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .config import Config, write_example
+from .app import run_app
 from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .ui import serve
@@ -47,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     ui.add_argument("--host", default="127.0.0.1")
     ui.add_argument("--port", default=8765, type=int)
     ui.add_argument("--open", action="store_true", help="启动后尝试打开浏览器")
+
+    app = subparsers.add_parser("app", help="启动后台处理和本地操作界面（M2 Beta）")
+    app.add_argument("--config", required=True, type=Path)
+    app.add_argument("--host", default="127.0.0.1")
+    app.add_argument("--port", default=8765, type=int)
+    app.add_argument("--open", action="store_true", help="启动后尝试打开浏览器")
     return parser
 
 
@@ -61,10 +68,19 @@ def main(argv: list[str] | None = None) -> int:
         path = write_example(args.config)
         print(f"已写入示例配置：{path}")
         return 0
+    if args.command == "app":
+        try:
+            run_app(args.config, host=args.host, port=args.port, open_browser=args.open)
+        except KeyboardInterrupt:
+            print("\n已停止。")
+        except (ValueError, OSError, RuntimeError) as error:
+            print(f"错误：{error}", file=sys.stderr)
+            return 1
+        return 0
     try:
         pipeline = _pipeline(args.config)
         if args.command == "ui":
-            serve(pipeline.config, host=args.host, port=args.port, open_browser=args.open)
+            serve(pipeline.config, config_path=args.config, host=args.host, port=args.port, open_browser=args.open)
             return 0
         with SingleInstanceLock(pipeline.config.app_data_dir / "worker.lock"):
             if args.command == "run":

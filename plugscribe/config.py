@@ -29,6 +29,24 @@ class Config:
     threads: int = 4
     extensions: frozenset[str] = field(default_factory=lambda: SUPPORTED_EXTENSIONS)
 
+    def to_dict(self) -> dict[str, Any]:
+        """Return the persisted, non-secret application settings."""
+        return {
+            "config_version": 2,
+            "source_dir": str(self.source_dir),
+            "output_dir": str(self.output_dir),
+            "app_data_dir": str(self.app_data_dir),
+            "model_path": str(self.model_path),
+            "language": self.language,
+            "whisper_cli": self.whisper_cli,
+            "ffmpeg": self.ffmpeg,
+            "scan_interval_seconds": self.scan_interval_seconds,
+            "stable_window_seconds": self.stable_window_seconds,
+            "retry_backoff_seconds": self.retry_backoff_seconds,
+            "threads": self.threads,
+            "extensions": sorted(self.extensions),
+        }
+
     @classmethod
     def from_dict(cls, values: dict[str, Any], base_dir: Path | None = None) -> "Config":
         base_dir = base_dir or Path.cwd()
@@ -91,10 +109,22 @@ class Config:
         return cls.from_dict(values, base_dir=config_path.parent)
 
 
+def load_optional(path: str | Path) -> tuple[Config | None, str | None]:
+    """Load an app config without turning first launch into a traceback."""
+    target = expand_path(path)
+    if not target.exists():
+        return None, None
+    try:
+        return Config.load(target), None
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+        return None, str(error) or "配置文件无法读取"
+
+
 def write_example(path: str | Path) -> Path:
     target = expand_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     example = {
+        "config_version": 2,
         "source_dir": str(expand_path("~/Music/PlugScribe-inbox")),
         "output_dir": str(expand_path("~/Documents/PlugScribe")),
         "app_data_dir": str(expand_path("~/Library/Application Support/PlugScribe")),
