@@ -94,7 +94,9 @@ def run_preflight(values: dict[str, Any], config_path: Path) -> dict[str, Any]:
     else:
         items.append(Check("path_boundary", "目录边界", "ok", "来源、输出和应用数据目录边界安全"))
 
-    if source.is_dir():
+    if source.exists() and not source.is_dir():
+        items.append(Check("source", "录音来源", "error", f"不是目录：{source}", "请选择设备的录音文件夹"))
+    elif source.is_dir():
         try:
             readable = os.access(source, os.R_OK | os.X_OK)
         except OSError:

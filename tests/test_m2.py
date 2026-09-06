@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from threading import Event
 from unittest.mock import patch
 from pathlib import Path
 
@@ -79,6 +80,12 @@ class M2Tests(unittest.TestCase):
         self.assertFalse(dangerous["ok"])
         self.assertEqual(next(item for item in dangerous["items"] if item["key"] == "path_boundary")["status"], "error")
 
+        source_file = self.root / "source-file"
+        source_file.write_bytes(b"not a directory")
+        invalid_source = run_preflight(self.values(source=source_file), self.root / "config.json")
+        self.assertFalse(invalid_source["ok"])
+        self.assertEqual(next(item for item in invalid_source["items"] if item["key"] == "source")["status"], "error")
+
     def test_existing_m1_tasks_table_is_forward_migrated(self):
         path = self.root / "legacy.sqlite3"
         connection = sqlite3.connect(path)
@@ -129,6 +136,73 @@ class M2Tests(unittest.TestCase):
         self.assertEqual(len(notifications), first_notifications)
         self.assertGreaterEqual(first_notifications, 2)  # batch imported + transcript complete
 
+    def test_batch_notification_precedes_transcription_and_survives_disconnect(self):
+        (self.source / "long-memo.mp3").write_bytes(b"recording")
+        transcription_started = Event()
+        release_transcription = Event()
+        notifications: list[tuple[str, str, str | None]] = []
+
+        class BlockedTranscriber(FakeTranscriber):
+            def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
+                transcription_started.set()
+                release_transcription.wait(3)
+                return super().transcribe(audio_path, task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=BlockedTranscriber()),
+                             notifier=lambda *args: notifications.append(args))
+        service.start()
+        try:
+            deadline = time.time() + 3
+            while time.time() < deadline and not (transcription_started.is_set() and notifications):
+                time.sleep(0.03)
+            self.assertTrue(transcription_started.is_set())
+            self.assertTrue(any("弹出设备" in body for _, body, _ in notifications))
+            self.assertTrue(service.snapshot()["batch"]["safe_eject"])
+
+            disconnected_source = self.root / "source-disconnected"
+            self.source.rename(disconnected_source)
+            release_transcription.set()
+            deadline = time.time() + 3
+            while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+                time.sleep(0.03)
+            self.assertEqual(service.snapshot()["summary"]["completed"], 1)
+        finally:
+            release_transcription.set()
+            service.stop()
+
+    def test_restart_recovers_imported_copy_before_transcription(self):
+        (self.source / "pending.mp3").write_bytes(b"recording")
+        pipeline = Pipeline(self.config(), transcriber=FakeTranscriber())
+
+        result = pipeline.scan_once(process=False)
+        self.assertEqual(result["actions"][0]["action"], "processed")
+        pending = pipeline.db.list_tasks()[0]
+        self.assertEqual(pending["stage"], "imported")
+        self.assertEqual(pending["status"], "succeeded")
+
+        pipeline.recover()
+
+        recovered = pipeline.db.task_by_id(pending["id"])
+        self.assertEqual(recovered["stage"], "completed")
+
+    def test_app_restart_recovery_delivers_completion_notification(self):
+        (self.source / "pending-notification.mp3").write_bytes(b"recording")
+        pipeline = Pipeline(self.config(), transcriber=FakeTranscriber())
+        pipeline.scan_once(process=False)
+        notifications: list[tuple[str, str, str | None]] = []
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()),
+                             notifier=lambda *args: notifications.append(args))
+        service.start()
+        try:
+            deadline = time.time() + 3
+            while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+                time.sleep(0.03)
+            self.assertTrue(any("转录完成" in title for title, _, _ in notifications))
+        finally:
+            service.stop()
+
     def test_import_failure_batch_does_not_emit_safe_eject_notification(self):
         (self.source / "disconnect-during-copy.mp3").write_bytes(b"recording")
         notifications: list[tuple[str, str, str | None]] = []
@@ -146,6 +220,7 @@ class M2Tests(unittest.TestCase):
         snapshot = service.snapshot()
         self.assertEqual(snapshot["summary"]["failed"], 1)
         self.assertEqual(snapshot["batch"]["import_failed"], 1)
+        self.assertIn("重新插入后会自动重试", snapshot["tasks"][0]["last_error"])
         self.assertFalse(any("弹出设备" in body for _, body, _ in notifications))
         self.assertFalse(snapshot["batch"]["safe_eject"])
         service.stop()

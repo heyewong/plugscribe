@@ -111,8 +111,12 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
         except OSError:
             continue
     failed = sum(1 for task in tasks if task["status"] == "failed")
-    active = sum(1 for task in tasks if task["status"] == "running")
+    active = sum(1 for task in tasks if task["status"] == "running" or task["stage"] == "imported")
     completed = sum(1 for task in tasks if task["stage"] in {"completed", "no_speech"})
+    recent_completed_at = max(
+        (str(task["completed_at"]) for task in tasks if task["completed_at"]),
+        default=None,
+    )
     current = next((_task_json(task) for task in tasks if task["status"] == "running"), None)
     if current and current["started_at"]:
         try:
@@ -133,7 +137,8 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
         "output_dir": str(config.output_dir), "stable_window_seconds": config.stable_window_seconds,
         "runtime": runtime or {"dashboard_healthy": True, "worker_status": "unknown"},
         "scan": {"last_at": database.get_state("last_scan_at"), "last_message": database.get_state("last_scan_message"),
-                 "started_at": database.get_state("scan_started_at")}, "batch": latest_batch, "current_task": current,
+                 "started_at": database.get_state("scan_started_at")}, "recent_completed_at": recent_completed_at,
+        "batch": latest_batch, "current_task": current,
         "settings": config.to_dict(),
         "summary": {"files": len(files), "tasks": len(tasks), "active": active, "failed": failed, "completed": completed},
         "files": files, "tasks": [_task_json(task) for task in tasks],
@@ -154,6 +159,10 @@ PAGE = PAGE.replace(
     '<summary>设置</summary><label style="display:block;margin-top:12px"><input id="login_start" type="checkbox"> 登录时启动 PlugScribe</label>',
 )
 PAGE = PAGE.replace(
+    '<div class="form-grid"><div class="field"><label>录音来源目录</label>',
+    '<div class="form-grid"><div class="field"><label>应用数据目录（由 PlugScribe 管理）</label><input id="app_data_dir" readonly></div><div class="field"><label>录音来源目录</label>',
+)
+PAGE = PAGE.replace(
     '</script></body></html>',
     '</script><script>const baseFillSettings=fillSettings;fillSettings=s=>{baseFillSettings(s);const e=document.querySelector("#login_start");if(e)e.checked=!!s.login_start};document.querySelector("#login_start").addEventListener("change",async e=>{try{await post("/api/settings/login-start",{enabled:e.target.checked})}catch(error){e.target.checked=!e.target.checked;toast(error.message)}});</script></body></html>',
 )
@@ -163,7 +172,7 @@ PAGE = PAGE.replace(
 )
 PAGE = PAGE.replace(
     "<span>最近扫描 <b>${esc(data.scan.last_at||'尚未扫描')}</b></span>",
-    "<span>登录启动 <b>${esc(worker.login_start_enabled?'已开启':worker.login_start_error?'失败':'未开启')}</b></span><span>最近扫描 <b>${esc(data.scan.last_at||'尚未扫描')}</b></span>",
+    "<span>登录启动 <b>${esc(worker.login_start_enabled?'已开启':worker.login_start_error?'失败':'未开启')}</b></span><span>最近完成 <b>${esc(data.recent_completed_at||'尚未完成')}</b></span><span>最近扫描 <b>${esc(data.scan.last_at||'尚未扫描')}</b></span>",
 )
 PAGE = PAGE.replace("本地服务断开，正在重试", "与本地服务断开，正在重试")
 PAGE = PAGE.replace(
@@ -172,10 +181,16 @@ PAGE = PAGE.replace(
 )
 PAGE = PAGE.replace(
     "document.querySelector('#banner').innerHTML=data.model.available?'':'<div class=\"warning\">未找到转录模型，扫描可以记录录音，但转录会失败。请在设置中补齐模型路径后重试。</div>';",
-    "document.querySelector('#banner').innerHTML=(data.model.available?'':'<div class=\"warning\">未找到转录模型，扫描可以记录录音，但转录会失败。请在设置中补齐模型路径后重试。</div>')+(worker.login_start_error?'<div class=\"error\">登录启动上次加载失败：'+esc(worker.login_start_error)+'</div>':'');",
+    "document.querySelector('#banner').innerHTML=(data.model.available?'':'<div class=\"warning\">未找到转录模型，扫描可以记录录音，但转录会失败。请在设置中补齐模型路径后重试。 <button type=\"button\" onclick=\"document.querySelector(&quot;details&quot;).open=true\">打开设置</button></div>')+(worker.login_start_error?'<div class=\"error\">登录启动上次加载失败：'+esc(worker.login_start_error)+'</div>':'');",
 )
 PAGE = PAGE.replace('<input id="source_dir">', '<div class="actions"><input id="source_dir"><button type="button" data-choose="source_dir">选择</button></div>')
 PAGE = PAGE.replace('<input id="output_dir">', '<div class="actions"><input id="output_dir"><button type="button" data-choose="output_dir">选择</button></div>')
+PAGE = PAGE.replace('<input id="model_path">', '<div class="actions"><input id="model_path"><button type="button" data-choose="model_path">选择文件</button></div>')
+PAGE = PAGE.replace(
+    "['source_dir','output_dir','model_path','language','scan_interval_seconds','stable_window_seconds']",
+    "['app_data_dir','source_dir','output_dir','model_path','language','scan_interval_seconds','stable_window_seconds']",
+    1,
+)
 PAGE = PAGE.replace(
     '</body></html>',
     '<script>document.querySelectorAll("[data-choose]").forEach(b=>b.addEventListener("click",async()=>{try{const d=await post("/api/settings/choose",{kind:b.dataset.choose});if(d.path)document.querySelector("#"+b.dataset.choose).value=d.path}catch(e){toast(e.message)}}));</script></body></html>',
@@ -190,6 +205,7 @@ const TOKEN='__PLUGSCRIBE_TOKEN__';const esc=v=>String(v??'').replace(/[&<>"']/g
 
 SETUP_PAGE = SETUP_PAGE.replace('<input id="source_dir" placeholder="例如 /Volumes/IC RECORDER/RECORD">', '<div style="display:flex;gap:8px"><input id="source_dir" placeholder="例如 /Volumes/IC RECORDER/RECORD"><button type="button" data-choose="source_dir">选择</button></div>')
 SETUP_PAGE = SETUP_PAGE.replace('<input id="output_dir" placeholder="例如 ~/Documents/PlugScribe">', '<div style="display:flex;gap:8px"><input id="output_dir" placeholder="例如 ~/Documents/PlugScribe"><button type="button" data-choose="output_dir">选择</button></div>')
+SETUP_PAGE = SETUP_PAGE.replace('<input id="model_path" placeholder="例如 ~/Models/ggml-large-v3-turbo.bin">', '<div style="display:flex;gap:8px"><input id="model_path" placeholder="例如 ~/Models/ggml-large-v3-turbo.bin"><button type="button" data-choose="model_path">选择文件</button></div>')
 SETUP_PAGE = SETUP_PAGE.replace(
     '</body></html>',
     '<script>document.querySelectorAll("[data-choose]").forEach(b=>b.addEventListener("click",async()=>{const r=await fetch("/api/setup/choose",{method:"POST",headers:{"Content-Type":"application/json","X-PlugScribe-Token":TOKEN},body:JSON.stringify({kind:b.dataset.choose})});const d=await r.json();if(d.path)document.querySelector("#"+b.dataset.choose).value=d.path;else checks({items:[{status:"warning",label:d.message||"未选择目录",message:d.error||""}]})}));</script></body></html>',
@@ -282,7 +298,7 @@ def make_handler(service: Any):
                 if path in {"/api/setup/preflight", "/api/settings/preflight"}:
                     self._json(service.preflight(values, preserve_existing=path == "/api/settings/preflight"))
                 elif path in {"/api/setup/choose", "/api/settings/choose"}:
-                    self._json(service.choose_directory(str(values.get("kind") or "")))
+                    self._json(service.choose_path(str(values.get("kind") or "")))
                 elif path in {"/api/setup/save", "/api/settings/save"}:
                     result = service.save_configuration(values, preserve_existing=path == "/api/settings/save")
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)

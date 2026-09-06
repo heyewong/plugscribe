@@ -219,6 +219,9 @@ class AppService:
         if self.database is None:
             return {"accepted": False, "action_id": None, "task_id": task_id,
                     "message": "请先完成设置", "error": "未配置"}
+        if self._stop.is_set() or self.worker_status in {"stopping", "stopped", "error"}:
+            return {"accepted": False, "action_id": None, "task_id": task_id,
+                    "message": "应用当前未运行", "error": "后台 worker 未运行或正在停止"}
         action_id = uuid.uuid4().hex
         message = {"scan": "已加入扫描队列", "retry": "已加入重试队列", "reload": "设置已保存，正在应用"}.get(
             action_type, "已加入处理队列"
@@ -243,22 +246,32 @@ class AppService:
             database.set_state("login_start_error", result.get("error") or "")
         return result
 
-    def choose_directory(self, kind: str) -> dict[str, Any]:
-        if kind not in {"source_dir", "output_dir"}:
-            return {"accepted": False, "action_id": None, "task_id": None, "message": "目录类型无效", "error": "只允许选择来源或输出目录"}
-        prompt = "选择录音来源目录" if kind == "source_dir" else "选择输出目录"
+    def choose_path(self, kind: str) -> dict[str, Any]:
+        if kind not in {"source_dir", "output_dir", "model_path"}:
+            return {"accepted": False, "action_id": None, "task_id": None, "message": "选择类型无效", "error": "只允许选择来源目录、输出目录或模型文件"}
+        is_model = kind == "model_path"
+        prompt = {
+            "source_dir": "选择录音来源目录",
+            "output_dir": "选择输出目录",
+            "model_path": "选择本地模型文件",
+        }[kind]
         script_prompt = prompt.replace('"', '\\"')
+        chooser = "choose file" if is_model else "choose folder"
         try:
             result = subprocess.run(
-                ["osascript", "-e", f'POSIX path of (choose folder with prompt "{script_prompt}")'],
+                ["osascript", "-e", f'POSIX path of ({chooser} with prompt "{script_prompt}")'],
                 capture_output=True, text=True, check=False,
             )
         except OSError as error:
             return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
         if result.returncode != 0 or not result.stdout.strip():
-            return {"accepted": False, "action_id": None, "task_id": None, "message": "已取消选择目录", "error": "未选择目录"}
+            return {"accepted": False, "action_id": None, "task_id": None, "message": f"已取消选择{'文件' if is_model else '目录'}", "error": f"未选择{'文件' if is_model else '目录'}"}
         selected = str(Path(result.stdout.strip()).expanduser().resolve())
-        return {"accepted": True, "action_id": None, "task_id": None, "message": "已选择目录", "error": None, "kind": kind, "path": selected}
+        return {"accepted": True, "action_id": None, "task_id": None, "message": f"已选择{'文件' if is_model else '目录'}", "error": None, "kind": kind, "path": selected}
+
+    def choose_directory(self, kind: str) -> dict[str, Any]:
+        """Compatibility wrapper for callers that only offer directories."""
+        return self.choose_path(kind)
 
     def save_configuration(self, values: dict[str, Any], *, preserve_existing: bool = False) -> dict[str, Any]:
         if preserve_existing and self.config is not None:
@@ -289,6 +302,8 @@ class AppService:
     def open_task_path(self, task_id: str, kind: str) -> dict[str, Any]:
         config = self.config
         database = self.database
+        if kind not in {"markdown", "output"}:
+            return {"accepted": False, "action_id": None, "task_id": task_id, "message": "打开操作参数无效", "error": "只允许打开 Markdown 或输出目录"}
         if config is None or database is None:
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "请先完成设置", "error": "未配置"}
         task = database.task_by_id(task_id)
@@ -353,7 +368,10 @@ class AppService:
         database.create_batch(batch_id, started_at)
         database.set_state("scan_started_at", started_at)
         try:
-            result = pipeline.scan_once()
+            # Import every candidate first. This lets the app tell the user
+            # that the device can be ejected before any long transcription
+            # starts; transcription only reads the verified local copies.
+            result = pipeline.scan_once(process=False)
         except Exception as error:
             result = {"source_available": False, "files_seen": 0, "actions": [], "message": short_error(error)}
         actions = result.get("actions") or []
@@ -374,9 +392,11 @@ class AppService:
         )
         database.set_state("last_scan_at", finished_at)
         database.set_state("last_scan_message", result.get("message") or "扫描完成")
-        for action in actions:
-            if action.get("action") in {"processed", "retried"} and action.get("task_id"):
-                self._queue_task_notification(database, action["task_id"])
+        imported_task_ids = [
+            str(action["task_id"])
+            for action in actions
+            if action.get("action") in {"processed", "retried"} and action.get("task_id")
+        ]
         batch_notification_key: str | None = None
         if (result.get("source_available") and imported > 0 and waiting == 0 and import_failed == 0):
             event_key = f"batch-imported:{batch_id}"
@@ -393,6 +413,13 @@ class AppService:
             notification = database.notification_for_event(batch_notification_key)
             if notification and notification["sent_at"]:
                 database.finish_batch(batch_id, import_notification_sent_at=notification["sent_at"])
+
+        # Only after the batch import notification has been attempted do we
+        # begin the potentially long-running local transcription work.
+        for task_id in imported_task_ids:
+            pipeline.process_task(task_id)
+            self._queue_task_notification(database, task_id)
+            self._dispatch_notifications(database)
         return {**result, "batch_id": batch_id}
 
     def _queue_task_notification(self, database: Any, task_id: str) -> None:
@@ -468,7 +495,10 @@ class AppService:
         pipeline = self._pipeline
         if pipeline:
             try:
-                pipeline.recover()
+                recovered = pipeline.recover()
+                for task_id in recovered:
+                    self._queue_task_notification(pipeline.db, task_id)
+                self._dispatch_notifications(pipeline.db)
             except Exception as error:
                 with self._lock:
                     self._worker_error = short_error(error)

@@ -130,7 +130,7 @@ class Pipeline:
             return self.db.task_by_id(task["id"])
         return task
 
-    def ingest_file(self, path: Path) -> dict[str, str]:
+    def ingest_file(self, path: Path, *, process: bool = True) -> dict[str, str]:
         path = path.resolve()
         metadata = source_metadata(path)
         before_signature = (metadata["source_size"], metadata["source_mtime_ns"])
@@ -152,7 +152,7 @@ class Pipeline:
                     return {"action": "waiting_retry", "task_id": task["id"]}
                 task = self.db.retry_task(task["id"], self.clock())
                 task = self._import_task(task, path, metadata, content_hash)
-                if task is not None:
+                if task is not None and process:
                     self.process_task(task["id"])
                 return {"action": "retried", "task_id": task["id"] if task else ""}
             self.db.add_source(task["id"], metadata, now_iso())
@@ -164,7 +164,8 @@ class Pipeline:
         task = self._import_task(task, path, metadata, content_hash)
         if task is None:
             return {"action": "failed", "task_id": values["id"]}
-        self.process_task(task["id"])
+        if process:
+            self.process_task(task["id"])
         return {"action": "processed", "task_id": task["id"]}
 
     def _result_path(self, task: Any) -> Path:
@@ -249,12 +250,18 @@ class Pipeline:
         retry_count = int(task["retry_count"] or 0) if task else 0
         delay = self.config.retry_backoff_seconds * max(1, min(retry_count + 1, 6))
         started_at = task["started_at"] if task and task["started_at"] else now_iso()
+        prefix = {
+            "import": "导入失败。录音笔可能在复制或校验期间断开；原件未修改，重新插入后会自动重试。",
+            "transcribe": "转录失败。已保留本地音频，可以重试。",
+            "export": "结果导出失败。已保留本地音频，可以重试。",
+        }.get(stage, "处理失败，可以重试。")
+        detail = short_error(error)
         self.db.update_task(
             task_id,
             stage="failed",
             status="failed",
             failed_stage=stage,
-            last_error=short_error(error),
+            last_error=f"{prefix} 详情：{detail}" if detail else prefix,
             retry_count=retry_count + 1,
             next_retry_at=self.clock() + delay,
             started_at=started_at,
@@ -270,7 +277,7 @@ class Pipeline:
         except (TypeError, ValueError):
             return 0.0
 
-    def scan_once(self, only_file: Path | None = None) -> dict[str, Any]:
+    def scan_once(self, only_file: Path | None = None, *, process: bool = True) -> dict[str, Any]:
         if not self.config.source_dir.is_dir():
             self.db.prune_observations(set())
             return {"source_available": False, "files_seen": 0, "actions": [], "message": "等待设备：来源目录不可用"}
@@ -298,7 +305,7 @@ class Pipeline:
                 if not self._is_stable(path):
                     actions.append({"action": "waiting_stable", "path": str(path)})
                     continue
-                action = self.ingest_file(path)
+                action = self.ingest_file(path, process=process)
                 self.db.clear_observation_error(str(path.resolve()))
                 action["path"] = str(path)
                 actions.append(action)
@@ -322,7 +329,7 @@ class Pipeline:
     def recover(self) -> list[str]:
         recovered: list[str] = []
         for task in self.db.list_tasks():
-            if task["status"] in {"succeeded"}:
+            if task["status"] == "succeeded" and task["stage"] in {"completed", "no_speech"}:
                 continue
             if task["status"] == "failed":
                 continue
