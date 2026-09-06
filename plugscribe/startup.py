@@ -31,10 +31,13 @@ def enabled() -> bool:
     return _own_plist(plist_path())
 
 
-def _launchctl(*args: str) -> None:
+def _launchctl(*args: str) -> str | None:
     if not shutil_which("launchctl"):
-        return
-    subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
+        return None
+    result = subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
+    if result.returncode == 0:
+        return None
+    return (result.stderr or result.stdout).strip()[-800:] or f"launchctl 退出码 {result.returncode}"
 
 
 def shutil_which(value: str) -> str | None:
@@ -58,12 +61,21 @@ def set_enabled(value: bool, *, config_path: Path, app_data_dir: Path | None = N
             "StandardErrorPath": str(log_dir / "app.stderr.log"),
         }
         atomic_write_bytes(target, plistlib.dumps(plist, fmt=plistlib.FMT_XML, sort_keys=False))
-        _launchctl("bootstrap", f"gui/{os.getuid()}", str(target))
-        return {"accepted": True, "action_id": None, "task_id": None, "message": "已开启登录时启动", "error": None, "enabled": True}
+        launch_error = _launchctl("bootstrap", f"gui/{os.getuid()}", str(target))
+        return {
+            "accepted": True, "action_id": None, "task_id": None,
+            "message": "已开启登录时启动" if not launch_error else "已保存登录启动，但本次加载失败",
+            "error": launch_error, "enabled": True,
+        }
 
     if target.exists() and not _own_plist(target):
         return {"accepted": False, "action_id": None, "task_id": None, "message": "未修改其他启动项", "error": "目标文件不是 PlugScribe 自己创建的条目", "enabled": False}
+    launch_error = None
     if target.exists():
-        _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+        launch_error = _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
         target.unlink()
-    return {"accepted": True, "action_id": None, "task_id": None, "message": "已关闭登录时启动", "error": None, "enabled": False}
+    return {
+        "accepted": True, "action_id": None, "task_id": None,
+        "message": "已关闭登录时启动" if not launch_error else "已关闭登录时启动，但本次卸载失败",
+        "error": launch_error, "enabled": False,
+    }

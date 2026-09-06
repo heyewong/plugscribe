@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from plugscribe.app import AppService
@@ -127,6 +128,95 @@ class M2Tests(unittest.TestCase):
         service.stop()
         self.assertEqual(len(notifications), first_notifications)
         self.assertGreaterEqual(first_notifications, 2)  # batch imported + transcript complete
+
+    def test_import_failure_batch_does_not_emit_safe_eject_notification(self):
+        (self.source / "disconnect-during-copy.mp3").write_bytes(b"recording")
+        notifications: list[tuple[str, str, str | None]] = []
+
+        def interrupted_copy(source, destination, expected_hash):
+            raise IOError("录音笔在复制完成前断开")
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber(), copy_func=interrupted_copy),
+                             notifier=lambda *args: notifications.append(args))
+        service.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
+            time.sleep(0.03)
+        snapshot = service.snapshot()
+        self.assertEqual(snapshot["summary"]["failed"], 1)
+        self.assertEqual(snapshot["batch"]["import_failed"], 1)
+        self.assertFalse(any("弹出设备" in body for _, body, _ in notifications))
+        self.assertFalse(snapshot["batch"]["safe_eject"])
+        service.stop()
+
+    def test_notification_failure_leaves_outbox_pending_but_task_succeeded(self):
+        (self.source / "notification.mp3").write_bytes(b"recording")
+
+        def failing_notifier(*args):
+            raise OSError("系统通知暂不可用")
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()),
+                             notifier=failing_notifier)
+        service.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+            time.sleep(0.03)
+        snapshot = service.snapshot()
+        self.assertEqual(snapshot["summary"]["completed"], 1)
+        with service.database.connection() as connection:
+            pending = connection.execute("SELECT COUNT(*) FROM notifications WHERE sent_at IS NULL AND last_error IS NOT NULL").fetchone()[0]
+        self.assertGreaterEqual(pending, 1)
+        service.stop()
+
+    def test_retry_action_resumes_failed_task_and_notifies_completion(self):
+        (self.source / "retry.mp3").write_bytes(b"recording")
+
+        class FailOnce(FakeTranscriber):
+            def __init__(self):
+                self.calls = 0
+
+            def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("模型暂时失败")
+                return super().transcribe(audio_path, task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+
+        transcriber = FailOnce()
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=transcriber), notifier=lambda *args: None)
+        service.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
+            time.sleep(0.03)
+        failed_task = service.snapshot()["tasks"][0]
+        response = service.enqueue("retry", task_id=failed_task["id"])
+        self.assertTrue(response["accepted"])
+        deadline = time.time() + 3
+        while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+            time.sleep(0.03)
+        self.assertEqual(service.snapshot()["summary"]["completed"], 1)
+        self.assertEqual(transcriber.calls, 2)
+        service.stop()
+
+    def test_login_start_only_creates_and_removes_its_own_launch_agent(self):
+        from plugscribe import startup
+
+        target = self.root / "LaunchAgents" / "com.plugscribe.app.plist"
+        with patch.object(startup, "plist_path", return_value=target), patch.object(startup, "_launchctl", return_value=None):
+            enabled = startup.set_enabled(True, config_path=self.root / "config.json", app_data_dir=self.app_data)
+            self.assertTrue(enabled["accepted"])
+            self.assertTrue(startup.enabled())
+            disabled = startup.set_enabled(False, config_path=self.root / "config.json", app_data_dir=self.app_data)
+            self.assertTrue(disabled["accepted"])
+            self.assertFalse(target.exists())
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"not PlugScribe")
+            foreign = startup.set_enabled(False, config_path=self.root / "config.json", app_data_dir=self.app_data)
+            self.assertFalse(foreign["accepted"])
+            self.assertTrue(target.exists())
 
     def test_http_write_boundary_and_recorded_open_path(self):
         opened: list[Path] = []

@@ -269,11 +269,11 @@ M2 Beta 推荐使用 `app` 单入口。首次使用时即使配置文件不存�
 python3 -m unittest discover -s tests -v
 ```
 
-具体验收结论和真实设备待验证项见 [`docs/product/M1_ACCEPTANCE.md`](docs/product/M1_ACCEPTANCE.md)。
+具体验收结论和真实设备待验证项见 [`docs/product/M1_ACCEPTANCE.md`](docs/product/M1_ACCEPTANCE.md) 和 [`docs/product/M2_ACCEPTANCE.md`](docs/product/M2_ACCEPTANCE.md)。
 
 ## 当前状态
 
-项目处于概念验证前期。
+项目已进入 M2 日常可用 Beta，当前重点是用真实设备完成多轮手动验收。
 
 当前已经完成：
 
@@ -292,7 +292,7 @@ python3 -m unittest discover -s tests -v
 
 ## 下一步
 
-下一轮重点是做 Beta 的手动验收：插拔 Sony 录音笔，验证稳定窗口、批次通知、设备中途断开后的恢复、转录完成通知幂等、登录启动以及结果路径安全边界。原始录音删除/归档仍不在本阶段默认流程内。
+下一步是插拔 Sony 录音笔完成 M2 手动验收，验证稳定窗口、批次通知、设备中途断开后的恢复、转录完成通知幂等、登录启动以及结果路径安全边界。原始录音删除/归档仍不在本阶段默认流程内。
 
 ## 名称
 

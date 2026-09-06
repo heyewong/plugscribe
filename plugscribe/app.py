@@ -173,17 +173,23 @@ class AppService:
         thread = self._worker_thread
         if thread and thread is not threading.current_thread():
             thread.join(timeout=timeout)
+        thread_alive = bool(thread and thread.is_alive())
         with self._lock:
-            if self._worker_thread is thread and (not thread or not thread.is_alive()):
+            if self._worker_thread is thread and not thread_alive:
                 self._worker_thread = None
-            if self._worker_status != "error":
+            if thread_alive:
+                self._worker_status = "stopping"
+            elif self._worker_status != "error":
                 self._worker_status = "stopped"
             instance_lock = self._instance_lock
-            self._instance_lock = None
-        if instance_lock is not None:
+            if not thread_alive:
+                self._instance_lock = None
+        # Keep the lock while a long-running transcription is still finishing.
+        # The process-level lock is released automatically if the app exits.
+        if instance_lock is not None and not thread_alive:
             instance_lock.__exit__(None, None, None)
         pipeline = self._pipeline
-        if pipeline:
+        if pipeline and not thread_alive:
             pipeline.db.set_state("worker_status", "stopped")
 
     def _record_action(self, action_id: str, action_type: str, task_id: str | None, message: str) -> None:
@@ -231,7 +237,28 @@ class AppService:
 
     def login_start(self, value: bool) -> dict[str, Any]:
         config = self.config
-        return set_login_start_enabled(value, config_path=self.config_path, app_data_dir=config.app_data_dir if config else None)
+        result = set_login_start_enabled(value, config_path=self.config_path, app_data_dir=config.app_data_dir if config else None)
+        database = self.database
+        if database:
+            database.set_state("login_start_error", result.get("error") or "")
+        return result
+
+    def choose_directory(self, kind: str) -> dict[str, Any]:
+        if kind not in {"source_dir", "output_dir"}:
+            return {"accepted": False, "action_id": None, "task_id": None, "message": "目录类型无效", "error": "只允许选择来源或输出目录"}
+        prompt = "选择录音来源目录" if kind == "source_dir" else "选择输出目录"
+        script_prompt = prompt.replace('"', '\\"')
+        try:
+            result = subprocess.run(
+                ["osascript", "-e", f'POSIX path of (choose folder with prompt "{script_prompt}")'],
+                capture_output=True, text=True, check=False,
+            )
+        except OSError as error:
+            return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
+        if result.returncode != 0 or not result.stdout.strip():
+            return {"accepted": False, "action_id": None, "task_id": None, "message": "已取消选择目录", "error": "未选择目录"}
+        selected = str(Path(result.stdout.strip()).expanduser().resolve())
+        return {"accepted": True, "action_id": None, "task_id": None, "message": "已选择目录", "error": None, "kind": kind, "path": selected}
 
     def save_configuration(self, values: dict[str, Any], *, preserve_existing: bool = False) -> dict[str, Any]:
         if preserve_existing and self.config is not None:
@@ -309,6 +336,8 @@ class AppService:
                 "worker_status": self._worker_status,
                 "worker_error": self._worker_error,
                 "worker_starts": self.worker_start_count,
+                "login_start_error": database.get_state("login_start_error", ""),
+                "login_start_enabled": login_start_enabled(),
             }
         snapshot = build_snapshot(config, database, runtime=runtime)
         snapshot["settings"]["login_start"] = login_start_enabled()
@@ -355,7 +384,7 @@ class AppService:
             if database.create_notification({
                 "id": uuid.uuid4().hex, "event_key": event_key, "event_type": "batch_imported",
                 "batch_id": batch_id, "title": "PlugScribe 已导入录音",
-                "body": f"本批次发现并导入 {imported} 个新录音。", "action_url": self._dashboard_url,
+                "body": f"本批次已安全导入 {imported} 个新录音，可以弹出设备。", "action_url": self._dashboard_url,
                 "created_at": finished_at,
             }):
                 database.finish_batch(batch_id, import_notification_sent_at=None)
