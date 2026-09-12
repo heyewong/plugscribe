@@ -263,6 +263,27 @@ class M2Tests(unittest.TestCase):
         self.assertFalse(snapshot["batch"]["safe_eject"])
         service.stop()
 
+    def test_import_retry_failure_is_counted_and_does_not_emit_safe_eject_notification(self):
+        (self.source / "disconnect-on-retry.mp3").write_bytes(b"recording")
+        notifications: list[tuple[str, str, str | None]] = []
+
+        def interrupted_copy(source, destination, expected_hash):
+            raise IOError("录音笔在重试复制时断开")
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber(), copy_func=interrupted_copy),
+                             notifier=lambda *args: notifications.append(args))
+        try:
+            first = service._run_scan()
+            self.assertEqual(first["actions"][0]["action"], "failed")
+            second = service._run_scan()
+            self.assertEqual(second["actions"][0]["action"], "failed")
+            self.assertEqual(service.snapshot()["batch"]["import_failed"], 1)
+            self.assertFalse(service.snapshot()["batch"]["safe_eject"])
+            self.assertFalse(any("弹出设备" in body for _, body, _ in notifications))
+        finally:
+            service.stop()
+
     def test_notification_failure_leaves_outbox_pending_but_task_succeeded(self):
         (self.source / "notification.mp3").write_bytes(b"recording")
 

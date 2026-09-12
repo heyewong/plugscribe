@@ -153,11 +153,14 @@ class Pipeline:
             if task["status"] == "failed" and task["failed_stage"] == "import":
                 if task["next_retry_at"] and task["next_retry_at"] > self.clock():
                     return {"action": "waiting_retry", "task_id": task["id"]}
+                task_id = task["id"]
                 task = self.db.retry_task(task["id"], self.clock())
                 task = self._import_task(task, path, metadata, content_hash)
-                if task is not None and process:
+                if task is None:
+                    return {"action": "failed", "task_id": task_id}
+                if process:
                     self.process_task(task["id"])
-                return {"action": "retried", "task_id": task["id"] if task else ""}
+                return {"action": "retried", "task_id": task["id"]}
             self.db.add_source(task["id"], metadata, now_iso())
             return {"action": "duplicate", "task_id": task["id"]}
 
