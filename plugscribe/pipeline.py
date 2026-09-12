@@ -4,6 +4,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from threading import Event
 from typing import Any, Callable
 
 from .config import Config
@@ -31,6 +32,7 @@ class Pipeline:
         exporter: Exporter | None = None,
         copy_func: Callable[[Path, Path, str | None], str] | None = None,
         clock: Callable[[], float] = time.time,
+        interruption_event: Event | None = None,
     ):
         self.config = config
         self.config.app_data_dir.mkdir(parents=True, exist_ok=True)
@@ -41,6 +43,7 @@ class Pipeline:
         self.exporter = exporter or Exporter(config.output_dir)
         self.copy_func = copy_func or atomic_copy_verified
         self.clock = clock
+        self.interruption_event = interruption_event
 
     def _is_stable(self, path: Path) -> bool:
         size, mtime_ns = metadata_signature(path)
@@ -217,7 +220,10 @@ class Pipeline:
 
                 self.db.update_task(task_id, result_path=str(result_path), result_hash=calculate_hash(result_path), stage="exporting", status="waiting")
             except Exception as error:
-                self._fail(task_id, "transcribe", error)
+                if self.interruption_event and self.interruption_event.is_set():
+                    self._mark_interrupted(task_id, "transcribe")
+                else:
+                    self._fail(task_id, "transcribe", error)
                 return
             task = self.db.task_by_id(task_id)
         else:
@@ -243,7 +249,26 @@ class Pipeline:
                 duration_seconds=self._duration_seconds(started_at),
             )
         except Exception as error:
-            self._fail(task_id, "export", error)
+            if self.interruption_event and self.interruption_event.is_set():
+                self._mark_interrupted(task_id, "export")
+            else:
+                self._fail(task_id, "export", error)
+
+    def _mark_interrupted(self, task_id: str, stage: str) -> None:
+        """Leave an intentional shutdown in a recoverable state."""
+        if stage == "transcribe":
+            values = {"stage": "imported", "status": "succeeded"}
+        else:
+            values = {"stage": "exporting", "status": "waiting"}
+        self.db.update_task(
+            task_id,
+            **values,
+            failed_stage=None,
+            last_error=None,
+            next_retry_at=None,
+            completed_at=None,
+            duration_seconds=None,
+        )
 
     def _fail(self, task_id: str, stage: str, error: BaseException) -> None:
         task = self.db.task_by_id(task_id)

@@ -186,6 +186,44 @@ class M2Tests(unittest.TestCase):
         recovered = pipeline.db.task_by_id(pending["id"])
         self.assertEqual(recovered["stage"], "completed")
 
+    def test_graceful_stop_leaves_transcription_recoverable(self):
+        (self.source / "interrupted.mp3").write_bytes(b"recording")
+        transcription_started = Event()
+
+        class StopAwareTranscriber(FakeTranscriber):
+            def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
+                transcription_started.set()
+                while not service._stop.is_set():
+                    time.sleep(0.01)
+                raise RuntimeError("模拟退出")
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=StopAwareTranscriber()),
+                             notifier=lambda *args: None)
+        service.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and not transcription_started.is_set():
+            time.sleep(0.03)
+        self.assertTrue(transcription_started.is_set())
+        service.stop(timeout=3)
+
+        interrupted = next(task for task in service.database.list_tasks() if task["original_filename"] == "interrupted.mp3")
+        self.assertEqual(interrupted["stage"], "imported")
+        self.assertEqual(interrupted["status"], "succeeded")
+        self.assertTrue(Path(interrupted["imported_path"]).is_file())
+
+        recovered = AppService(self.root / "config.json", initial_config=self.config(),
+                                pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()),
+                                notifier=lambda *args: None)
+        recovered.start()
+        try:
+            deadline = time.time() + 3
+            while time.time() < deadline and recovered.snapshot()["summary"]["completed"] < 1:
+                time.sleep(0.03)
+            self.assertEqual(recovered.snapshot()["summary"]["completed"], 1)
+        finally:
+            recovered.stop()
+
     def test_app_restart_recovery_delivers_completion_notification(self):
         (self.source / "pending-notification.mp3").write_bytes(b"recording")
         pipeline = Pipeline(self.config(), transcriber=FakeTranscriber())
@@ -316,12 +354,9 @@ class M2Tests(unittest.TestCase):
             page = response.read().decode("utf-8")
             token = re.search(r"const TOKEN='([^']+)'", page).group(1)
             task_deadline = time.time() + 3
-            while time.time() < task_deadline:
-                task = service.snapshot()["tasks"]
-                if task:
-                    break
+            while time.time() < task_deadline and service.snapshot()["summary"]["completed"] < 1:
                 time.sleep(0.03)
-            task_id = service.snapshot()["tasks"][0]["id"]
+            task_id = next(task["id"] for task in service.snapshot()["tasks"] if task["stage"] == "completed")
             def status() -> int:
                 response = connection.getresponse()
                 response.read()

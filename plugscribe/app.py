@@ -124,6 +124,7 @@ class AppService:
                 self._pipeline = None
                 self._config_error = short_error(error)
             return
+        pipeline.interruption_event = self._stop
         with self._lock:
             self._config = config
             self._pipeline = pipeline
