@@ -16,13 +16,40 @@ def format_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
+def format_srt_timestamp(seconds: float) -> str:
+    total_ms = max(0, int(round(float(seconds) * 1000)))
+    total_seconds, milliseconds = divmod(total_ms, 1000)
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{milliseconds:03d}"
+
+
+def speaker_label(value: Any) -> str:
+    label = str(value).strip()
+    if not label:
+        return ""
+    if label.lower().startswith("speaker") or label.startswith("说话人"):
+        return label
+    return f"说话人 {label}"
+
+
 class ExportError(RuntimeError):
     pass
 
 
 class Exporter:
-    def __init__(self, output_root: Path):
+    def __init__(
+        self,
+        output_root: Path,
+        *,
+        formats: set[str] | frozenset[str] | None = None,
+        include_timestamps: bool = True,
+        include_speakers: bool = True,
+    ):
         self.output_root = output_root
+        self.formats = frozenset(formats or {"markdown"})
+        self.include_timestamps = include_timestamps
+        self.include_speakers = include_speakers
 
     def _read_existing_hash(self, directory: Path) -> str | None:
         result_path = directory / "transcript.json"
@@ -50,15 +77,22 @@ class Exporter:
                 return candidate
             counter += 1
 
-    @staticmethod
-    def _markdown(task: Any, transcript: dict[str, Any], audio_name: str) -> str:
+    def _segment_line(self, segment: dict[str, Any], *, timestamp: bool | None = None) -> str:
+        parts: list[str] = []
+        use_timestamp = self.include_timestamps if timestamp is None else timestamp
+        if use_timestamp:
+            parts.append(f"[{format_timestamp(float(segment.get('start', 0)))}]")
+        if self.include_speakers and segment.get("speaker") is not None:
+            parts.append(speaker_label(segment["speaker"]))
+        parts.append(str(segment.get("text", "")).strip())
+        return " ".join(part for part in parts if part)
+
+    def _markdown(self, task: Any, transcript: dict[str, Any], audio_name: str) -> str:
         lines = [
             f"# {Path(task['original_filename']).stem}",
             "",
             f"- 原始文件：`{task['original_filename']}`",
-            f"- 来源修改时间：{task['source_mtime']}",
-            f"- 导入时间：{task['imported_at']}",
-            f"- 内容 ID：`{task['content_hash']}`",
+            f"- 转录工具：{transcript.get('processing', {}).get('engine', 'PlugScribe')}",
             f"- 本地音频：[original]({audio_name})",
             "",
             "## 逐字稿",
@@ -69,9 +103,30 @@ class Exporter:
             lines.append("> 未识别到有效语音。")
         else:
             for segment in segments:
-                lines.append(f"[{format_timestamp(float(segment.get('start', 0)))}] {str(segment.get('text', '')).strip()}")
+                lines.append(self._segment_line(segment))
         lines.append("")
         return "\n".join(lines)
+
+    def _text(self, transcript: dict[str, Any]) -> str:
+        segments = transcript.get("segments") or []
+        if segments:
+            return "\n".join(self._segment_line(segment) for segment in segments if str(segment.get("text", "")).strip()) + "\n"
+        return str(transcript.get("text") or "").strip() + "\n"
+
+    def _srt(self, transcript: dict[str, Any]) -> str:
+        segments = transcript.get("segments") or []
+        if not segments and str(transcript.get("text") or "").strip():
+            segments = [{"start": 0, "end": 0, "text": transcript["text"]}]
+        blocks: list[str] = []
+        for index, segment in enumerate(segments, 1):
+            text = self._segment_line(segment, timestamp=False)
+            if not text:
+                continue
+            blocks.append(
+                f"{index}\n{format_srt_timestamp(float(segment.get('start', 0)))} --> "
+                f"{format_srt_timestamp(float(segment.get('end', segment.get('start', 0))))}\n{text}"
+            )
+        return "\n\n".join(blocks) + ("\n" if blocks else "")
 
     def export(self, task: Any, transcript: dict[str, Any]) -> dict[str, str]:
         try:
@@ -88,27 +143,36 @@ class Exporter:
 
             transcript_path = directory / "transcript.json"
             atomic_write_json(transcript_path, transcript)
-            generated_markdown = self._markdown(task, transcript, audio_path.name)
-            markdown_path = Path(task["markdown_path"]) if task["markdown_path"] else directory / "transcript.md"
-            if markdown_path.exists():
-                existing_hash = file_hash(markdown_path)
-                expected_hash = task["markdown_hash"]
-                if expected_hash and existing_hash == expected_hash:
-                    atomic_write_text(markdown_path, generated_markdown)
-                elif existing_hash == hashlib.sha256(generated_markdown.encode("utf-8")).hexdigest():
-                    pass
-                else:
-                    markdown_path = directory / f"transcript-{uuid.uuid4().hex[:8]}.md"
-                    atomic_write_text(markdown_path, generated_markdown)
-            else:
-                atomic_write_text(markdown_path, generated_markdown)
-            return {
+            exported = {
                 "output_dir": str(directory),
                 "transcript_path": str(transcript_path),
                 "transcript_hash": file_hash(transcript_path),
-                "markdown_path": str(markdown_path),
-                "markdown_hash": file_hash(markdown_path),
             }
+            if "markdown" in self.formats:
+                generated_markdown = self._markdown(task, transcript, audio_path.name)
+                markdown_path = Path(task["markdown_path"]) if task["markdown_path"] else directory / "transcript.md"
+                if markdown_path.exists():
+                    existing_hash = file_hash(markdown_path)
+                    expected_hash = task["markdown_hash"]
+                    if expected_hash and existing_hash == expected_hash:
+                        atomic_write_text(markdown_path, generated_markdown)
+                    elif existing_hash == hashlib.sha256(generated_markdown.encode("utf-8")).hexdigest():
+                        pass
+                    else:
+                        markdown_path = directory / f"transcript-{uuid.uuid4().hex[:8]}.md"
+                        atomic_write_text(markdown_path, generated_markdown)
+                else:
+                    atomic_write_text(markdown_path, generated_markdown)
+                exported.update({"markdown_path": str(markdown_path), "markdown_hash": file_hash(markdown_path)})
+            if "txt" in self.formats:
+                txt_path = directory / "transcript.txt"
+                atomic_write_text(txt_path, self._text(transcript))
+                exported.update({"txt_path": str(txt_path), "txt_hash": file_hash(txt_path)})
+            if "srt" in self.formats:
+                srt_path = directory / "transcript.srt"
+                atomic_write_text(srt_path, self._srt(transcript))
+                exported.update({"srt_path": str(srt_path), "srt_hash": file_hash(srt_path)})
+            return exported
         except ExportError:
             raise
         except (OSError, ValueError, json.JSONDecodeError) as error:

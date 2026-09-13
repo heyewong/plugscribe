@@ -4,9 +4,20 @@ import json
 import shutil
 import subprocess
 import tempfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from .config import Config
+from .chunking import detect_silences, extract_chunks, plan_chunks, probe_duration
+
+
+class TranscriptionProvider(Protocol):
+    def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
+        """Return PlugScribe's canonical transcript payload."""
 
 
 @dataclass(frozen=True)
@@ -14,6 +25,7 @@ class Segment:
     start: float
     end: float
     text: str
+    speaker: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,7 +48,12 @@ class Transcript:
             "source_filename": source_filename,
             "text": self.text,
             "segments": [
-                {"start": segment.start, "end": segment.end, "text": segment.text}
+                {
+                    "start": segment.start,
+                    "end": segment.end,
+                    "text": segment.text,
+                    **({"speaker": segment.speaker} if segment.speaker is not None else {}),
+                }
                 for segment in self.segments
             ],
             "processing": {
@@ -49,6 +66,46 @@ class Transcript:
 
 class TranscriptionError(RuntimeError):
     pass
+
+
+def _normalised_segment_text(value: str) -> str:
+    return "".join(str(value).lower().split())
+
+
+def _merge_overlap_duplicates(segments: list[Segment]) -> list[Segment]:
+    """Remove exact/substring repeats caused by overlapping API windows."""
+    merged: list[Segment] = []
+    for segment in sorted(segments, key=lambda item: (item.start, item.end)):
+        if not merged:
+            merged.append(segment)
+            continue
+        previous = merged[-1]
+        overlap = previous.end - segment.start
+        previous_text = _normalised_segment_text(previous.text)
+        current_text = _normalised_segment_text(segment.text)
+        duplicate = overlap > 0 and (
+            previous_text == current_text
+            or (len(previous_text) >= 8 and previous_text in current_text)
+            or (len(current_text) >= 8 and current_text in previous_text)
+        )
+        if duplicate:
+            if len(current_text) > len(previous_text):
+                merged[-1] = Segment(
+                    min(previous.start, segment.start),
+                    max(previous.end, segment.end),
+                    segment.text,
+                    speaker=segment.speaker or previous.speaker,
+                )
+            else:
+                merged[-1] = Segment(
+                    min(previous.start, segment.start),
+                    max(previous.end, segment.end),
+                    previous.text,
+                    speaker=previous.speaker or segment.speaker,
+                )
+            continue
+        merged.append(segment)
+    return merged
 
 
 def _parse_timestamp(value: Any, *, milliseconds: bool = False) -> float | None:
@@ -88,12 +145,14 @@ def _segments_from_json(payload: dict[str, Any]) -> tuple[Segment, ...]:
         else:
             end = _parse_timestamp(offsets.get("to"), milliseconds=True)
         text = str(raw.get("text", "")).strip()
+        raw_speaker = raw.get("speaker", raw.get("speaker_id", raw.get("speaker_label")))
+        speaker = str(raw_speaker).strip() if raw_speaker is not None and str(raw_speaker).strip() else None
         if start is None:
             start = 0.0 if not normalized else normalized[-1].end
         if end is None:
             end = start
         if text:
-            normalized.append(Segment(max(0.0, start), max(start, end), text))
+            normalized.append(Segment(max(0.0, start), max(start, end), text, speaker=speaker))
     return tuple(normalized)
 
 
@@ -195,3 +254,215 @@ class WhisperCppTranscriber:
                 engine="whisper.cpp",
                 model=str(self.model_path),
             ).to_dict(task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+
+
+class MiniMaxTranscriber:
+    """MiniMax ASR adapter with local chunking for long recordings.
+
+    MiniMax's speech-to-text endpoint limits one request to 500 seconds and
+    50 MB. Chunks are re-encoded as mono 16 kHz MP3 before upload, then the
+    returned timestamps are shifted back onto the original timeline.
+    """
+
+    def __init__(
+        self,
+        api_key_file: Path | None,
+        ffmpeg: str,
+        model: str = "asr-1.0",
+        endpoint: str = "https://api.minimaxi.com/v1/speech_to_text",
+        language: str = "zh",
+        chunk_seconds: int = 450,
+        chunking: str = "silence",
+        overlap_seconds: float = 2.0,
+        silence_threshold_db: float = -35.0,
+        silence_duration: float = 0.45,
+    ):
+        self.api_key_file = api_key_file
+        self.ffmpeg = ffmpeg
+        self.model = model
+        self.endpoint = endpoint
+        self.language = language
+        self.chunk_seconds = chunk_seconds
+        self.chunking = chunking
+        self.overlap_seconds = overlap_seconds
+        self.silence_threshold_db = silence_threshold_db
+        self.silence_duration = silence_duration
+
+    def _api_key(self) -> str:
+        if self.api_key_file is None:
+            raise TranscriptionError("未配置 MiniMax API Key 文件，请在设置中选择密钥文件")
+        try:
+            key = self.api_key_file.read_text(encoding="utf-8").strip()
+        except OSError as error:
+            raise TranscriptionError(f"MiniMax API Key 文件无法读取：{self.api_key_file}") from error
+        if not key:
+            raise TranscriptionError("MiniMax API Key 文件为空，请检查密钥文件")
+        return key
+
+    @staticmethod
+    def _executable(value: str) -> str | None:
+        candidate = Path(value).expanduser()
+        if candidate.is_file() and candidate.stat().st_mode & 0o111:
+            return str(candidate)
+        return shutil.which(value)
+
+    def _split_audio(self, audio_path: Path, temporary: Path) -> list[tuple[Path, float]]:
+        executable = self._executable(self.ffmpeg)
+        if not executable:
+            raise TranscriptionError(f"找不到 FFmpeg：{self.ffmpeg}")
+        try:
+            duration = probe_duration(audio_path, self.ffmpeg)
+            silences = []
+            if self.chunking == "silence":
+                silences = detect_silences(
+                    audio_path,
+                    self.ffmpeg,
+                    threshold_db=self.silence_threshold_db,
+                    minimum_duration=self.silence_duration,
+                )
+            plans = plan_chunks(
+                duration,
+                silences,
+                target_seconds=self.chunk_seconds,
+                overlap_seconds=self.overlap_seconds,
+            )
+            paths = extract_chunks(audio_path, temporary, plans, self.ffmpeg)
+            return list(zip(paths, (chunk.start for chunk in plans)))
+        except RuntimeError as error:
+            raise TranscriptionError(str(error)) from error
+
+    @staticmethod
+    def _multipart(fields: dict[str, str], file_path: Path) -> tuple[bytes, str]:
+        boundary = f"----PlugScribe{uuid.uuid4().hex}"
+        body: list[bytes] = []
+        for name, value in fields.items():
+            body.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+            )
+        body.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_path.name}\"\r\n"
+            "Content-Type: audio/mpeg\r\n\r\n".encode()
+        )
+        body.append(file_path.read_bytes())
+        body.append(f"\r\n--{boundary}--\r\n".encode())
+        return b"".join(body), boundary
+
+    @staticmethod
+    def _response_error(raw: bytes) -> str:
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+            base = payload.get("base_resp") if isinstance(payload, dict) else None
+            if isinstance(base, dict) and base.get("status_msg"):
+                return str(base["status_msg"])
+            if isinstance(payload, dict):
+                for key in ("message", "error", "msg"):
+                    if payload.get(key):
+                        return str(payload[key])
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        return raw.decode("utf-8", errors="replace").strip()[-800:] or "接口未返回错误详情"
+
+    def _request_chunk(self, chunk: Path, api_key: str) -> dict[str, Any]:
+        fields = {
+            "model": self.model,
+            "response_format": "verbose_json",
+            "timestamp_level": "sentence",
+            "stream": "false",
+        }
+        if self.language:
+            fields["language"] = self.language
+        body, boundary = self._multipart(fields, chunk)
+        request = Request(
+            self.endpoint,
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Accept": "application/json",
+                "language": self.language,
+            },
+        )
+        try:
+            with urlopen(request, timeout=300) as response:
+                raw = response.read()
+        except HTTPError as error:
+            raise TranscriptionError(f"MiniMax 语音识别失败（HTTP {error.code}）：{self._response_error(error.read())}") from error
+        except URLError as error:
+            raise TranscriptionError(f"MiniMax 网络请求失败：{error.reason}") from error
+        except OSError as error:
+            raise TranscriptionError(f"MiniMax 网络请求失败：{error}") from error
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise TranscriptionError("MiniMax 返回的结果不是有效 JSON") from error
+        if not isinstance(payload, dict):
+            raise TranscriptionError("MiniMax 返回的结果不是对象")
+        base = payload.get("base_resp")
+        if isinstance(base, dict) and int(base.get("status_code", 0) or 0) != 0:
+            raise TranscriptionError(f"MiniMax 语音识别失败：{self._response_error(raw)}")
+        return payload
+
+    def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
+        api_key = self._api_key()
+        all_segments: list[Segment] = []
+        speakers: set[str] = set()
+        with tempfile.TemporaryDirectory(prefix="plugscribe-minimax-") as temporary_dir:
+            chunks = self._split_audio(audio_path, Path(temporary_dir))
+            for chunk, offset in chunks:
+                payload = self._request_chunk(chunk, api_key)
+                transcript = transcript_from_engine_json(
+                    payload,
+                    language=self.language,
+                    engine="MiniMax",
+                    model=self.model,
+                )
+                if transcript.segments:
+                    for segment in transcript.segments:
+                        adjusted = Segment(
+                            start=segment.start + offset,
+                            end=segment.end + offset,
+                            text=segment.text,
+                            speaker=segment.speaker,
+                        )
+                        all_segments.append(adjusted)
+                        if adjusted.speaker:
+                            speakers.add(adjusted.speaker)
+                elif transcript.text:
+                    duration = float(payload.get("duration") or self.chunk_seconds)
+                    all_segments.append(Segment(offset, offset + duration, transcript.text))
+
+        all_segments = _merge_overlap_duplicates(all_segments)
+        text = "\n".join(segment.text for segment in all_segments).strip()
+        result = Transcript(
+            text=text,
+            segments=tuple(all_segments),
+            language=self.language,
+            engine="MiniMax",
+            model=self.model,
+        ).to_dict(task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+        result["processing"].update({
+            "provider": "minimax",
+            "chunks": len(chunks),
+            "n_speakers": len(speakers) if speakers else None,
+            "chunking": self.chunking,
+            "overlap_seconds": self.overlap_seconds,
+        })
+        return result
+
+
+def build_transcriber(config: Config) -> TranscriptionProvider:
+    if config.transcription_provider == "minimax":
+        return MiniMaxTranscriber(
+            config.minimax_api_key_file,
+            config.ffmpeg,
+            model=config.minimax_model,
+            endpoint=config.minimax_endpoint,
+            language=config.language,
+            chunk_seconds=config.minimax_chunk_seconds,
+            chunking=config.minimax_chunking,
+            overlap_seconds=config.minimax_overlap_seconds,
+            silence_threshold_db=config.minimax_silence_threshold_db,
+            silence_duration=config.minimax_silence_duration,
+        )
+    return WhisperCppTranscriber(config.whisper_cli, config.ffmpeg, config.model_path, config.language, config.threads)

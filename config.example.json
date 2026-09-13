@@ -9,5 +9,17 @@
   "scan_interval_seconds": 10,
   "stable_window_seconds": 5,
   "retry_backoff_seconds": 5,
-  "threads": 4
+  "threads": 4,
+  "transcription_provider": "local",
+  "minimax_api_key_file": "",
+  "minimax_model": "asr-1.0",
+  "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
+  "minimax_chunk_seconds": 450,
+  "minimax_chunking": "silence",
+  "minimax_overlap_seconds": 2,
+  "minimax_silence_threshold_db": -35,
+  "minimax_silence_duration": 0.45,
+  "output_formats": ["markdown", "txt", "srt"],
+  "include_timestamps": true,
+  "include_speakers": true
 }

@@ -8,6 +8,9 @@ from typing import Any
 
 
 SUPPORTED_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
+SUPPORTED_TRANSCRIPTION_PROVIDERS = frozenset({"local", "minimax"})
+SUPPORTED_OUTPUT_FORMATS = frozenset({"markdown", "txt", "srt"})
+SUPPORTED_MINIMAX_CHUNKING = frozenset({"fixed", "silence"})
 
 
 def expand_path(value: str | Path) -> Path:
@@ -28,6 +31,18 @@ class Config:
     retry_backoff_seconds: float = 5.0
     threads: int = 4
     extensions: frozenset[str] = field(default_factory=lambda: SUPPORTED_EXTENSIONS)
+    transcription_provider: str = "local"
+    minimax_api_key_file: Path | None = None
+    minimax_model: str = "asr-1.0"
+    minimax_endpoint: str = "https://api.minimaxi.com/v1/speech_to_text"
+    minimax_chunk_seconds: int = 450
+    minimax_chunking: str = "silence"
+    minimax_overlap_seconds: float = 2.0
+    minimax_silence_threshold_db: float = -35.0
+    minimax_silence_duration: float = 0.45
+    output_formats: frozenset[str] = field(default_factory=lambda: frozenset({"markdown", "txt", "srt"}))
+    include_timestamps: bool = True
+    include_speakers: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         """Return the persisted, non-secret application settings."""
@@ -45,6 +60,18 @@ class Config:
             "retry_backoff_seconds": self.retry_backoff_seconds,
             "threads": self.threads,
             "extensions": sorted(self.extensions),
+            "transcription_provider": self.transcription_provider,
+            "minimax_api_key_file": str(self.minimax_api_key_file) if self.minimax_api_key_file else "",
+            "minimax_model": self.minimax_model,
+            "minimax_endpoint": self.minimax_endpoint,
+            "minimax_chunk_seconds": self.minimax_chunk_seconds,
+            "minimax_chunking": self.minimax_chunking,
+            "minimax_overlap_seconds": self.minimax_overlap_seconds,
+            "minimax_silence_threshold_db": self.minimax_silence_threshold_db,
+            "minimax_silence_duration": self.minimax_silence_duration,
+            "output_formats": sorted(self.output_formats),
+            "include_timestamps": self.include_timestamps,
+            "include_speakers": self.include_speakers,
         }
 
     @classmethod
@@ -67,6 +94,14 @@ class Config:
 
         app_data_dir = optional_path("app_data_dir", "~/Library/Application Support/PlugScribe")
         model_path = optional_path("model_path", "~/Models/ggml-base.bin")
+
+        def optional_file(name: str) -> Path | None:
+            raw_value = values.get(name)
+            if raw_value is None or not str(raw_value).strip():
+                return None
+            raw = Path(str(raw_value))
+            return expand_path(raw if raw.is_absolute() or str(raw).startswith("~") else base_dir / raw)
+
         extensions = frozenset(
             str(item).lower() if str(item).startswith(".") else f".{str(item).lower()}"
             for item in values.get("extensions", sorted(SUPPORTED_EXTENSIONS))
@@ -74,6 +109,30 @@ class Config:
         unsupported = extensions - SUPPORTED_EXTENSIONS
         if unsupported:
             raise ValueError(f"不支持的音频扩展名: {', '.join(sorted(unsupported))}")
+
+        provider = str(values.get("transcription_provider", values.get("provider", "local"))).strip().lower()
+        if provider not in SUPPORTED_TRANSCRIPTION_PROVIDERS:
+            raise ValueError(f"不支持的转录工具: {provider}")
+        output_formats = frozenset(str(item).strip().lower() for item in values.get(
+            "output_formats", sorted(SUPPORTED_OUTPUT_FORMATS)
+        ) if str(item).strip())
+        unsupported_formats = output_formats - SUPPORTED_OUTPUT_FORMATS
+        if unsupported_formats:
+            raise ValueError(f"不支持的输出格式: {', '.join(sorted(unsupported_formats))}")
+        if not output_formats:
+            raise ValueError("至少选择一种输出格式")
+        endpoint = str(values.get("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text")).strip()
+        if not endpoint.startswith("https://"):
+            raise ValueError("MiniMax 接口地址必须使用 HTTPS")
+        chunking = str(values.get("minimax_chunking", "silence")).strip().lower()
+        if chunking not in SUPPORTED_MINIMAX_CHUNKING:
+            raise ValueError(f"不支持的 MiniMax 切片方式：{chunking}")
+
+        def boolean(name: str, default: bool) -> bool:
+            value = values.get(name, default)
+            if isinstance(value, str):
+                return value.strip().lower() in {"1", "true", "yes", "on", "是"}
+            return bool(value)
 
         config = cls(
             source_dir=source_dir,
@@ -88,6 +147,18 @@ class Config:
             retry_backoff_seconds=float(values.get("retry_backoff_seconds", 5)),
             threads=int(values.get("threads", 4)),
             extensions=extensions,
+            transcription_provider=provider,
+            minimax_api_key_file=optional_file("minimax_api_key_file"),
+            minimax_model=str(values.get("minimax_model", "asr-1.0")).strip() or "asr-1.0",
+            minimax_endpoint=endpoint,
+            minimax_chunk_seconds=int(values.get("minimax_chunk_seconds", 450)),
+            minimax_chunking=chunking,
+            minimax_overlap_seconds=float(values.get("minimax_overlap_seconds", 2)),
+            minimax_silence_threshold_db=float(values.get("minimax_silence_threshold_db", -35)),
+            minimax_silence_duration=float(values.get("minimax_silence_duration", 0.45)),
+            output_formats=output_formats,
+            include_timestamps=boolean("include_timestamps", True),
+            include_speakers=boolean("include_speakers", True),
         )
         if config.scan_interval_seconds <= 0:
             raise ValueError("scan_interval_seconds 必须大于 0")
@@ -97,6 +168,14 @@ class Config:
             raise ValueError("retry_backoff_seconds 不能小于 0")
         if config.threads <= 0:
             raise ValueError("threads 必须大于 0")
+        if not 30 <= config.minimax_chunk_seconds <= 480:
+            raise ValueError("minimax_chunk_seconds 必须在 30 到 480 秒之间")
+        if not 0 <= config.minimax_overlap_seconds <= 10:
+            raise ValueError("minimax_overlap_seconds 必须在 0 到 10 秒之间")
+        if not -60 <= config.minimax_silence_threshold_db <= -10:
+            raise ValueError("minimax_silence_threshold_db 必须在 -60 到 -10 之间")
+        if not 0.1 <= config.minimax_silence_duration <= 5:
+            raise ValueError("minimax_silence_duration 必须在 0.1 到 5 秒之间")
         return config
 
     @classmethod
@@ -136,6 +215,18 @@ def write_example(path: str | Path) -> Path:
         "stable_window_seconds": 5,
         "retry_backoff_seconds": 5,
         "threads": 4,
+        "transcription_provider": "local",
+        "minimax_api_key_file": "",
+        "minimax_model": "asr-1.0",
+        "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
+        "minimax_chunk_seconds": 450,
+        "minimax_chunking": "silence",
+        "minimax_overlap_seconds": 2,
+        "minimax_silence_threshold_db": -35,
+        "minimax_silence_duration": 0.45,
+        "output_formats": ["markdown", "txt", "srt"],
+        "include_timestamps": True,
+        "include_speakers": True,
     }
     with target.open("w", encoding="utf-8") as handle:
         json.dump(example, handle, ensure_ascii=False, indent=2)

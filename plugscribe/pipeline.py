@@ -10,7 +10,7 @@ from typing import Any, Callable
 from .config import Config
 from .db import Database
 from .export import Exporter
-from .transcription import WhisperCppTranscriber
+from .transcription import build_transcriber
 from .util import (
     atomic_copy_verified,
     atomic_write_json,
@@ -37,10 +37,13 @@ class Pipeline:
         self.config = config
         self.config.app_data_dir.mkdir(parents=True, exist_ok=True)
         self.db = Database(self.config.app_data_dir / "plugscribe.sqlite3")
-        self.transcriber = transcriber or WhisperCppTranscriber(
-            config.whisper_cli, config.ffmpeg, config.model_path, config.language, config.threads
+        self.transcriber = transcriber or build_transcriber(config)
+        self.exporter = exporter or Exporter(
+            config.output_dir,
+            formats=config.output_formats,
+            include_timestamps=config.include_timestamps,
+            include_speakers=config.include_speakers,
         )
-        self.exporter = exporter or Exporter(config.output_dir)
         self.copy_func = copy_func or atomic_copy_verified
         self.clock = clock
         self.interruption_event = interruption_event

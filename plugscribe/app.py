@@ -248,16 +248,17 @@ class AppService:
         return result
 
     def choose_path(self, kind: str) -> dict[str, Any]:
-        if kind not in {"source_dir", "output_dir", "model_path"}:
-            return {"accepted": False, "action_id": None, "task_id": None, "message": "选择类型无效", "error": "只允许选择来源目录、输出目录或模型文件"}
-        is_model = kind == "model_path"
+        if kind not in {"source_dir", "output_dir", "model_path", "minimax_api_key_file"}:
+            return {"accepted": False, "action_id": None, "task_id": None, "message": "选择类型无效", "error": "只允许选择来源目录、输出目录、模型文件或 API Key 文件"}
+        is_file = kind in {"model_path", "minimax_api_key_file"}
         prompt = {
             "source_dir": "选择录音来源目录",
             "output_dir": "选择输出目录",
             "model_path": "选择本地模型文件",
+            "minimax_api_key_file": "选择 MiniMax API Key 文件",
         }[kind]
         script_prompt = prompt.replace('"', '\\"')
-        chooser = "choose file" if is_model else "choose folder"
+        chooser = "choose file" if is_file else "choose folder"
         try:
             result = subprocess.run(
                 ["osascript", "-e", f'POSIX path of ({chooser} with prompt "{script_prompt}")'],
@@ -266,9 +267,9 @@ class AppService:
         except OSError as error:
             return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
         if result.returncode != 0 or not result.stdout.strip():
-            return {"accepted": False, "action_id": None, "task_id": None, "message": f"已取消选择{'文件' if is_model else '目录'}", "error": f"未选择{'文件' if is_model else '目录'}"}
+            return {"accepted": False, "action_id": None, "task_id": None, "message": f"已取消选择{'文件' if is_file else '目录'}", "error": f"未选择{'文件' if is_file else '目录'}"}
         selected = str(Path(result.stdout.strip()).expanduser().resolve())
-        return {"accepted": True, "action_id": None, "task_id": None, "message": f"已选择{'文件' if is_model else '目录'}", "error": None, "kind": kind, "path": selected}
+        return {"accepted": True, "action_id": None, "task_id": None, "message": f"已选择{'文件' if is_file else '目录'}", "error": None, "kind": kind, "path": selected}
 
     def choose_directory(self, kind: str) -> dict[str, Any]:
         """Compatibility wrapper for callers that only offer directories."""
@@ -303,22 +304,28 @@ class AppService:
     def open_task_path(self, task_id: str, kind: str) -> dict[str, Any]:
         config = self.config
         database = self.database
-        if kind not in {"markdown", "output"}:
-            return {"accepted": False, "action_id": None, "task_id": task_id, "message": "打开操作参数无效", "error": "只允许打开 Markdown 或输出目录"}
+        if kind not in {"markdown", "txt", "srt", "output"}:
+            return {"accepted": False, "action_id": None, "task_id": task_id, "message": "打开操作参数无效", "error": "只允许打开 Markdown、TXT、SRT 或输出目录"}
         if config is None or database is None:
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "请先完成设置", "error": "未配置"}
         task = database.task_by_id(task_id)
         if task is None:
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "找不到任务", "error": "任务不存在"}
-        raw = task["markdown_path"] if kind == "markdown" else task["output_dir"]
+        raw_by_kind = {
+            "markdown": task["markdown_path"],
+            "txt": task["txt_path"],
+            "srt": task["srt_path"],
+            "output": task["output_dir"],
+        }
+        raw = raw_by_kind[kind]
         if not raw:
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "结果尚未生成", "error": "路径不存在"}
         target = Path(raw).resolve(strict=False)
         root = config.output_dir.resolve(strict=False)
         if target != root and root not in target.parents:
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "结果路径不安全", "error": "路径超出输出目录"}
-        if kind == "markdown" and not target.is_file():
-            return {"accepted": False, "action_id": None, "task_id": task_id, "message": "Markdown 文件不存在", "error": "文件不存在"}
+        if kind in {"markdown", "txt", "srt"} and not target.is_file():
+            return {"accepted": False, "action_id": None, "task_id": task_id, "message": f"{kind.upper()} 文件不存在", "error": "文件不存在"}
         if kind == "output" and not target.is_dir():
             return {"accepted": False, "action_id": None, "task_id": task_id, "message": "输出目录不存在", "error": "目录不存在"}
         action_id = uuid.uuid4().hex

@@ -171,6 +171,29 @@ PlugScribe 不绑定某一个录音笔品牌。只要系统能访问录音文件
 
 PlugScribe 应该常驻后台，只有在发现异常、需要选择策略或处理完成时通知用户。
 
+## 转录工具与长录音切片
+
+设置页可以在本机 Whisper 和 MiniMax 之间切换。MiniMax 的 API Key 只填写本机文件路径，PlugScribe 每次请求时读取，不会写入 `config.json`。
+
+MiniMax 长录音默认使用静默感知切片：先用 FFmpeg/ffprobe 找到接近目标长度的自然停顿，再保留少量上下文重叠，最后对重叠窗口产生的重复片段做合并。也可以切换到固定时长；固定时长同样保留重叠。当前实现使用成熟的 FFmpeg 能量静音检测，不额外引入重量级神经 VAD 依赖；如果真实音频显示静音检测不足，再评估接入 Silero/WebRTC VAD。
+
+可输出 Markdown、TXT 和 SRT，并分别控制时间戳和说话人显示。MiniMax 的 `verbose_json` 结果会保留句级时间戳和说话人信息。
+
+## 基准测试
+
+可以用同一份 `transcript.json` 对照 TXT/SRT 参考文件，分别查看文字准确度、分段边界、标点和说话人信息：
+
+```bash
+python3 -m plugscribe benchmark \
+  --audio /path/to/audio.mp3 \
+  --hypothesis /path/to/transcript.json \
+  --reference-txt /path/to/reference.txt \
+  --reference-srt /path/to/reference.srt \
+  --output artifacts/benchmarks/report.json
+```
+
+报告把 TXT、SRT 的 CER 分开计算；SRT 负责时间边界和说话人对照，不把断句差异混进模型文字准确度。当前真实短音频的对比记录见 [`docs/product/M3_BENCHMARK.md`](docs/product/M3_BENCHMARK.md)。
+
 ## 处理状态
 
 每个录音可以经历以下状态：

@@ -111,16 +111,45 @@ def run_preflight(values: dict[str, Any], config_path: Path) -> dict[str, Any]:
     items.append(_directory_check("output", "输出目录", output))
     items.append(_directory_check("app_data", "应用数据", app_data))
 
-    for key, label, value in (("ffmpeg", "FFmpeg", config.ffmpeg), ("whisper_cli", "whisper-cli", config.whisper_cli)):
-        executable = _executable(value)
-        items.append(Check(key, label, "ok" if executable else "error",
-                           f"已找到：{executable}" if executable else f"找不到可执行文件：{value}",
-                           "安装对应工具，或填写可执行文件的完整路径" if not executable else ""))
+    ffmpeg_executable = _executable(config.ffmpeg)
+    items.append(Check(
+        "ffmpeg", "FFmpeg", "ok" if ffmpeg_executable else "error",
+        f"已找到：{ffmpeg_executable}" if ffmpeg_executable else f"找不到可执行文件：{config.ffmpeg}",
+        "安装 FFmpeg，或填写可执行文件的完整路径" if not ffmpeg_executable else "",
+    ))
 
-    model_ok = config.model_path.is_file() and os.access(config.model_path, os.R_OK)
-    items.append(Check("model", "转录模型", "ok" if model_ok else "error",
-                       f"模型可读取：{config.model_path}" if model_ok else f"模型不存在或不可读：{config.model_path}",
-                       "准备本地模型后在设置中填写路径；应用不会自动下载模型" if not model_ok else ""))
+    if config.transcription_provider == "minimax":
+        ffprobe_executable = shutil.which("ffprobe")
+        items.append(Check(
+            "ffprobe", "音频时长检测", "ok" if ffprobe_executable else "error",
+            f"已找到 ffprobe：{ffprobe_executable}" if ffprobe_executable else "找不到 ffprobe，无法计算长录音切片窗口",
+            "安装 FFmpeg（需包含 ffprobe）" if not ffprobe_executable else "",
+        ))
+
+    if config.transcription_provider == "local":
+        executable = _executable(config.whisper_cli)
+        items.append(Check(
+            "whisper_cli", "本机 Whisper", "ok" if executable else "error",
+            f"已找到：{executable}" if executable else f"找不到可执行文件：{config.whisper_cli}",
+            "安装 whisper.cpp，或填写可执行文件的完整路径" if not executable else "",
+        ))
+    else:
+        key_file = config.minimax_api_key_file
+        key_ok = bool(key_file and key_file.is_file() and os.access(key_file, os.R_OK) and key_file.stat().st_size > 0)
+        items.append(Check(
+            "minimax_api_key", "MiniMax API Key", "ok" if key_ok else "error",
+            "API Key 文件可读取且未写入配置" if key_ok else "MiniMax API Key 文件不存在、为空或不可读",
+            "请选择保存 API Key 的本地文件；密钥不会写入 config.json" if not key_ok else "",
+        ))
+        items.append(Check("minimax_model", "MiniMax 模型", "ok", f"使用 {config.minimax_model}"))
+
+    if config.transcription_provider == "local":
+        model_ok = config.model_path.is_file() and os.access(config.model_path, os.R_OK)
+        items.append(Check("model", "本地模型", "ok" if model_ok else "error",
+                           f"模型可读取：{config.model_path}" if model_ok else f"模型不存在或不可读：{config.model_path}",
+                           "准备本地模型后在设置中填写路径" if not model_ok else ""))
+    else:
+        items.append(Check("model", "本地模型", "ok", "当前使用 MiniMax，不需要本地模型"))
 
     errors = [item for item in items if item.status == "error"]
     return {

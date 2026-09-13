@@ -7,11 +7,20 @@ import time
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 from plugscribe.config import Config
+from plugscribe.benchmark import markdown_report, run_benchmark
+from plugscribe.chunking import SilenceGap, parse_silencedetect, plan_chunks
 from plugscribe.export import ExportError, Exporter
 from plugscribe.pipeline import Pipeline
-from plugscribe.transcription import WhisperCppTranscriber, transcript_from_engine_json
+from plugscribe.transcription import (
+    MiniMaxTranscriber,
+    Segment,
+    WhisperCppTranscriber,
+    _merge_overlap_duplicates,
+    transcript_from_engine_json,
+)
 
 
 class FakeTranscriber:
@@ -58,6 +67,7 @@ class PipelineTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
+        self.root = root
         self.source = root / "source"
         self.output = root / "output"
         self.app_data = root / "app-data"
@@ -344,6 +354,117 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result["text"], "你好")
         self.assertEqual(result["segments"][0]["start"], 0.5)
         self.assertEqual(result["processing"]["engine"], "whisper.cpp")
+
+    def test_minimax_adapter_normalizes_speakers_and_offsets_chunks(self):
+        audio_file = self.source / "adapter.mp3"
+        audio_file.write_bytes(b"audio")
+        key_file = self.app_data / "minimax.key"
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        key_file.write_text("sk-test", encoding="utf-8")
+        chunk = self.app_data / "chunk.mp3"
+        chunk.write_bytes(b"chunk")
+        responses = iter([
+            {"text": "甲在说话。", "segments": [{"start": 0, "end": 1.5, "text": "甲在说话。", "speaker": 0}], "n_speakers": 2},
+            {"text": "乙接着说。", "segments": [{"start": 0.2, "end": 1.1, "text": "乙接着说。", "speaker": 1}], "n_speakers": 2},
+        ])
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(next(responses)).encode("utf-8")
+
+        transcriber = MiniMaxTranscriber(key_file, "ffmpeg", chunk_seconds=10)
+        with patch.object(transcriber, "_split_audio", return_value=[(chunk, 0), (chunk, 10)]), \
+                patch("plugscribe.transcription.urlopen", return_value=FakeResponse()):
+            result = transcriber.transcribe(audio_file, task_id="task", content_hash="hash", source_filename=audio_file.name)
+
+        self.assertEqual(result["processing"]["provider"], "minimax")
+        self.assertEqual(result["processing"]["chunks"], 2)
+        self.assertEqual(result["processing"]["n_speakers"], 2)
+        self.assertEqual(result["segments"][1]["start"], 10.2)
+        self.assertEqual(result["segments"][1]["speaker"], "1")
+
+    def test_exporter_generates_txt_and_srt_with_optional_speakers(self):
+        source_file = self.source / "formats.wav"
+        source_file.write_bytes(b"audio")
+        pipeline = self.make_pipeline(FakeTranscriber())
+        pipeline.config = Config(
+            source_dir=self.source, output_dir=self.output, app_data_dir=self.app_data,
+            model_path=self.config.model_path, stable_window_seconds=0,
+            output_formats=frozenset({"markdown", "txt", "srt"}),
+            include_timestamps=True, include_speakers=True,
+        )
+        from plugscribe.util import file_hash
+        task = {
+            "id": "task", "content_hash": file_hash(source_file), "original_filename": "formats.wav",
+            "imported_path": str(source_file), "output_dir": None, "imported_at": "2026-09-13T00:00:00+08:00",
+            "discovered_at": "2026-09-13T00:00:00+08:00", "markdown_path": None, "markdown_hash": None,
+        }
+        transcript = {"text": "甲\n乙", "segments": [
+            {"start": 1.25, "end": 2.5, "text": "甲", "speaker": "0"},
+            {"start": 2.5, "end": 4, "text": "乙", "speaker": "1"},
+        ], "processing": {"engine": "MiniMax"}}
+        exported = Exporter(self.output, formats={"markdown", "txt", "srt"}, include_timestamps=True, include_speakers=True).export(task, transcript)
+        self.assertIn("说话人 0", Path(exported["txt_path"]).read_text(encoding="utf-8"))
+        srt = Path(exported["srt_path"]).read_text(encoding="utf-8")
+        self.assertIn("00:00:01,250 --> 00:00:02,500", srt)
+        self.assertIn("说话人 1", srt)
+
+    def test_benchmark_separates_text_and_segmentation_metrics(self):
+        audio = self.source / "benchmark.mp3"
+        audio.write_bytes(b"audio")
+        reference_txt = self.root / "reference.txt"
+        reference_txt.write_text("文字记录:\n甲 00:00\n你好。\n乙 00:02\n世界。\n", encoding="utf-8")
+        reference_srt = self.root / "reference.srt"
+        reference_srt.write_text(
+            "1\n00:00:00,000 --> 00:00:02,000\n甲: 你好。\n\n"
+            "2\n00:00:02,000 --> 00:00:04,000\n乙: 世界。\n", encoding="utf-8"
+        )
+        hypothesis = self.root / "hypothesis.json"
+        hypothesis.write_text(json.dumps({
+            "text": "你好。世界。",
+            "segments": [
+                {"start": 0.2, "end": 1.8, "text": "你好。"},
+                {"start": 1.8, "end": 4.1, "text": "世界。"},
+            ],
+            "processing": {"engine": "whisper.cpp"},
+        }, ensure_ascii=False), encoding="utf-8")
+
+        report = run_benchmark(audio, hypothesis, reference_txt, reference_srt)
+
+        self.assertEqual(report["text"]["content_only"]["edit_distance"], 0)
+        self.assertEqual(report["segmentation"]["hypothesis_segments"], 2)
+        self.assertFalse(report["speakers"]["speaker_information_present"])
+        self.assertIn("切片", markdown_report(report))
+
+    def test_silence_aware_chunk_plan_uses_gaps_and_overlap(self):
+        gaps = parse_silencedetect("silence_start: 58.0\nsilence_end: 60.0\nsilence_start: 118.0\nsilence_end: 120.0")
+        self.assertEqual(gaps, [SilenceGap(58.0, 60.0), SilenceGap(118.0, 120.0)])
+        chunks = plan_chunks(180, gaps, target_seconds=60, overlap_seconds=2)
+        self.assertEqual(chunks[0].end, 58.0)
+        self.assertEqual(chunks[1].start, 56.0)
+        self.assertEqual(chunks[1].end, 118.0)
+        self.assertEqual(chunks[-1].end, 180.0)
+        self.assertTrue(all(chunk.end - chunk.start <= 480 for chunk in chunks))
+
+        fixed_chunks = plan_chunks(150, [], target_seconds=60, overlap_seconds=2)
+        self.assertEqual([(chunk.start, chunk.end) for chunk in fixed_chunks], [
+            (0.0, 60.0), (58.0, 118.0), (116.0, 150.0),
+        ])
+
+    def test_overlap_duplicate_segments_are_merged_without_losing_speaker(self):
+        merged = _merge_overlap_duplicates([
+            Segment(57.0, 59.0, "这是同一句话。", speaker="S1"),
+            Segment(58.0, 60.0, "这是同一句话。", speaker="S1"),
+        ])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual((merged[0].start, merged[0].end), (57.0, 60.0))
+        self.assertEqual(merged[0].speaker, "S1")
 
 
 if __name__ == "__main__":

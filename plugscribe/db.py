@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     transcript_hash TEXT,
     markdown_path TEXT,
     markdown_hash TEXT,
+    txt_path TEXT,
+    txt_hash TEXT,
+    srt_path TEXT,
+    srt_hash TEXT,
     started_at TEXT,
     completed_at TEXT,
     duration_seconds REAL,
@@ -141,6 +145,10 @@ class Database:
                 ("started_at", "TEXT"),
                 ("completed_at", "TEXT"),
                 ("duration_seconds", "REAL"),
+                ("txt_path", "TEXT"),
+                ("txt_hash", "TEXT"),
+                ("srt_path", "TEXT"),
+                ("srt_hash", "TEXT"),
             ):
                 if name not in columns:
                     connection.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
