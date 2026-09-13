@@ -35,7 +35,7 @@ class Config:
     minimax_api_key_file: Path | None = None
     minimax_model: str = "asr-1.0"
     minimax_endpoint: str = "https://api.minimaxi.com/v1/speech_to_text"
-    minimax_chunk_seconds: int = 450
+    minimax_chunk_seconds: int = 120
     minimax_chunking: str = "silence"
     minimax_overlap_seconds: float = 2.0
     minimax_silence_threshold_db: float = -35.0
@@ -151,7 +151,7 @@ class Config:
             minimax_api_key_file=optional_file("minimax_api_key_file"),
             minimax_model=str(values.get("minimax_model", "asr-1.0")).strip() or "asr-1.0",
             minimax_endpoint=endpoint,
-            minimax_chunk_seconds=int(values.get("minimax_chunk_seconds", 450)),
+            minimax_chunk_seconds=int(values.get("minimax_chunk_seconds", 120)),
             minimax_chunking=chunking,
             minimax_overlap_seconds=float(values.get("minimax_overlap_seconds", 2)),
             minimax_silence_threshold_db=float(values.get("minimax_silence_threshold_db", -35)),
@@ -219,7 +219,7 @@ def write_example(path: str | Path) -> Path:
         "minimax_api_key_file": "",
         "minimax_model": "asr-1.0",
         "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
-        "minimax_chunk_seconds": 450,
+        "minimax_chunk_seconds": 120,
         "minimax_chunking": "silence",
         "minimax_overlap_seconds": 2,
         "minimax_silence_threshold_db": -35,
