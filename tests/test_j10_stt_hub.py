@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from plugscribe.config import Config
+from plugscribe.transcription import MiniMaxTranscriber, TranscriptionError
+
+
+class _Response:
+    def __init__(self, payload: dict[str, object]):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class SttHubIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        self.source = root / "source"
+        self.output = root / "output"
+        self.app_data = root / "app-data"
+        self.source.mkdir()
+        self.key_file = self.app_data / "client-token"
+        self.key_file.parent.mkdir(parents=True)
+        self.key_file.write_text("test-token", encoding="utf-8")
+        self.chunk = self.app_data / "chunk.mp3"
+        self.chunk.write_bytes(b"fake audio")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def config_values(self, **overrides):
+        values = {
+            "source_dir": str(self.source),
+            "output_dir": str(self.output),
+            "app_data_dir": str(self.app_data),
+            "model_path": str(self.app_data / "model.bin"),
+            "transcription_provider": "minimax",
+        }
+        values.update(overrides)
+        return values
+
+    def test_default_minimax_profile_remains_https_only(self):
+        with self.assertRaisesRegex(ValueError, "必须使用 HTTPS"):
+            Config.from_dict(self.config_values(minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text"))
+
+    def test_stt_hub_profile_allows_tailscale_http_and_round_trips(self):
+        values = self.config_values(
+            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint_profile="stt-hub",
+        )
+        config = Config.from_dict(values)
+        self.assertEqual(config.minimax_endpoint_profile, "stt-hub")
+        self.assertEqual(config.to_dict()["minimax_endpoint_profile"], "stt-hub")
+
+    def test_stt_hub_profile_rejects_public_http_endpoint(self):
+        with self.assertRaisesRegex(ValueError, "私网或 Tailscale"):
+            Config.from_dict(self.config_values(
+                minimax_endpoint="http://8.8.8.8:8188/v1/speech_to_text",
+                minimax_endpoint_profile="stt-hub",
+            ))
+
+    def test_stt_hub_maps_compatibility_model_only_on_wire(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            model="asr-1.0",
+            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["body"] = request.data
+            captured["timeout"] = timeout
+            return _Response({
+                "text": "测试完成",
+                "segments": [{"start": 0, "end": 1, "text": "测试完成"}],
+            })
+
+        with patch("plugscribe.transcription.urlopen", side_effect=fake_urlopen):
+            result = transcriber._request_chunk(self.chunk, "test-token")
+
+        self.assertIn(b'name="model"\r\n\r\nwhisperx-large-v3', captured["body"])
+        self.assertEqual(result["text"], "测试完成")
+        self.assertEqual(transcriber.request_model, "whisperx-large-v3")
+
+    def test_stt_hub_result_records_effective_and_requested_models(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            model="asr-1.0",
+            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        with patch.object(transcriber, "_split_audio", return_value=[(self.chunk, 0)]), \
+                patch("plugscribe.transcription.urlopen", return_value=_Response({
+                    "text": "测试完成",
+                    "segments": [{"start": 0, "end": 1, "text": "测试完成"}],
+                })):
+            result = transcriber.transcribe(
+                self.chunk,
+                task_id="task",
+                content_hash="hash",
+                source_filename="sample.mp3",
+            )
+
+        self.assertEqual(result["processing"]["provider"], "stt-hub")
+        self.assertEqual(result["processing"]["engine"], "stt-hub")
+        self.assertEqual(result["processing"]["model"], "whisperx-large-v3")
+        self.assertEqual(result["processing"]["requested_model"], "asr-1.0")
+
+    def test_minimax_profile_does_not_remap_asr_model(self):
+        transcriber = MiniMaxTranscriber(self.key_file, "ffmpeg", model="asr-1.0")
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["body"] = request.data
+            return _Response({"text": "MiniMax", "segments": []})
+
+        with patch("plugscribe.transcription.urlopen", side_effect=fake_urlopen):
+            transcriber._request_chunk(self.chunk, "test-token")
+
+        self.assertIn(b'name="model"\r\n\r\nasr-1.0', captured["body"])
+        self.assertEqual(transcriber.request_model, "asr-1.0")
+
+    def test_stt_hub_error_preserves_canonical_error_category(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        response = _Response({"base_resp": {"status_code": 400, "status_msg": "unsupported_option"}})
+        with patch("plugscribe.transcription.urlopen", return_value=response):
+            with self.assertRaisesRegex(TranscriptionError, r"stt-hub 语音识别失败：unsupported_option"):
+                transcriber._request_chunk(self.chunk, "test-token")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .config import Config
+from .config import Config, STT_HUB_MODEL_ALIASES, validate_minimax_endpoint
 from .chunking import detect_silences, extract_chunks, plan_chunks, probe_duration
 
 
@@ -270,6 +270,7 @@ class MiniMaxTranscriber:
         ffmpeg: str,
         model: str = "asr-1.0",
         endpoint: str = "https://api.minimaxi.com/v1/speech_to_text",
+        endpoint_profile: str = "minimax",
         language: str = "zh",
         chunk_seconds: int = 450,
         chunking: str = "silence",
@@ -281,12 +282,28 @@ class MiniMaxTranscriber:
         self.ffmpeg = ffmpeg
         self.model = model
         self.endpoint = endpoint
+        self.endpoint_profile = endpoint_profile
         self.language = language
         self.chunk_seconds = chunk_seconds
         self.chunking = chunking
         self.overlap_seconds = overlap_seconds
         self.silence_threshold_db = silence_threshold_db
         self.silence_duration = silence_duration
+        try:
+            validate_minimax_endpoint(endpoint, endpoint_profile)
+        except ValueError as error:
+            raise TranscriptionError(str(error)) from error
+
+    @property
+    def request_model(self) -> str:
+        """Resolve only stt-hub compatibility aliases for wire requests."""
+        if self.endpoint_profile == "stt-hub":
+            return STT_HUB_MODEL_ALIASES.get(self.model, self.model)
+        return self.model
+
+    @property
+    def provider_label(self) -> str:
+        return "stt-hub" if self.endpoint_profile == "stt-hub" else "MiniMax"
 
     def _api_key(self) -> str:
         if self.api_key_file is None:
@@ -364,7 +381,7 @@ class MiniMaxTranscriber:
 
     def _request_chunk(self, chunk: Path, api_key: str) -> dict[str, Any]:
         fields = {
-            "model": self.model,
+            "model": self.request_model,
             "response_format": "verbose_json",
             "timestamp_level": "sentence",
             "stream": "false",
@@ -387,20 +404,20 @@ class MiniMaxTranscriber:
             with urlopen(request, timeout=300) as response:
                 raw = response.read()
         except HTTPError as error:
-            raise TranscriptionError(f"MiniMax 语音识别失败（HTTP {error.code}）：{self._response_error(error.read())}") from error
+            raise TranscriptionError(f"{self.provider_label} 语音识别失败（HTTP {error.code}）：{self._response_error(error.read())}") from error
         except URLError as error:
-            raise TranscriptionError(f"MiniMax 网络请求失败：{error.reason}") from error
+            raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error.reason}") from error
         except OSError as error:
-            raise TranscriptionError(f"MiniMax 网络请求失败：{error}") from error
+            raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error}") from error
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise TranscriptionError("MiniMax 返回的结果不是有效 JSON") from error
+            raise TranscriptionError(f"{self.provider_label} 返回的结果不是有效 JSON") from error
         if not isinstance(payload, dict):
-            raise TranscriptionError("MiniMax 返回的结果不是对象")
+            raise TranscriptionError(f"{self.provider_label} 返回的结果不是对象")
         base = payload.get("base_resp")
         if isinstance(base, dict) and int(base.get("status_code", 0) or 0) != 0:
-            raise TranscriptionError(f"MiniMax 语音识别失败：{self._response_error(raw)}")
+            raise TranscriptionError(f"{self.provider_label} 语音识别失败：{self._response_error(raw)}")
         return payload
 
     def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
@@ -414,8 +431,8 @@ class MiniMaxTranscriber:
                 transcript = transcript_from_engine_json(
                     payload,
                     language=self.language,
-                    engine="MiniMax",
-                    model=self.model,
+                    engine=self.provider_label,
+                    model=self.request_model,
                 )
                 if transcript.segments:
                     for segment in transcript.segments:
@@ -438,16 +455,18 @@ class MiniMaxTranscriber:
             text=text,
             segments=tuple(all_segments),
             language=self.language,
-            engine="MiniMax",
-            model=self.model,
+            engine=self.provider_label,
+            model=self.request_model,
         ).to_dict(task_id=task_id, content_hash=content_hash, source_filename=source_filename)
         result["processing"].update({
-            "provider": "minimax",
+            "provider": self.endpoint_profile,
             "chunks": len(chunks),
             "n_speakers": len(speakers) if speakers else None,
             "chunking": self.chunking,
             "overlap_seconds": self.overlap_seconds,
         })
+        if self.request_model != self.model:
+            result["processing"]["requested_model"] = self.model
         return result
 
 
@@ -458,6 +477,7 @@ def build_transcriber(config: Config) -> TranscriptionProvider:
             config.ffmpeg,
             model=config.minimax_model,
             endpoint=config.minimax_endpoint,
+            endpoint_profile=config.minimax_endpoint_profile,
             language=config.language,
             chunk_seconds=config.minimax_chunk_seconds,
             chunking=config.minimax_chunking,

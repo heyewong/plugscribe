@@ -1,16 +1,61 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
 SUPPORTED_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
 SUPPORTED_TRANSCRIPTION_PROVIDERS = frozenset({"local", "minimax"})
 SUPPORTED_OUTPUT_FORMATS = frozenset({"markdown", "txt", "srt"})
 SUPPORTED_MINIMAX_CHUNKING = frozenset({"fixed", "silence"})
+SUPPORTED_MINIMAX_ENDPOINT_PROFILES = frozenset({"minimax", "stt-hub"})
+STT_HUB_MODEL_ALIASES = {"asr-1.0": "whisperx-large-v3"}
+
+
+def _is_private_or_tailscale_host(host: str) -> bool:
+    """Return whether an stt-hub host is in a non-public address space.
+
+    stt-hub is an explicitly opt-in private integration.  IP literals are
+    checked locally so an HTTP endpoint cannot silently be pointed at a
+    public service; the two reserved DNS suffixes cover Tailscale and local
+    network names without doing a DNS lookup during config validation.
+    """
+    normalized = host.rstrip(".").lower()
+    if normalized in {"localhost"} or normalized.endswith((".local", ".ts.net")):
+        return True
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    # 100.64.0.0/10 is Tailscale's usual CGNAT range, which Python's
+    # ipaddress module intentionally does not classify as private.
+    tailscale_range = ipaddress.ip_network("100.64.0.0/10")
+    return address.is_private or address.is_loopback or address.is_link_local or address in tailscale_range
+
+
+def validate_minimax_endpoint(endpoint: str, profile: str = "minimax") -> str:
+    """Validate and return a transcription endpoint.
+
+    The default MiniMax profile remains HTTPS-only.  HTTP is permitted only
+    for an explicitly selected stt-hub profile and a private/Tailscale host.
+    """
+    if profile not in SUPPORTED_MINIMAX_ENDPOINT_PROFILES:
+        raise ValueError(f"不支持的 MiniMax 接口配置：{profile}")
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("MiniMax 接口地址必须是有效的 HTTP(S) URL")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("转录接口地址不能包含用户信息、查询参数或片段")
+    if profile == "minimax" and parsed.scheme != "https":
+        raise ValueError("MiniMax 接口地址必须使用 HTTPS")
+    if profile == "stt-hub" and not _is_private_or_tailscale_host(parsed.hostname):
+        raise ValueError("stt-hub 接口地址必须指向私网或 Tailscale 主机")
+    return endpoint
 
 
 def expand_path(value: str | Path) -> Path:
@@ -35,6 +80,7 @@ class Config:
     minimax_api_key_file: Path | None = None
     minimax_model: str = "asr-1.0"
     minimax_endpoint: str = "https://api.minimaxi.com/v1/speech_to_text"
+    minimax_endpoint_profile: str = "minimax"
     minimax_chunk_seconds: int = 120
     minimax_chunking: str = "silence"
     minimax_overlap_seconds: float = 2.0
@@ -64,6 +110,7 @@ class Config:
             "minimax_api_key_file": str(self.minimax_api_key_file) if self.minimax_api_key_file else "",
             "minimax_model": self.minimax_model,
             "minimax_endpoint": self.minimax_endpoint,
+            "minimax_endpoint_profile": self.minimax_endpoint_profile,
             "minimax_chunk_seconds": self.minimax_chunk_seconds,
             "minimax_chunking": self.minimax_chunking,
             "minimax_overlap_seconds": self.minimax_overlap_seconds,
@@ -121,9 +168,9 @@ class Config:
             raise ValueError(f"不支持的输出格式: {', '.join(sorted(unsupported_formats))}")
         if not output_formats:
             raise ValueError("至少选择一种输出格式")
+        endpoint_profile = str(values.get("minimax_endpoint_profile", "minimax")).strip().lower()
         endpoint = str(values.get("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text")).strip()
-        if not endpoint.startswith("https://"):
-            raise ValueError("MiniMax 接口地址必须使用 HTTPS")
+        validate_minimax_endpoint(endpoint, endpoint_profile)
         chunking = str(values.get("minimax_chunking", "silence")).strip().lower()
         if chunking not in SUPPORTED_MINIMAX_CHUNKING:
             raise ValueError(f"不支持的 MiniMax 切片方式：{chunking}")
@@ -151,6 +198,7 @@ class Config:
             minimax_api_key_file=optional_file("minimax_api_key_file"),
             minimax_model=str(values.get("minimax_model", "asr-1.0")).strip() or "asr-1.0",
             minimax_endpoint=endpoint,
+            minimax_endpoint_profile=endpoint_profile,
             minimax_chunk_seconds=int(values.get("minimax_chunk_seconds", 120)),
             minimax_chunking=chunking,
             minimax_overlap_seconds=float(values.get("minimax_overlap_seconds", 2)),
@@ -219,6 +267,7 @@ def write_example(path: str | Path) -> Path:
         "minimax_api_key_file": "",
         "minimax_model": "asr-1.0",
         "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
+        "minimax_endpoint_profile": "minimax",
         "minimax_chunk_seconds": 120,
         "minimax_chunking": "silence",
         "minimax_overlap_seconds": 2,

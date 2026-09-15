@@ -255,6 +255,20 @@ python3 -m plugscribe init config.json
 }
 ```
 
+默认的 MiniMax endpoint profile 是 `minimax`，并始终要求 HTTPS。若使用已明确配置的私有/Tailscale stt-hub endpoint，保留 `transcription_provider: "minimax"`，并同时设置 profile、endpoint 和本地 client token 文件：
+
+```json
+{
+  "transcription_provider": "minimax",
+  "minimax_endpoint_profile": "stt-hub",
+  "minimax_endpoint": "http://100.74.232.3:8188/v1/speech_to_text",
+  "minimax_api_key_file": "~/Library/Application Support/PlugScribe/stt-hub.token",
+  "minimax_model": "asr-1.0"
+}
+```
+
+stt-hub profile 只接受私网、Tailscale（`100.64.0.0/10` 或 `.ts.net`）和本机地址；HTTP 不会对公网地址放行。为兼容 stt-hub Worker，profile 下的 `asr-1.0` 仅在请求线上映射为 `whisperx-large-v3`，真实 MiniMax profile 的模型语义不变。
+
 启动持续扫描：
 
 ```sh
