@@ -148,6 +148,18 @@ class SttHubIntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(TranscriptionError, r"stt-hub 语音识别失败：unsupported_option"):
                 transcriber._request_chunk(self.chunk, "test-token")
 
+    def test_stt_hub_nested_error_code_is_not_rendered_as_raw_dict(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        response = _Response({"error": {"code": "unsupported_option", "message": "model rejected"}})
+        with patch("plugscribe.transcription.urlopen", return_value=response):
+            with self.assertRaisesRegex(TranscriptionError, r"stt-hub 语音识别失败：unsupported_option"):
+                transcriber._request_chunk(self.chunk, "test-token")
+
 
 if __name__ == "__main__":
     unittest.main()

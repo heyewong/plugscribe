@@ -372,7 +372,12 @@ class MiniMaxTranscriber:
             if isinstance(base, dict) and base.get("status_msg"):
                 return str(base["status_msg"])
             if isinstance(payload, dict):
-                for key in ("message", "error", "msg"):
+                nested_error = payload.get("error")
+                if isinstance(nested_error, dict):
+                    for key in ("code", "type", "message", "detail"):
+                        if nested_error.get(key):
+                            return str(nested_error[key])
+                for key in ("code", "error_code", "message", "error", "msg"):
                     if payload.get(key):
                         return str(payload[key])
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -417,6 +422,8 @@ class MiniMaxTranscriber:
             raise TranscriptionError(f"{self.provider_label} 返回的结果不是对象")
         base = payload.get("base_resp")
         if isinstance(base, dict) and int(base.get("status_code", 0) or 0) != 0:
+            raise TranscriptionError(f"{self.provider_label} 语音识别失败：{self._response_error(raw)}")
+        if self.endpoint_profile == "stt-hub" and payload.get("error"):
             raise TranscriptionError(f"{self.provider_label} 语音识别失败：{self._response_error(raw)}")
         return payload
 
