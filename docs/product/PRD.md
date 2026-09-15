@@ -1,7 +1,7 @@
 # PlugScribe MVP 产品需求文档
 
-- 版本：v0.1
-- 日期：2026-09-03
+- 版本：v0.2
+- 日期：2026-09-06
 - 状态：开发交接稿，真实设备兼容性待验证
 - 范围：产品需求与架构建议；本文不代表功能已实现
 
@@ -11,7 +11,7 @@
 
 核心体验：首次选择录音目录和输出目录；之后插入设备，程序自动导入，提示可以弹出设备，后台完成转录并保存 Markdown。
 
-价值重点是可靠接入、自动处理和普通文件输出。转录使用成熟引擎。
+价值重点是可靠接入、自动处理和普通文件输出。转录使用成熟引擎。产品长期定位从“USB 录音笔专用工具”扩展为“开放的录音采集后处理层”；USB 目录是第一个接入适配器，而不是核心架构本身。
 
 ## 2. 目标用户与使用场景
 
@@ -56,6 +56,8 @@
 ### 明确不做
 
 自动删除或移动设备原件、实时转录、云端转录、多设备配置、自动猜测录音目录、说话人识别、知识库问答、账号系统、付费系统、移动端、MCP 服务和多格式导出中心。
+
+这里的“不做 MCP”指 M1 不交付 MCP Server；核心接口和数据模型应允许以后在 REST/API 之上增加薄 MCP 适配器。
 
 ## 4. 用户流程
 
@@ -132,7 +134,111 @@
 
 ## 7. 架构建议
 
-使用一个后台进程，内部按职责分模块：
+### 7.1 总体原则
+
+采用“模块化单体 + 端口/适配器”的流行模式。M1 仍是一个本地进程和一个 SQLite，不拆微服务、不引入消息中间件；模块边界围绕可替换能力，而不是围绕 UI 页面。
+
+```text
+                       ┌─ USB / watch folder（M1）
+Capture source ports ←─┼─ HTTP upload / Wi-Fi recorder（以后）
+                       └─ Plaud/Riffado / S3 import（以后）
+                                  │
+                                  ▼
+                         Recording 核心资源
+                                  │
+                    content-addressed 原始音频
+                                  │
+               ingest → transcribe → enrich → publish
+                         持久化阶段状态
+                    ┌─────────────┴─────────────┐
+                    ▼                           ▼
+           文件系统 / S3 存储适配器      本地 / OpenAI-compatible AI
+                    │                           │
+                    └─────────────┬─────────────┘
+                                  ▼
+                    Markdown / REST / Webhook / MCP
+```
+
+这个结构吸收了 Riffado、open-plaud 和常见媒体处理系统的共同做法：采集设备保持简单；后端保存原始资产；AI provider 可替换；通过 API 和事件连接外部自动化。
+
+### 7.2 一个核心资源
+
+系统的核心对象是 `Recording`，而不是文件路径或某一品牌设备。建议最小字段：
+
+```text
+Recording
+  id                  # 系统稳定 ID，推荐 UUIDv7 或 ULID
+  content_hash        # 原始音频 SHA-256，唯一去重键
+  original_name
+  media_type
+  size_bytes
+  duration_ms         # 可在解码探测后填写
+  source_type         # folder；以后可为 upload、riffado、s3
+  source_ref          # 来源适配器内部引用
+  captured_at         # 有可信信息时填写
+  imported_at
+  audio_object_key    # 逻辑存储键，不暴露本地绝对路径给核心逻辑
+```
+
+来源记录与 Recording 分开保存，允许同一内容从多个位置被发现，同时只生成一份转录。转录、摘要和导出作为 Recording 的派生产物，记录各自 provider、模型、版本、状态和生成时间。这样更换模型时可保留旧结果，而不需要伪造一条新录音。
+
+### 7.3 端口与适配器
+
+核心只依赖小接口：
+
+- `SourceAdapter`：列出候选录音、打开只读字节流、提供来源元数据。
+- `ObjectStore`：写入、读取和核验原始音频及派生产物。M1 实现本地文件系统；以后可接 S3-compatible。
+- `Transcriber`：接收本地可读音频，返回统一的分段转录结构。M1 只实现一个实际 provider。
+- `Enricher`：从 transcript 生成笔记或结构化信息。M2 再实现。
+- `Publisher`：写 Markdown；以后可增加 webhook、REST 查询或外部知识系统适配器。
+
+适配器的配置应使用带 `type` 的结构，而不是把 `watch_folder`、`whisper_cpp_path` 散落进核心状态。例如：
+
+```yaml
+sources:
+  - type: folder
+    path: /Volumes/RECORDER/RECORD
+storage:
+  type: filesystem
+transcription:
+  type: whisper_cpp
+```
+
+M1 不要求动态插件加载。Python 协议/抽象类加显式注册表已经足够。
+
+### 7.4 持久流水线与事件
+
+每个处理步骤视为幂等 job：`ingest`、`probe`、`transcribe`、`publish_transcript`，M2 再增加 `enrich`。SQLite 同时存 Recording、产物和 job 状态；worker 通过原子领取任务保证单实例或意外双开时不会重复执行。
+
+步骤完成后，在同一数据库事务中写状态和事件记录（transactional outbox 模式）。M1 可以仅在本地消费这些事件，用于通知和日志；以后 webhook、自动化、MCP 或 Ontology 接入直接消费同一事件语义，无需改流水线。首批事件建议：
+
+```text
+recording.imported
+transcription.completed
+transcription.failed
+transcript.published
+```
+
+消费者必须按 `event_id` 幂等。事件载荷传 Recording ID、状态和可查询的产物引用，不内嵌整段音频或长转录。M1 不需要网络 webhook 投递、重型 event bus 或复杂 DAG 调度器。
+
+### 7.5 API 与 MCP 的位置
+
+长期采用 API-first：稳定的领域操作先表现为应用服务或 REST，例如列出录音、读取元数据/转录、触发转录和查询 job。Webhook 推送状态变化。MCP 只把这些能力包装为 Agent 工具，不直接读 SQLite，也不承载队列和业务规则。
+
+建议将来最小 MCP 工具保持在高层：`list_recordings`、`get_recording`、`get_transcript`、`search_transcripts`、`retry_processing`。M1 不提前实现搜索或 MCP，但 Recording ID、结构化 transcript 和事件名从现在保持稳定。
+
+### 7.6 部署形态
+
+同一核心可逐步支持两种 profile：
+
+- Desktop Local：当前 M1。目录来源、本地对象存储、SQLite、本地 STT，单进程运行。
+- Home Server：以后接收 Wi-Fi/HTTP 上传，使用 S3-compatible 存储和可配置 AI provider，通过 REST/webhook 连接其他系统。
+
+DIY 录音卡应遵循“dumb capture, smart backend”：固件只负责可靠录音、本地缓存、断点/重试上传和最小状态反馈，不在设备里绑定转录、摘要或知识库。USB 普通录音笔、XIAO ESP32-S3、Plaud/Riffado 最终都只是不同 SourceAdapter。
+
+### 7.7 M1 落地结构
+
+M1 使用一个后台进程，内部按职责分模块：
 
 ```text
 来源扫描 → 可靠导入 → 本地音频 → 转录适配器 → 结果导出
@@ -141,11 +247,12 @@
                                        可选摘要适配器
 ```
 
-原型建议：Python + SQLite + FFmpeg + whisper.cpp。
+原型建议：Python + SQLite + FFmpeg + whisper.cpp。若真实中文样本显示其他本地引擎明显更合适，可替换默认转录适配器；M1 仍只交付一个经过验证的默认实现。
 
-- 扫描器：定期检查配置路径是否存在并扫描文件；挂载事件监听可后加。
+- 扫描器：作为 `folder` 来源适配器，定期检查配置路径是否存在并扫描文件；挂载事件监听可后加。
 - 导入器：稳定性检查、临时复制、校验、去重与来源记录。
-- 队列：SQLite 持久化，串行执行，不引入 Redis 或独立服务。
+- 存储：通过 `ObjectStore` 使用本地文件系统，内容身份与展示文件名分离。
+- 队列：SQLite 持久化，串行执行，不引入 Redis 或独立服务；状态更新与事件 outbox 同事务写入。
 - 转录器：通过子进程调用一个引擎，返回统一分段结构；失败捕获退出状态和可读错误。
 - 导出器：由结构化结果生成普通文件。
 - 外壳：M1 为命令行；M2 增加轻量交互，不让 UI 持有核心任务状态。
@@ -190,5 +297,9 @@
 - [Audio-Transcriber-STT](https://github.com/Mats2208/Audio-Transcriber-STT)：参考分段转录、时间戳和笔记输出。
 - [Whispering](https://github.com/epicenter-so/epicenter/tree/main/apps/whispering)：参考转录产品交互。
 - [MacWhisper Watch Folder](https://docs.macwhisper.com/article/35-automatically-transcribing-files-in-watch-folders)：参考自动转录与导出体验。
+- [Riffado（原 OpenPlaud）](https://github.com/amateo8282/openplaud)：参考多来源方向、S3-compatible 存储、OpenAI-compatible provider、Public API 和签名 webhook；其 AGPL 许可意味着不要无审查复制代码。
+- [open-plaud DIY reference stack](https://github.com/guzus/open-plaud)：参考设备录音/同步与后端 pipeline 解耦、小 provider contract；硬件仍处在早期验证阶段。
+- [MeetingRecorder](https://github.com/Shubhjaiswal408/MeetingRecorder)：参考 XIAO ESP32-S3 Sense 的一键录音、SD 保存和 Wi-Fi 配网；它将云端 STT/摘要放入固件侧，不作为 PlugScribe 的解耦方式照搬。
+- [Crumb](https://github.com/blankchenxm/crumb)：参考开放硬件与服务器处理方向；当前 HTTP 上传和早期成熟度需谨慎看待。
 
 参考不等于直接复用；引入代码前由开发者核对许可、依赖和实际可运行性。
