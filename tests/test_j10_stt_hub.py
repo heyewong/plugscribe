@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plugscribe.config import Config
-from plugscribe.transcription import MiniMaxTranscriber, TranscriptionError
+from plugscribe.transcription import MiniMaxTranscriber, TranscriptionError, build_transcriber
 
 
 class _Response:
@@ -64,6 +64,17 @@ class SttHubIntegrationTests(unittest.TestCase):
         config = Config.from_dict(values)
         self.assertEqual(config.minimax_endpoint_profile, "stt-hub")
         self.assertEqual(config.to_dict()["minimax_endpoint_profile"], "stt-hub")
+
+    def test_build_transcriber_passes_explicit_stt_hub_profile(self):
+        config = Config.from_dict(self.config_values(
+            minimax_api_key_file=str(self.key_file),
+            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint_profile="stt-hub",
+        ))
+        transcriber = build_transcriber(config)
+        self.assertIsInstance(transcriber, MiniMaxTranscriber)
+        self.assertEqual(transcriber.endpoint_profile, "stt-hub")
+        self.assertEqual(transcriber.request_model, "whisperx-large-v3")
 
     def test_stt_hub_profile_rejects_public_http_endpoint(self):
         with self.assertRaisesRegex(ValueError, "私网或 Tailscale"):
