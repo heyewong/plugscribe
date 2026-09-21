@@ -55,6 +55,10 @@ def set_enabled(value: bool, *, config_path: Path, app_data_dir: Path | None = N
         plist = {
             "Label": LABEL,
             "ProgramArguments": [sys.executable, "-m", "plugscribe", "app", "--config", str(config_path.resolve())],
+            # LaunchAgents do not inherit the shell's current directory. The
+            # project is intentionally runnable from source, so make the
+            # package import location explicit for login-start launches.
+            "WorkingDirectory": str(config_path.resolve().parent),
             "RunAtLoad": True,
             "KeepAlive": True,
             "StandardOutPath": str(log_dir / "app.stdout.log"),

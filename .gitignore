@@ -2,5 +2,10 @@ __pycache__/
 *.py[cod]
 .venv/
 config.json
+my_config.json
 .DS_Store
 artifacts/benchmarks/
+frontend/node_modules/
+build/macos/
+release/
+build/

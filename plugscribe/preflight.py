@@ -134,14 +134,17 @@ def run_preflight(values: dict[str, Any], config_path: Path) -> dict[str, Any]:
             "安装 whisper.cpp，或填写可执行文件的完整路径" if not executable else "",
         ))
     else:
-        key_file = config.minimax_api_key_file
+        is_stt_hub = config.minimax_endpoint_profile == "stt-hub"
+        key_file = config.stt_hub_api_key_file if is_stt_hub else config.minimax_api_key_file
         key_ok = bool(key_file and key_file.is_file() and os.access(key_file, os.R_OK) and key_file.stat().st_size > 0)
+        key_label = "stt-hub Token" if is_stt_hub else "MiniMax API Key"
         items.append(Check(
-            "minimax_api_key", "MiniMax API Key", "ok" if key_ok else "error",
-            "API Key 文件可读取且未写入配置" if key_ok else "MiniMax API Key 文件不存在、为空或不可读",
-            "请选择保存 API Key 的本地文件；密钥不会写入 config.json" if not key_ok else "",
+            "stt_hub_api_key" if is_stt_hub else "minimax_api_key", key_label, "ok" if key_ok else "error",
+            f"{key_label} 文件可读取且未写入配置" if key_ok else f"{key_label} 文件不存在、为空或不可读",
+            f"请选择保存 {key_label} 的本地文件；密钥不会写入 config.json" if not key_ok else "",
         ))
-        items.append(Check("minimax_model", "MiniMax 模型", "ok", f"使用 {config.minimax_model}"))
+        model_label = "stt-hub 模型" if is_stt_hub else "MiniMax 模型"
+        items.append(Check("minimax_model", model_label, "ok", f"使用 {config.minimax_model}"))
 
     if config.transcription_provider == "local":
         model_ok = config.model_path.is_file() and os.access(config.model_path, os.R_OK)

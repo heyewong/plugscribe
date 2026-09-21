@@ -6,10 +6,36 @@ from pathlib import Path
 
 from plugscribe.config import Config
 from plugscribe.pipeline import Pipeline
-from plugscribe.ui import build_snapshot
+from plugscribe.ui import PAGE, SETUP_PAGE, build_snapshot
 
 
 class UITests(unittest.TestCase):
+    def test_service_settings_are_mutually_exclusive_and_advanced_chunking_is_collapsed(self):
+        for page in (PAGE, SETUP_PAGE):
+            self.assertIn("MiniMax 官方 API", page)
+            self.assertIn("私有 stt-hub（WhisperX）", page)
+            self.assertNotIn('id="minimax_endpoint_profile"', page)
+            self.assertEqual(page.count('id="minimax_chunking"'), 1)
+            self.assertEqual(page.count('id="stt_hub_chunking"'), 1)
+            self.assertIn('class="provider-advanced provider-minimax"', page)
+            self.assertIn('class="provider-advanced provider-stt-hub"', page)
+            self.assertIn('id="stt_hub_api_key_file"', page)
+            self.assertIn("stt-hub Token 文件", page)
+            self.assertIn("stt-hub-only", page)
+            self.assertIn("provider-advanced').forEach", page)
+            self.assertNotIn('provider-advanced provider-minimax" open', page)
+            self.assertNotIn('provider-advanced provider-stt-hub" open', page)
+            self.assertIn("const remote=p!=='local'", page)
+            self.assertIn('minimax-balance-link', page)
+            self.assertIn('https://platform.minimaxi.com/user-center/payment/balance', page)
+            self.assertIn('minimax-official-only', page)
+            self.assertLess(page.find('id="transcription_provider"'), page.find('class="provider-advanced provider-minimax"'))
+
+        self.assertLess(PAGE.find('class="provider-advanced provider-minimax"'), PAGE.find('settings-heading"><strong>输出与内容'))
+        self.assertLess(SETUP_PAGE.find('class="provider-advanced provider-minimax"'), SETUP_PAGE.find('id="format_markdown"'))
+        self.assertLess(PAGE.find('class="provider-advanced provider-minimax"'), PAGE.find('id="language"'))
+        self.assertLess(SETUP_PAGE.find('class="provider-advanced provider-minimax"'), SETUP_PAGE.find('id="language"'))
+
     def test_snapshot_contains_files_and_task_result_state(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

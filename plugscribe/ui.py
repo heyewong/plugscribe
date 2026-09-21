@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import mimetypes
 import secrets
 import threading
 import time
@@ -11,12 +12,15 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
-from xml.etree import ElementTree
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import Config
 from .db import Database
+from .device import device_info as _device_info
 from .util import iter_files, source_metadata
+
+
+STATIC_DIR = Path(__file__).with_name("static")
 
 
 STAGE_LABELS = {
@@ -24,32 +28,6 @@ STAGE_LABELS = {
     "importing": "正在导入", "imported": "已导入，等待转录", "transcribing": "正在转录",
     "exporting": "正在导出", "completed": "已完成", "no_speech": "未识别到有效语音", "failed": "失败，可重试",
 }
-
-
-def _device_info(source_dir: Path) -> dict[str, Any]:
-    parts = source_dir.parts
-    volume_name = parts[2] if len(parts) > 2 and parts[1] == "Volumes" else None
-    volume_path = Path("/Volumes") / volume_name if volume_name else None
-    capability_path = volume_path / "capability_02.xml" if volume_path else None
-    model = manufacturer = None
-    if capability_path and capability_path.is_file():
-        try:
-            root = ElementTree.parse(capability_path).getroot()
-            for element in root.iter():
-                tag = element.tag.rsplit("}", 1)[-1]
-                if tag == "Model" and element.text:
-                    model = element.text.strip()
-                elif tag == "Manufacturer" and element.text:
-                    manufacturer = element.text.strip()
-        except (OSError, ElementTree.ParseError):
-            pass
-    connected = source_dir.is_dir()
-    return {
-        "connected": connected, "status": "已连接" if connected else "等待设备",
-        "model": model or ("未知设备" if connected else None), "manufacturer": manufacturer,
-        "volume": volume_name, "volume_path": str(volume_path) if volume_path else None,
-        "source_dir": str(source_dir), "capability_path": str(capability_path) if capability_path else None,
-    }
 
 
 def _task_json(task: Any, *, include_preview: bool = False) -> dict[str, Any]:
@@ -131,13 +109,28 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
             and not latest_batch["waiting_stable"]
             and not latest_batch["import_failed"]
         )
+    model_label = "本机 Whisper"
+    if config.transcription_provider == "minimax":
+        model_label = (
+            "私有 stt-hub（WhisperX）"
+            if config.minimax_endpoint_profile == "stt-hub"
+            else "MiniMax 官方 API"
+        )
     return {
         "configured": True, "generated_at": generated_at, "device": _device_info(config.source_dir),
         "model": {
             "provider": config.transcription_provider,
-            "label": "MiniMax" if config.transcription_provider == "minimax" else "本机 Whisper",
+            "label": model_label,
+            "profile": config.minimax_endpoint_profile if config.transcription_provider == "minimax" else None,
             "path": str(config.model_path),
-            "available": config.minimax_api_key_file.is_file() if config.transcription_provider == "minimax" and config.minimax_api_key_file else config.model_path.is_file(),
+            "available": (
+                (
+                    (config.stt_hub_api_key_file if config.minimax_endpoint_profile == "stt-hub" else config.minimax_api_key_file)
+                    and (config.stt_hub_api_key_file if config.minimax_endpoint_profile == "stt-hub" else config.minimax_api_key_file).is_file()
+                )
+                if config.transcription_provider == "minimax"
+                else config.model_path.is_file()
+            ),
             "supports_speakers": config.transcription_provider == "minimax",
         },
         "output_dir": str(config.output_dir), "stable_window_seconds": config.stable_window_seconds,
@@ -214,6 +207,17 @@ async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'
 </script></body></html>'''
 
 PAGE = PAGE.replace("const TOKEN='__PLUGSCRIBE_TOKEN__';", "const TOKEN='__PLUGSCRIBE_TOKEN__';let settingsDirty=false;")
+# The internal ``minimax`` adapter can target either the official MiniMax API
+# or the private stt-hub route.  Show those as one mutually exclusive service
+# choice instead of presenting them as two simultaneous selections.
+PAGE = PAGE.replace(
+    '<label>转录工具</label><select id="transcription_provider"><option value="local">本机 Whisper</option><option value="minimax">MiniMax 云端</option></select>',
+    '<label>转录服务</label><select id="transcription_provider"><option value="local">本机 Whisper</option><option value="minimax">MiniMax 官方 API</option><option value="stt-hub">私有 stt-hub（WhisperX）</option></select>',
+)
+PAGE = PAGE.replace(
+    '选择本机 Whisper 或 MiniMax，并决定生成哪些文件。API Key 只从本机文件读取，不会写入配置。',
+    '选择一个转录服务，并决定生成哪些文件。API Key 只从本机文件读取，不会写入配置。',
+)
 PAGE = PAGE.replace(";fillSettings(data.settings)}function fillSettings", ";if(!settingsDirty)fillSettings(data.settings)}function fillSettings")
 PAGE = PAGE.replace(
     "document.querySelector('#transcription_provider').addEventListener('change',providerChanged);",
@@ -234,6 +238,113 @@ PAGE = PAGE.replace(
 PAGE = PAGE.replace(
     "'minimax_model','minimax_chunk_seconds','scan_interval_seconds'",
     "'minimax_model','minimax_chunk_seconds','minimax_chunking','minimax_overlap_seconds','minimax_silence_threshold_db','minimax_silence_duration','scan_interval_seconds'",
+)
+
+# Keep the endpoint visible as an advanced diagnostic field. The service is
+# selected by the single ``transcription_provider`` control above.
+PAGE = PAGE.replace(
+    '<div class="field minimax-only"><label>MiniMax API Key 文件</label>',
+    '<div class="field minimax-only"><label>服务地址（高级）</label><input id="minimax_endpoint"><div class="help">服务已由上面的“转录服务”唯一确定；通常不需要修改地址。</div></div><div class="field minimax-only"><label>API Key 文件</label>',
+)
+PAGE = PAGE.replace(
+    "['source_dir','output_dir','app_data_dir','model_path','language','minimax_api_key_file','minimax_model'",
+    "['source_dir','output_dir','app_data_dir','model_path','language','minimax_endpoint','minimax_api_key_file','stt_hub_api_key_file','minimax_model'",
+)
+PAGE = PAGE.replace(
+    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();settingsDirty=true});",
+    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://100.74.232.3:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p];settingsDirty=true});",
+)
+PAGE = PAGE.replace(
+    "function providerChanged(){const p=document.querySelector('#transcription_provider').value;document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=p==='minimax'?'block':'none');document.querySelector('#provider-help').textContent=p==='minimax'?'MiniMax 支持长录音分段和多人说话人信息。':'音频留在本机，使用已安装的 whisper.cpp。'}",
+    "function providerChanged(){const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用已安装的 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
+)
+PAGE = PAGE.replace(
+    "document.querySelector('#transcription_provider').value=s.transcription_provider||'local';",
+    "document.querySelector('#transcription_provider').value=s.transcription_provider==='minimax'?(s.minimax_endpoint_profile||'minimax'):s.transcription_provider||'local';",
+)
+PAGE = PAGE.replace(
+    "s.transcription_provider=document.querySelector('#transcription_provider').value;s.output_formats=",
+    "const selectedProvider=document.querySelector('#transcription_provider').value;s.transcription_provider=selectedProvider==='stt-hub'?'minimax':selectedProvider;s.minimax_endpoint_profile=selectedProvider==='stt-hub'?'stt-hub':'minimax';s.output_formats=",
+)
+
+# Settings are grouped by user intent. Long-recording controls are moved into
+# the existing advanced disclosure so they are collapsed on first view.
+PAGE = PAGE.replace(
+    '<div class="form-grid"><div class="field"><label>转录服务</label>',
+    '<div class="form-grid"><div class="field full settings-heading"><strong>转录服务</strong><span>选择一个实际使用的后端，以下只显示该服务需要的配置。</span></div><div class="field"><label>转录服务</label>',
+)
+PAGE = PAGE.replace(
+    '<div class="field full"><label>输出格式</label>',
+    '<div class="field full settings-heading"><strong>输出与内容</strong><span>选择要生成的文件及稿件中要显示的信息。</span></div><div class="field full"><label>输出格式</label>',
+)
+PAGE = PAGE.replace(
+    '<div class="field"><label>录音来源目录</label>',
+    '<div class="field full settings-heading"><strong>文件位置</strong><span>来源目录和导出目录属于应用级设置。</span></div><div class="field"><label>录音来源目录</label>',
+)
+for fragment in (
+    '<div class="field minimax-only"><label>长录音分段（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480"><div class="help">单段不超过 480 秒，适配接口上限。</div></div>',
+    '<div class="field minimax-only"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select><div class="help">优先在自然停顿处切开，并保留少量上下文重叠。</div></div>',
+    '<div class="field minimax-only"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10"><div class="help">防止一句话刚好落在边界被截断。</div></div>',
+    '<div class="field minimax-only"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10"><div class="help">背景噪声较大时可适当调低。</div></div>',
+    '<div class="field minimax-only"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05"><div class="help">只有持续到这个时长才作为候选切点。</div></div>',
+):
+    PAGE = PAGE.replace(fragment, '')
+PAGE = PAGE.replace(
+    '<div class="field full"><label class="choice"><input id="login_start" type="checkbox"> 登录时启动 PlugScribe</label></div></div></details><div class="actions" style="margin-top:16px">',
+    '<div class="field full"><label class="choice"><input id="login_start" type="checkbox"> 登录时启动 PlugScribe</label></div></div><div class="form-grid"><div class="field full settings-heading"><strong>长录音处理</strong><span>与服务身份分开管理；仅云端转录会使用这些分段参数。</span></div><div class="field"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select><div class="help">优先在自然停顿处切开，并保留少量上下文重叠。</div></div><div class="field"><label>单段时长（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480"><div class="help">云端接口的长录音切片长度。</div></div><div class="field"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10"><div class="help">防止一句话刚好落在边界被截断。</div></div><div class="field"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10"><div class="help">背景噪声较大时可适当调低。</div></div><div class="field"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05"><div class="help">只有持续到这个时长才作为候选切点。</div></div></div></details><div class="actions" style="margin-top:16px">',
+)
+PAGE = PAGE.replace(
+    '.help{font-size:12px;color:var(--muted);margin-top:5px}',
+    '.settings-heading{grid-column:1/-1;padding:5px 0 2px;border-top:1px solid var(--line);margin-top:4px}.settings-heading strong{display:block;font-size:14px}.settings-heading span{display:block;color:var(--muted);font-size:12px;margin-top:2px}.help{font-size:12px;color:var(--muted);margin-top:5px}',
+)
+PAGE = PAGE.replace('<label>MiniMax 模型</label>', '<label>服务模型</label>')
+PAGE = PAGE.replace(
+    "${t.status==='failed'?`<button onclick=\"event.stopPropagation();retryTask('${t.id}')\">重试</button>`:''}",
+    "${t.status==='failed'?`<button onclick=\"event.stopPropagation();retryTask('${t.id}')\">重试</button>`:''}${t.status==='succeeded'&&['completed','no_speech'].includes(t.stage)?`<button onclick=\"event.stopPropagation();retranscribeTask('${t.id}')\">重新转录</button>`:''}",
+)
+PAGE = PAGE.replace(
+    "const proc=p.processing||{};document.querySelector('#detail-body').innerHTML=",
+    "const retranscribeButton=t.status==='succeeded'&&['completed','no_speech'].includes(t.stage)?`<button onclick=\"retranscribeTask('${t.id}')\">重新转录</button>`:'';const proc=p.processing||{};document.querySelector('#detail-body').innerHTML=",
+)
+PAGE = PAGE.replace(
+    "<div class=\"artifact\">${buttons||'<span class=\"subtle\">结果文件尚未生成</span>'}</div>",
+    "<div class=\"artifact\">${retranscribeButton}${buttons||'<span class=\"subtle\">结果文件尚未生成</span>'}</div>",
+)
+PAGE = PAGE.replace(
+    "async function retryTask(id){try{await post('/api/actions/retry',{task_id:id})}catch(e){toast(e.message)}}",
+    "async function retryTask(id){try{await post('/api/actions/retry',{task_id:id})}catch(e){toast(e.message)}}async function retranscribeTask(id){if(!confirm('将使用当前转录设置重新处理这条录音，确认继续吗？'))return;try{await post('/api/actions/retranscribe',{task_id:id})}catch(e){toast(e.message)}}",
+)
+
+# The long-recording knobs are provider-specific. Keep application-level
+# settings in their own disclosure, then show exactly one provider's tuning
+# panel beneath the selected service. Both provider panels stay collapsed by
+# default so the first-run screen remains approachable.
+_page_advanced_start = PAGE.find(
+    '<details><summary>高级设置</summary><div class="form-grid"><div class="field"><label>应用数据目录</label>'
+)
+_page_actions_start = PAGE.find('<div class="actions" style="margin-top:16px">', _page_advanced_start)
+if _page_advanced_start >= 0 and _page_actions_start > _page_advanced_start:
+    PAGE = PAGE[:_page_advanced_start] + '''<details><summary>应用高级设置</summary><div class="form-grid"><div class="field"><label>应用数据目录</label><input id="app_data_dir" readonly></div><div class="field"><label>扫描间隔（秒）</label><input id="scan_interval_seconds" type="number" min="1"></div><div class="field"><label>文件稳定窗口（秒）</label><input id="stable_window_seconds" type="number" min="0"></div><div class="field full"><label class="choice"><input id="login_start" type="checkbox"> 登录时启动 PlugScribe</label></div></div></details><div class="field full settings-heading"><strong>服务高级设置</strong><span>分段策略属于具体转录服务；切换服务后只显示该服务的参数。</span></div><details class="provider-advanced provider-minimax"><summary>MiniMax 官方 API：长录音处理</summary><div class="form-grid"><div class="field"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select><div class="help">根据实验，MiniMax 官方 API 推荐在自然停顿处切分。</div></div><div class="field"><label>单段时长（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480"><div class="help">当前默认 240 秒，给说话人识别更长的连续上下文。</div></div><div class="field"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10"><div class="help">当前默认 8 秒，用于保护边界语句。</div></div><div class="field"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10"><div class="help">背景噪声较大时可适当调低。</div></div><div class="field"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05"><div class="help">只有持续到这个时长才作为候选切点。</div></div></div></details><details class="provider-advanced provider-stt-hub"><summary>私有 stt-hub（WhisperX）：长录音处理</summary><div class="form-grid"><div class="field"><label>分段方式</label><select id="stt_hub_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select><div class="help">根据实验，stt-hub 当前推荐静音感知切分。</div></div><div class="field"><label>单段时长（秒）</label><input id="stt_hub_chunk_seconds" type="number" min="30" max="480"><div class="help">当前默认 120 秒，避免 WhisperX 私有服务长请求超时。</div></div><div class="field"><label>上下文重叠（秒）</label><input id="stt_hub_overlap_seconds" type="number" min="0" max="10"><div class="help">当前默认 2 秒；更大的重叠在本次音频上反而降低文字质量。</div></div><div class="field"><label>静音阈值（dB）</label><input id="stt_hub_silence_threshold_db" type="number" min="-60" max="-10"><div class="help">背景噪声较大时可适当调低。</div></div><div class="field"><label>最短静音（秒）</label><input id="stt_hub_silence_duration" type="number" min="0.1" max="5" step="0.05"><div class="help">只有持续到这个时长才作为候选切点。</div></div></div></details>''' + PAGE[_page_actions_start:]
+
+# Keep the service selector, its credentials/model, and its provider-specific
+# tuning together. Application-wide output, file, and worker settings follow
+# this block so changing a provider never requires searching around the card.
+_page_provider_start = PAGE.find('<div class="field full settings-heading"><strong>服务高级设置</strong>')
+_page_provider_end = PAGE.find('</details>', PAGE.find('provider-stt-hub', _page_provider_start))
+_page_output_start = PAGE.find('<div class="field full settings-heading"><strong>输出与内容</strong>')
+if _page_provider_start >= 0 and _page_provider_end > _page_provider_start and _page_output_start > 0:
+    _page_provider_end += len('</details>')
+    _page_provider_block = PAGE[_page_provider_start:_page_provider_end]
+    PAGE = PAGE[:_page_provider_start] + PAGE[_page_provider_end:]
+    _page_output_start = PAGE.find('<div class="field full settings-heading"><strong>输出与内容</strong>')
+    PAGE = PAGE[:_page_output_start] + '<div class="provider-settings" style="grid-column:1/-1">' + _page_provider_block + '</div>' + PAGE[_page_output_start:]
+
+_provider_fields = "'minimax_endpoint','minimax_api_key_file','minimax_model','minimax_chunk_seconds','minimax_chunking','minimax_overlap_seconds','minimax_silence_threshold_db','minimax_silence_duration','scan_interval_seconds','stable_window_seconds'"
+_provider_fields_with_hub = "'minimax_endpoint','minimax_api_key_file','stt_hub_api_key_file','minimax_model','minimax_chunk_seconds','minimax_chunking','minimax_overlap_seconds','minimax_silence_threshold_db','minimax_silence_duration','stt_hub_chunk_seconds','stt_hub_chunking','stt_hub_overlap_seconds','stt_hub_silence_threshold_db','stt_hub_silence_duration','scan_interval_seconds','stable_window_seconds'"
+PAGE = PAGE.replace(_provider_fields, _provider_fields_with_hub)
+PAGE = PAGE.replace(
+    "function providerChanged(){const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用已安装的 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
+    "function providerChanged(){const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelectorAll('.provider-advanced').forEach(e=>e.style.display=e.classList.contains('provider-'+p)?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用已安装的 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
 )
 
 
@@ -266,6 +377,121 @@ SETUP_PAGE = SETUP_PAGE.replace(
     "'minimax_api_key_file','minimax_model','minimax_chunk_seconds','scan_interval_seconds'",
     "'minimax_api_key_file','minimax_model','minimax_chunk_seconds','minimax_chunking','minimax_overlap_seconds','minimax_silence_threshold_db','minimax_silence_duration','scan_interval_seconds'",
 )
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<label>转录工具</label><select id="transcription_provider"><option value="local">本机 Whisper</option><option value="minimax">MiniMax 云端</option></select>',
+    '<label>转录服务</label><select id="transcription_provider"><option value="local">本机 Whisper</option><option value="minimax">MiniMax 官方 API</option><option value="stt-hub">私有 stt-hub（WhisperX）</option></select>',
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<div class="notice">原始录音不会删除。MiniMax 模式会把长录音切成小段上传，以适配接口限制。</div>',
+    '<div class="notice">原始录音不会删除。云端服务会把长录音切成小段上传，以适配接口限制。</div>',
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<div class="field minimax-only"><label>MiniMax API Key 文件</label>',
+    '<div class="field minimax-only"><label>服务地址</label><input id="minimax_endpoint" placeholder="官方或私有服务地址"><div class="help">选择服务后会填入默认地址。</div></div><div class="field minimax-only"><label>API Key 文件</label>',
+)
+SETUP_PAGE = SETUP_PAGE.replace('<label>MiniMax 模型</label>', '<label>服务模型</label>')
+SETUP_PAGE = SETUP_PAGE.replace(
+    "'minimax_api_key_file','minimax_model','minimax_chunk_seconds'",
+    "'minimax_endpoint','minimax_api_key_file','minimax_model','minimax_chunk_seconds'",
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    "const providerChanged=()=>{const p=document.querySelector('#transcription_provider').value;document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=p==='minimax'?'block':'none');document.querySelector('#provider-help').textContent=p==='minimax'?'支持长录音分段和多人说话人信息。':'音频留在本机，使用 whisper.cpp。'}",
+    "const providerChanged=()=>{const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    "d.transcription_provider=document.querySelector('#transcription_provider').value;d.output_formats=",
+    "const selectedProvider=document.querySelector('#transcription_provider').value;d.transcription_provider=selectedProvider==='stt-hub'?'minimax':selectedProvider;d.minimax_endpoint_profile=selectedProvider==='stt-hub'?'stt-hub':'minimax';d.minimax_endpoint=d.minimax_endpoint||(selectedProvider==='stt-hub'?'http://100.74.232.3:8188/v1/speech_to_text':'https://api.minimaxi.com/v1/speech_to_text');d.output_formats=",
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    "document.querySelector('#transcription_provider').addEventListener('change',providerChanged);",
+    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://100.74.232.3:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p]});",
+)
+for fragment in (
+    '<div class="field minimax-only"><label>长录音分段（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480" value="120"></div>',
+    '<div class="field minimax-only"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select></div>',
+    '<div class="field minimax-only"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10" value="2"></div>',
+    '<div class="field minimax-only"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10" value="-35"></div>',
+    '<div class="field minimax-only"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05" value="0.45"></div>',
+):
+    SETUP_PAGE = SETUP_PAGE.replace(fragment, '')
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<div class="field"><label>文件稳定窗口（秒）</label><input id="stable_window_seconds" type="number" min="0" value="5"></div></div><div class="actions" style="margin-top:20px">',
+    '<div class="field"><label>文件稳定窗口（秒）</label><input id="stable_window_seconds" type="number" value="5" min="0"></div></div><details style="margin-top:22px"><summary>高级设置</summary><div class="form-grid"><div class="field"><label>单段时长（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480" value="120"></div><div class="field"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select></div><div class="field"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10" value="2"></div><div class="field"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10" value="-35"></div><div class="field"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05" value="0.45"></div></div></details><div class="actions" style="margin-top:20px">',
+)
+
+# The setup page uses the same provider-scoped advanced controls as the main
+# settings page, without exposing an unlabeled global chunking section.
+_setup_advanced_start = SETUP_PAGE.find('<details style="margin-top:22px"><summary>高级设置</summary>')
+_setup_actions_start = SETUP_PAGE.find('<div class="actions" style="margin-top:20px">', _setup_advanced_start)
+if _setup_advanced_start >= 0 and _setup_actions_start > _setup_advanced_start:
+    SETUP_PAGE = SETUP_PAGE[:_setup_advanced_start] + '''<div class="field full settings-heading"><strong>服务高级设置</strong><span>分段策略属于具体转录服务；切换服务后只显示该服务的参数。</span></div><details class="provider-advanced provider-minimax" style="margin-top:12px"><summary>MiniMax 官方 API：长录音处理</summary><div class="form-grid"><div class="field"><label>分段方式</label><select id="minimax_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select></div><div class="field"><label>单段时长（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480" value="240"></div><div class="field"><label>上下文重叠（秒）</label><input id="minimax_overlap_seconds" type="number" min="0" max="10" value="8"></div><div class="field"><label>静音阈值（dB）</label><input id="minimax_silence_threshold_db" type="number" min="-60" max="-10" value="-35"></div><div class="field"><label>最短静音（秒）</label><input id="minimax_silence_duration" type="number" min="0.1" max="5" step="0.05" value="0.45"></div></div></details><details class="provider-advanced provider-stt-hub" style="margin-top:12px"><summary>私有 stt-hub（WhisperX）：长录音处理</summary><div class="form-grid"><div class="field"><label>分段方式</label><select id="stt_hub_chunking"><option value="silence">静音感知（推荐）</option><option value="fixed">固定时长</option></select></div><div class="field"><label>单段时长（秒）</label><input id="stt_hub_chunk_seconds" type="number" min="30" max="480" value="120"></div><div class="field"><label>上下文重叠（秒）</label><input id="stt_hub_overlap_seconds" type="number" min="0" max="10" value="2"></div><div class="field"><label>静音阈值（dB）</label><input id="stt_hub_silence_threshold_db" type="number" min="-60" max="-10" value="-35"></div><div class="field"><label>最短静音（秒）</label><input id="stt_hub_silence_duration" type="number" min="0.1" max="5" step="0.05" value="0.45"></div></div></details>''' + SETUP_PAGE[_setup_actions_start:]
+SETUP_PAGE = SETUP_PAGE.replace(_provider_fields, _provider_fields_with_hub)
+SETUP_PAGE = SETUP_PAGE.replace(
+    "const providerChanged=()=>{const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
+    "const providerChanged=()=>{const p=document.querySelector('#transcription_provider').value;const remote=p!=='local';document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=remote?'block':'none');document.querySelectorAll('.provider-advanced').forEach(e=>e.style.display=e.classList.contains('provider-'+p)?'block':'none');document.querySelector('#provider-help').textContent=p==='local'?'音频留在本机，使用 whisper.cpp。':p==='stt-hub'?'使用私有 stt-hub 远程服务，实际后端为 WhisperX。':'使用 MiniMax 官方语音识别 API。'}",
+)
+
+
+_setup_provider_start = SETUP_PAGE.find('<div class="field full settings-heading"><strong>服务高级设置</strong>')
+_setup_provider_end = SETUP_PAGE.find('</details>', SETUP_PAGE.find('provider-stt-hub', _setup_provider_start))
+_setup_output_start = SETUP_PAGE.find('<div class="field full"><label>输出格式</label>')
+if _setup_provider_start >= 0 and _setup_provider_end > _setup_provider_start and _setup_output_start > 0:
+    _setup_provider_end += len('</details>')
+    _setup_provider_block = SETUP_PAGE[_setup_provider_start:_setup_provider_end]
+    SETUP_PAGE = SETUP_PAGE[:_setup_provider_start] + SETUP_PAGE[_setup_provider_end:]
+    _setup_output_start = SETUP_PAGE.find('<div class="field full"><label>输出格式</label>')
+    SETUP_PAGE = SETUP_PAGE[:_setup_output_start] + '<div class="provider-settings" style="grid-column:1/-1">' + _setup_provider_block + '</div>' + SETUP_PAGE[_setup_output_start:]
+
+
+for _page_name, _language_field, _global_marker in (
+    ('PAGE', '<div class="field"><label>语言</label><input id="language"></div>', '<div class="field full settings-heading"><strong>输出与内容</strong>'),
+    ('SETUP_PAGE', '<div class="field"><label>语言</label><input id="language" value="zh"></div>', '<div class="field full"><label>输出格式</label>'),
+):
+    _page = globals()[_page_name]
+    if _language_field in _page:
+        _page = _page.replace(_language_field, '', 1)
+        _global_marker_start = _page.find(_global_marker)
+        if _global_marker_start >= 0:
+            _page = _page[:_global_marker_start] + _language_field + _page[_global_marker_start:]
+    globals()[_page_name] = _page
+
+
+SETUP_PAGE = SETUP_PAGE.replace(
+    '.help{font-size:12px;margin-top:5px}',
+    '.settings-heading{grid-column:1/-1;padding:5px 0 2px;border-top:1px solid #dce7e1;margin-top:4px}.settings-heading strong{display:block;font-size:14px}.settings-heading span{display:block;color:#71807b;font-size:12px;margin-top:2px}.help{font-size:12px;margin-top:5px}',
+)
+
+
+_balance_link = '<div class="minimax-official-only" style="display:none;margin-top:8px"><a id="minimax-balance-link" href="https://platform.minimaxi.com/user-center/payment/balance" target="_blank" rel="noreferrer">查看 API 余额（MiniMax 控制台）</a><div class="help">这是标准 API Key 的账户余额入口，不是 Token Plan 套餐额度。</div></div>'
+for _page_name in ("PAGE", "SETUP_PAGE"):
+    _page = globals()[_page_name]
+    _page = _page.replace(
+        '<div class="field minimax-only"><label>API Key 文件</label><div class="actions"><input id="minimax_api_key_file">',
+        '<div class="field minimax-only"><label>服务 API Key / Token 文件</label><div class="actions"><input id="minimax_api_key_file">',
+    )
+    _page = _page.replace(
+        '<div class="field minimax-only"><label>API Key 文件</label><div class="actions"><input id="minimax_api_key_file" placeholder="例如 ~/Downloads/credentials/minimax-api.txt">',
+        '<div class="field minimax-only"><label>服务 API Key / Token 文件</label><div class="actions"><input id="minimax_api_key_file" placeholder="例如 ~/Downloads/credentials/minimax-api.txt">',
+    )
+    _page = _page.replace(
+        '<button type="button" data-choose="minimax_api_key_file">选择文件</button></div></div>',
+        '<button type="button" data-choose="minimax_api_key_file">选择文件</button></div>' + _balance_link + '</div>',
+    )
+    _hub_key_field = (
+        '<div class="field stt-hub-only"><label>stt-hub Token 文件</label><div class="actions"><input id="stt_hub_api_key_file"><button type="button" data-choose="stt_hub_api_key_file">选择文件</button></div><div class="help">仅私有 stt-hub 使用；与 MiniMax API Key 分开保存。</div></div>'
+        if _page_name == "PAGE"
+        else '<div class="field stt-hub-only"><label>stt-hub Token 文件</label><div class="actions"><input id="stt_hub_api_key_file" placeholder="例如 ~/Library/Application Support/PlugScribe/stt-hub.token"><button type="button" data-choose="stt_hub_api_key_file">选择文件</button></div><div class="help">仅私有 stt-hub 使用；与 MiniMax API Key 分开保存。</div></div>'
+    )
+    _page = _page.replace(
+        '<div class="field minimax-only"><label>服务模型</label>',
+        _hub_key_field + '<div class="field minimax-only"><label>服务模型</label>',
+        1,
+    )
+    _page = _page.replace(
+        "document.querySelectorAll('.provider-advanced').forEach(e=>e.style.display=e.classList.contains('provider-'+p)?'block':'none');document.querySelector('#provider-help')",
+        "document.querySelectorAll('.provider-advanced').forEach(e=>e.style.display=e.classList.contains('provider-'+p)?'block':'none');document.querySelectorAll('.stt-hub-only').forEach(e=>e.style.display=p==='stt-hub'?'block':'none');document.querySelectorAll('.minimax-official-only').forEach(e=>e.style.display=p==='minimax'?'block':'none');document.querySelector('#provider-help')",
+    )
+    globals()[_page_name] = _page
 
 
 def _markdown_for_task(task: Any) -> str:
@@ -279,6 +505,24 @@ def _markdown_for_task(task: Any) -> str:
 
 def _render(template: str, token: str) -> str:
     return template.replace("__PLUGSCRIBE_TOKEN__", token)
+
+
+def _static_file(path: str) -> tuple[bytes, str] | None:
+    """Read one built frontend asset without allowing path traversal."""
+    try:
+        candidate = (STATIC_DIR / path.lstrip("/")).resolve()
+        candidate.relative_to(STATIC_DIR.resolve())
+    except (OSError, ValueError):
+        return None
+    if not candidate.is_file():
+        return None
+    content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+    if content_type.startswith("text/") or content_type in {"application/javascript", "application/json"}:
+        content_type += "; charset=utf-8"
+    try:
+        return candidate.read_bytes(), content_type
+    except OSError:
+        return None
 
 
 def make_handler(service: Any):
@@ -313,10 +557,36 @@ def make_handler(service: Any):
                 raise ValueError("请求必须是 JSON 对象")
             return value
 
+        def _shutdown_after_stop(self) -> None:
+            """Wait outside the request thread, then stop serve_forever."""
+            def waiter() -> None:
+                while True:
+                    service.stop(timeout=0.5)
+                    status = getattr(service, "worker_status", "stopped")
+                    if status not in {"starting", "running", "stopping"}:
+                        break
+                # BaseServer.shutdown must run from a different thread than
+                # serve_forever; this watcher is deliberately that thread.
+                self.server.shutdown()
+
+            threading.Thread(target=waiter, name="plugscribe-exit", daemon=True).start()
+
         def do_GET(self) -> None:  # noqa: N802
-            path = unquote(urlparse(self.path).path)
-            if path == "/":
-                template = PAGE if service.configured else SETUP_PAGE
+            parsed = urlparse(self.path)
+            path = unquote(parsed.path)
+            if path.startswith("/assets/"):
+                asset = _static_file(path)
+                if asset is None:
+                    self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+                else:
+                    self._send(asset[0], asset[1])
+                return
+            if path in {"/", "/settings"}:
+                built_index = STATIC_DIR / "index.html"
+                if service.configured and built_index.is_file():
+                    template = built_index.read_text(encoding="utf-8")
+                else:
+                    template = PAGE if service.configured else SETUP_PAGE
                 if not service.configured and getattr(service, "config_error", None):
                     message = html.escape(str(service.config_error))
                     template = template.replace('<div id="config-error" class="error" style="display:none"></div>', f'<div id="config-error" class="error">配置需要修正：{message}</div>')
@@ -324,6 +594,36 @@ def make_handler(service: Any):
                 return
             if path == "/api/status":
                 self._json(service.snapshot())
+                return
+            if path == "/api/recordings":
+                query = parse_qs(parsed.query)
+                try:
+                    limit = int(query.get("limit", ["100"])[0])
+                    offset = int(query.get("offset", ["0"])[0])
+                except ValueError:
+                    self._json({"error": "分页参数无效"}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._json(service.recordings(
+                    query=query.get("query", [None])[0],
+                    status=query.get("status", [None])[0],
+                    limit=limit,
+                    offset=offset,
+                ))
+                return
+            if path.startswith("/api/recordings/"):
+                recording_id = path.removeprefix("/api/recordings/")
+                if "/" not in recording_id:
+                    recording = service.recording(recording_id)
+                    self._json(recording or {"error": "找不到录音"}, HTTPStatus.OK if recording else HTTPStatus.NOT_FOUND)
+                    return
+            if path == "/api/settings":
+                self._json(service.public_settings())
+                return
+            if path == "/api/runtime":
+                self._json(service.runtime())
+                return
+            if path == "/api/devices":
+                self._json({"items": service.devices()})
                 return
             if path.startswith("/api/action/"):
                 action = service.action(path.removeprefix("/api/action/"))
@@ -351,7 +651,15 @@ def make_handler(service: Any):
             path = unquote(urlparse(self.path).path)
             try:
                 values = self._body()
-                if path in {"/api/setup/preflight", "/api/settings/preflight"}:
+                if path == "/api/lifecycle/exit":
+                    confirm = values.get("confirm", False)
+                    if not isinstance(confirm, bool):
+                        raise ValueError("退出确认参数无效")
+                    result = service.request_exit(confirm=confirm)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
+                    if result.get("accepted"):
+                        self._shutdown_after_stop()
+                elif path in {"/api/setup/preflight", "/api/settings/preflight"}:
                     self._json(service.preflight(values, preserve_existing=path == "/api/settings/preflight"))
                 elif path in {"/api/setup/choose", "/api/settings/choose"}:
                     self._json(service.choose_path(str(values.get("kind") or "")))
@@ -362,6 +670,8 @@ def make_handler(service: Any):
                     self._json(service.enqueue("scan"))
                 elif path == "/api/actions/retry":
                     self._json(service.enqueue("retry", task_id=values.get("task_id") or None))
+                elif path == "/api/actions/retranscribe":
+                    self._json(service.enqueue("retranscribe", task_id=values.get("task_id") or None))
                 elif path == "/api/actions/open":
                     kind = values.get("kind")
                     if kind not in {"markdown", "txt", "srt", "output"} or not isinstance(values.get("task_id"), str):
@@ -372,10 +682,42 @@ def make_handler(service: Any):
                     if not isinstance(values.get("enabled"), bool):
                         raise ValueError("登录启动开关参数无效")
                     self._json(service.login_start(values["enabled"]))
+                elif path == "/api/settings/title-provider":
+                    result = service.save_title_provider(values)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
+                elif path == "/api/settings/title-provider/check":
+                    self._json(service.check_title_provider(values))
+                elif path.startswith("/api/recordings/") and path.endswith("/title/generate"):
+                    recording_id = path.removeprefix("/api/recordings/").removesuffix("/title/generate")
+                    if not recording_id or "/" in recording_id:
+                        raise ValueError("录音参数无效")
+                    self._json(service.request_title(recording_id, force=bool(values.get("replace_manual"))))
                 else:
                     self._json({"accepted": False, "action_id": None, "task_id": None, "message": "找不到操作", "error": "不支持的接口"}, HTTPStatus.NOT_FOUND)
-            except (ValueError, TypeError, OSError, json.JSONDecodeError) as error:
+            except (KeyError, ValueError, TypeError, OSError, json.JSONDecodeError) as error:
                 self._json({"accepted": False, "action_id": None, "task_id": None, "message": "请求无效", "error": str(error)}, HTTPStatus.BAD_REQUEST)
+
+        def do_PATCH(self) -> None:  # noqa: N802
+            if not self._write_allowed():
+                self._json({"accepted": False, "message": "拒绝写操作", "error": "仅允许本地页面写入"}, HTTPStatus.FORBIDDEN)
+                return
+            path = unquote(urlparse(self.path).path)
+            try:
+                values = self._body()
+                if path == "/api/settings":
+                    result = service.save_configuration(values, preserve_existing=True)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
+                    return
+                if path.startswith("/api/recordings/") and path.endswith("/title"):
+                    recording_id = path.removeprefix("/api/recordings/").removesuffix("/title")
+                    title = values.get("title")
+                    if not recording_id or "/" in recording_id or not isinstance(title, str):
+                        raise ValueError("标题参数无效")
+                    self._json(service.set_manual_title(recording_id, title))
+                    return
+                self._json({"accepted": False, "message": "找不到操作", "error": "不支持的接口"}, HTTPStatus.NOT_FOUND)
+            except (KeyError, ValueError, TypeError, OSError, json.JSONDecodeError) as error:
+                self._json({"accepted": False, "message": "请求无效", "error": str(error)}, HTTPStatus.BAD_REQUEST)
 
         def log_message(self, format: str, *args: Any) -> None:
             return

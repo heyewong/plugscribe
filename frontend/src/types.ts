@@ -1,0 +1,112 @@
+export type TaskStage =
+  | "discovered"
+  | "waiting"
+  | "waiting_stable"
+  | "importing"
+  | "imported"
+  | "transcribing"
+  | "exporting"
+  | "completed"
+  | "no_speech"
+  | "failed"
+
+export interface TranscriptPreview {
+  text: string
+  text_chars?: number
+  segments?: number
+  processing?: {
+    engine?: string
+    provider?: string
+    model?: string
+    n_speakers?: number
+  }
+}
+
+export interface Recording {
+  id: string
+  filename: string
+  topic_title?: string | null
+  title_source?: "llm" | "manual" | "fallback" | null
+  title_status?: "pending" | "generating" | "succeeded" | "failed" | "disabled" | null
+  title_error?: string | null
+  source_path?: string | null
+  source_size?: number | null
+  source_mtime?: string | null
+  discovered_at?: string | null
+  imported_at?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  duration_seconds?: number | null
+  stage: TaskStage
+  stage_label: string
+  status: string
+  failed_stage?: string | null
+  last_error?: string | null
+  retry_count?: number
+  output_dir?: string | null
+  markdown_path?: string | null
+  txt_path?: string | null
+  srt_path?: string | null
+  preview?: TranscriptPreview
+  device_id?: string | null
+  device_name?: string | null
+  sources?: Array<{ device_id?: string | null; device_name?: string | null; source_path?: string | null; imported_at?: string | null }>
+}
+
+export interface DeviceState {
+  id?: string
+  connected: boolean
+  status: string
+  model?: string | null
+  manufacturer?: string | null
+  display_name?: string | null
+  volume?: string | null
+  source_dir?: string | null
+  all_supported_recordings_secured?: boolean
+  safe_to_disconnect?: boolean
+  batch?: BatchState | null
+}
+
+export interface BatchState {
+  id?: string
+  source_available?: boolean
+  files_seen?: number
+  new_recordings?: number
+  duplicates?: number
+  waiting_stable?: number
+  import_failed?: number
+  waiting?: number
+  copying?: number
+  failed?: number
+  reason?: string
+  safe_eject?: boolean
+  all_supported_recordings_secured?: boolean
+}
+
+export interface Snapshot {
+  configured: boolean
+  generated_at?: string
+  device: DeviceState
+  devices?: DeviceState[]
+  model: {
+    provider: string
+    label: string
+    available: boolean
+    supports_speakers?: boolean
+  }
+  output_dir?: string
+  runtime?: { dashboard_healthy?: boolean; worker_status?: string }
+  scan?: { last_at?: string | null; last_message?: string | null }
+  batch?: BatchState | null
+  current_task?: Recording | null
+  settings?: Record<string, unknown>
+  summary: { files: number; tasks: number; active: number; failed: number; completed: number }
+  files?: Array<Record<string, unknown>>
+  tasks: Recording[]
+}
+
+declare global {
+  interface Window {
+    __PLUGSCRIBE_AUTH__?: string
+  }
+}

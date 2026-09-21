@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from threading import Event
@@ -9,6 +10,7 @@ from typing import Any, Callable
 
 from .config import Config
 from .db import Database
+from .device import device_info
 from .export import Exporter
 from .transcription import build_transcriber
 from .util import (
@@ -31,6 +33,7 @@ class Pipeline:
         transcriber: Any | None = None,
         exporter: Exporter | None = None,
         copy_func: Callable[[Path, Path, str | None], str] | None = None,
+        title_service: Any | None = None,
         clock: Callable[[], float] = time.time,
         interruption_event: Event | None = None,
     ):
@@ -45,6 +48,7 @@ class Pipeline:
             include_speakers=config.include_speakers,
         )
         self.copy_func = copy_func or atomic_copy_verified
+        self.title_service = title_service
         self.clock = clock
         self.interruption_event = interruption_event
 
@@ -54,6 +58,42 @@ class Pipeline:
         if observation["next_retry_at"] and observation["next_retry_at"] > self.clock():
             return False
         return self.clock() - observation["stable_since"] >= self.config.stable_window_seconds
+
+    @staticmethod
+    def _has_verified_local_copy(task: Any) -> bool:
+        """Check the content-addressed inbox object without reading it.
+
+        Imported objects are written atomically and verified against
+        ``content_hash`` before the task leaves the importing stage.  Their
+        path and byte count are therefore a safe, handle-free fast-path
+        guard.  A missing or size-mismatched object deliberately falls back
+        to the full source hash/copy path.
+        """
+        if not task["imported_at"] or not task["imported_path"] or not task["content_hash"]:
+            return False
+        try:
+            imported = Path(task["imported_path"])
+            return imported.is_file() and imported.stat().st_size == int(task["source_size"])
+        except (OSError, TypeError, ValueError):
+            return False
+
+    def _fast_path_existing_source(self, metadata: dict[str, Any]) -> dict[str, Any] | None:
+        """Return a duplicate action for a previously verified source.
+
+        This intentionally uses only source ``stat`` metadata already
+        collected by the scanner.  It must run before ``ingest_file`` because
+        that method hashes the removable-media file by design.
+        """
+        task = self.db.task_for_source(
+            metadata["source_path"], metadata["source_size"], metadata["source_mtime_ns"]
+        )
+        if task is None or (task["status"] == "failed" and task["failed_stage"] == "import"):
+            return None
+        if not self._has_verified_local_copy(task):
+            return None
+        seen_at = now_iso()
+        self.db.touch_source(task["id"], metadata, seen_at)
+        return {"action": "duplicate", "task_id": task["id"], "fast_path": True}
 
     def _task_values(self, content_hash: str, metadata: dict[str, Any]) -> dict[str, Any]:
         timestamp = now_iso()
@@ -72,6 +112,43 @@ class Pipeline:
             "created_at": timestamp,
             "updated_at": timestamp,
         }
+
+    def _source_for_root(self, root: Path, *, connected: bool) -> tuple[str, str]:
+        """Return (source_id, device_id), registering provenance metadata.
+
+        A filesystem number changes on remount and is unavailable while the
+        recorder is unplugged.  Use the configured volume path instead so a
+        disconnected source and its next connection retain one UI identity.
+        This identifies a mounted source, not a hardware serial number.
+        """
+        root = root.resolve()
+        now = now_iso()
+        parts = root.parts
+        volume_root = Path(*parts[:3]) if len(parts) >= 3 and parts[1] == "Volumes" else root
+        stable_key = f"filesystem-volume:{volume_root}"
+        identity = device_info(root)
+        device_id = "device-" + hashlib.sha256(stable_key.encode()).hexdigest()[:24]
+        device_id = self.db.upsert_device({
+            "id": device_id,
+            "stable_key": stable_key,
+            "manufacturer": identity["manufacturer"],
+            # Never replace a previously identified model with a volume label
+            # merely because the device is currently unplugged.
+            "model": identity["model"] if connected else None,
+            "volume_name": identity["volume"] or root.name,
+            "connected": connected,
+            "last_seen_at": now,
+        })
+        source_id = self.db.upsert_source({
+            "id": "source-" + hashlib.sha256(str(root).encode()).hexdigest()[:24],
+            "device_id": device_id,
+            "display_name": root.name or str(root),
+            "root_path": str(root),
+            "volume_name": identity["volume"] or root.name,
+            "connected": connected,
+            "last_seen_at": now,
+        })
+        return source_id, device_id
 
     def _import_task(self, task: Any, path: Path, metadata: dict[str, Any], content_hash: str) -> Any:
         imported_dir = self.config.app_data_dir / "inbox"
@@ -104,7 +181,7 @@ class Pipeline:
             last_error=None,
             next_retry_at=None,
         )
-        self.db.add_source(task["id"], metadata, imported_at)
+        self.db.add_source(task["id"], metadata, imported_at, source_id=metadata.get("source_id"))
         return self.db.task_by_id(task["id"])
 
     def _recover_import(self, task: Any) -> Any | None:
@@ -136,9 +213,15 @@ class Pipeline:
             return self.db.task_by_id(task["id"])
         return task
 
-    def ingest_file(self, path: Path, *, process: bool = True) -> dict[str, str]:
+    def ingest_file(
+        self,
+        path: Path,
+        *,
+        process: bool = True,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
         path = path.resolve()
-        metadata = source_metadata(path)
+        metadata = metadata or source_metadata(path)
         before_signature = (metadata["source_size"], metadata["source_mtime_ns"])
         content_hash = file_hash(path)
         after = source_metadata(path)
@@ -164,7 +247,14 @@ class Pipeline:
                 if process:
                     self.process_task(task["id"])
                 return {"action": "retried", "task_id": task["id"]}
-            self.db.add_source(task["id"], metadata, now_iso())
+            if not self._has_verified_local_copy(task):
+                repaired = self._import_task(task, path, metadata, content_hash)
+                if repaired is None:
+                    return {"action": "failed", "task_id": task["id"]}
+                if process:
+                    self.process_task(task["id"])
+                return {"action": "reimported", "task_id": task["id"]}
+            self.db.add_source(task["id"], metadata, now_iso(), source_id=metadata.get("source_id"))
             return {"action": "duplicate", "task_id": task["id"]}
 
         values = self._task_values(content_hash, metadata)
@@ -254,6 +344,14 @@ class Pipeline:
                 completed_at=now_iso(),
                 duration_seconds=self._duration_seconds(started_at),
             )
+            # Topic generation is optional post-processing.  Its errors are
+            # persisted in recording_titles and never turn a good transcript
+            # into a failed transcription task.
+            if self.title_service is not None:
+                try:
+                    self.title_service.generate_for_task(task_id)
+                except Exception:
+                    pass
         except Exception as error:
             if self.interruption_event and self.interruption_event.is_set():
                 self._mark_interrupted(task_id, "export")
@@ -308,43 +406,68 @@ class Pipeline:
         except (TypeError, ValueError):
             return 0.0
 
-    def scan_once(self, only_file: Path | None = None, *, process: bool = True) -> dict[str, Any]:
-        if not self.config.source_dir.is_dir():
-            self.db.prune_observations(set())
-            return {"source_available": False, "files_seen": 0, "actions": [], "message": "等待设备：来源目录不可用"}
-        actions: list[dict[str, str]] = []
+    def scan_once(
+        self,
+        only_file: Path | None = None,
+        *,
+        process: bool = True,
+        source_root: Path | None = None,
+    ) -> dict[str, Any]:
+        roots = (source_root.resolve(),) if source_root is not None else self.config.source_dirs
         if only_file is not None:
             path = only_file.resolve()
-            try:
-                path.relative_to(self.config.source_dir.resolve())
-            except ValueError as error:
-                raise ValueError("--file 必须位于配置的 source_dir 内") from error
-            if not path.is_file():
-                raise FileNotFoundError(f"找不到音频文件：{path}")
-            if path.suffix.lower() not in self.config.extensions:
-                raise ValueError(f"不支持的音频扩展名：{path.suffix}")
-            paths = [path]
-        else:
-            paths = list(iter_files(self.config.source_dir, self.config.extensions))
+            matching = [root for root in roots if path == root.resolve() or root.resolve() in path.parents]
+            if not matching:
+                raise ValueError("--file 必须位于配置的 sources 内")
+            roots = (matching[0],)
+        actions: list[dict[str, str]] = []
+        all_seen_paths: set[str] = set()
+        available = False
         files_seen = 0
-        seen_paths = {str(path.resolve()) for path in paths}
+        for root in roots:
+            source_id, device_id = self._source_for_root(root, connected=root.is_dir())
+            self.db.mark_source_presence(source_id, connected=root.is_dir())
+            if not root.is_dir():
+                continue
+            available = True
+            if only_file is not None:
+                path = only_file.resolve()
+                if not path.is_file():
+                    raise FileNotFoundError(f"找不到音频文件：{path}")
+                if path.suffix.lower() not in self.config.extensions:
+                    raise ValueError(f"不支持的音频扩展名：{path.suffix}")
+                paths = [path]
+            else:
+                paths = list(iter_files(root, self.config.extensions))
+            for path in paths:
+                all_seen_paths.add(str(path.resolve()))
+                files_seen += 1
+                try:
+                    if not self._is_stable(path):
+                        actions.append({"action": "waiting_stable", "path": str(path), "source_id": source_id})
+                        continue
+                    metadata = source_metadata(path)
+                    metadata["source_id"] = source_id
+                    metadata["source_device_id"] = device_id
+                    action = self._fast_path_existing_source(metadata)
+                    if action is None:
+                        action = self.ingest_file(path, process=process, metadata=metadata)
+                    self.db.clear_observation_error(str(path.resolve()))
+                    action["path"] = str(path)
+                    action["source_id"] = source_id
+                    actions.append(action)
+                except (OSError, IOError) as error:
+                    next_retry = self.clock() + self.config.retry_backoff_seconds * 2
+                    self.db.observation_error(str(path.resolve()), short_error(error), next_retry)
+                    actions.append({"action": "failed", "path": str(path), "source_id": source_id, "error": short_error(error)})
         if only_file is None:
-            self.db.prune_observations(seen_paths)
-        for path in paths:
-            files_seen += 1
-            try:
-                if not self._is_stable(path):
-                    actions.append({"action": "waiting_stable", "path": str(path)})
-                    continue
-                action = self.ingest_file(path, process=process)
-                self.db.clear_observation_error(str(path.resolve()))
-                action["path"] = str(path)
-                actions.append(action)
-            except (OSError, IOError) as error:
-                next_retry = self.clock() + self.config.retry_backoff_seconds * 2
-                self.db.observation_error(str(path.resolve()), short_error(error), next_retry)
-                actions.append({"action": "failed", "path": str(path), "error": short_error(error)})
-        return {"source_available": True, "files_seen": files_seen, "actions": actions}
+            self.db.prune_observations(all_seen_paths)
+        return {
+            "source_available": available,
+            "files_seen": files_seen,
+            "actions": actions,
+            "message": "等待设备：来源目录不可用" if not available else "",
+        }
 
     def retry(self, task_id: str | None = None) -> list[str]:
         tasks = [self.db.task_by_id(task_id)] if task_id else self.db.list_failed()
@@ -356,6 +479,30 @@ class Pipeline:
             self.process_task(task["id"])
             processed.append(task["id"])
         return processed
+
+    def retranscribe(self, task_id: str) -> list[str]:
+        """Run a completed task again with the currently active transcriber."""
+        task = self.db.task_by_id(task_id)
+        if task is None:
+            raise KeyError(f"找不到任务 {task_id}")
+        if task["status"] != "succeeded" or task["stage"] not in {"completed", "no_speech"}:
+            raise ValueError("只有已完成的任务可以重新转录；失败任务请使用重试")
+        imported_path = Path(task["imported_path"] or "")
+        if not imported_path.is_file():
+            raise IOError("本地导入副本不存在，无法重新转录")
+
+        # A new result path invalidates the old cache without deleting it.  The
+        # exported files keep their normal names and are refreshed after the
+        # new transcription succeeds.
+        attempt = int(task["retry_count"] or 0) + 1
+        result_root = self.config.app_data_dir / "results" / task_id
+        result_path = result_root / f"attempt-{attempt}" / "transcript.json"
+        while result_path.exists():
+            attempt += 1
+            result_path = result_root / f"attempt-{attempt}" / "transcript.json"
+        self.db.prepare_retranscription(task_id, str(result_path), self.clock())
+        self.process_task(task_id)
+        return [task_id]
 
     def recover(self) -> list[str]:
         recovered: list[str] = []

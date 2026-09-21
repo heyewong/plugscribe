@@ -16,3 +16,6 @@ plugscribe = "plugscribe.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["plugscribe*"]
+
+[tool.setuptools.package-data]
+plugscribe = ["static/**/*"]

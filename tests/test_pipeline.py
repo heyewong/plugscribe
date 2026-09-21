@@ -116,6 +116,26 @@ class PipelineTests(unittest.TestCase):
         payload = json.loads((output_dir / "transcript.json").read_text(encoding="utf-8"))
         self.assertEqual(payload["segments"][0]["start"], 1.2)
 
+    def test_retranscribe_completed_task_ignores_result_cache_and_keeps_old_json(self):
+        source_file = self.source / "retranscribe.mp3"
+        source_file.write_bytes(b"fake audio")
+        transcriber = FakeTranscriber()
+        pipeline = self.make_pipeline(transcriber)
+
+        pipeline.scan_once()
+        task = pipeline.db.list_tasks()[0]
+        old_result_path = Path(task["result_path"])
+        self.assertEqual(transcriber.calls, 1)
+
+        self.assertEqual(pipeline.retranscribe(task["id"]), [task["id"]])
+
+        refreshed = pipeline.db.task_by_id(task["id"])
+        self.assertEqual(transcriber.calls, 2)
+        self.assertEqual(refreshed["stage"], "completed")
+        self.assertNotEqual(refreshed["result_path"], str(old_result_path))
+        self.assertTrue(old_result_path.is_file())
+        self.assertTrue(Path(refreshed["result_path"]).is_file())
+
     def test_same_content_is_deduplicated_but_sources_are_recorded(self):
         first = self.source / "one.mp3"
         second = self.source / "two.m4a"
@@ -131,6 +151,62 @@ class PipelineTests(unittest.TestCase):
         with pipeline.db.connection() as connection:
             count = connection.execute("SELECT COUNT(*) FROM task_sources").fetchone()[0]
         self.assertEqual(count, 2)
+
+    def test_repeat_scan_uses_verified_local_copy_fast_path_without_hashing_source(self):
+        source_file = self.source / "already-imported.mp3"
+        source_file.write_bytes(b"stable recording")
+        pipeline = self.make_pipeline(FakeTranscriber())
+        pipeline.scan_once()
+        first = pipeline.db.list_tasks()[0]
+        self.assertTrue(Path(first["imported_path"]).is_file())
+
+        # A recurring scan may stat the USB file to compare the known
+        # signature, but it must not open it for hashing again.
+        with patch("plugscribe.pipeline.file_hash", side_effect=AssertionError("source hash should be skipped")):
+            result = pipeline.scan_once()
+        self.assertEqual(result["actions"][0]["action"], "duplicate")
+        self.assertTrue(result["actions"][0]["fast_path"])
+
+    def test_fast_path_falls_back_when_verified_local_copy_is_missing(self):
+        source_file = self.source / "repair-needed.mp3"
+        source_file.write_bytes(b"stable recording")
+        pipeline = self.make_pipeline(FakeTranscriber())
+        pipeline.scan_once()
+        task = pipeline.db.list_tasks()[0]
+        Path(task["imported_path"]).unlink()
+
+        with patch("plugscribe.pipeline.file_hash", wraps=__import__("plugscribe.util", fromlist=["file_hash"]).file_hash) as hashed:
+            result = pipeline.scan_once()
+        self.assertEqual(result["actions"][0]["action"], "reimported")
+        self.assertGreater(hashed.call_count, 0)
+        self.assertTrue(Path(pipeline.db.task_by_id(task["id"])["imported_path"]).is_file())
+
+    def test_cross_device_duplicate_source_uses_fast_path_on_later_scans(self):
+        second_source = self.root / "second-device"
+        second_source.mkdir()
+        (self.source / "device-a.mp3").write_bytes(b"same recording from two devices")
+        (second_source / "device-b.mp3").write_bytes(b"same recording from two devices")
+        config = Config(
+            source_dir=self.source,
+            sources=(self.source, second_source),
+            output_dir=self.output,
+            app_data_dir=self.app_data,
+            model_path=self.root / "model.bin",
+            stable_window_seconds=0,
+            retry_backoff_seconds=0,
+            scan_interval_seconds=0.01,
+        )
+        pipeline = Pipeline(config, transcriber=FakeTranscriber())
+        first = pipeline.scan_once()
+        self.assertEqual(len(pipeline.db.list_tasks()), 1)
+        self.assertEqual(sum(1 for action in first["actions"] if action["action"] == "duplicate"), 1)
+        with pipeline.db.connection() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM task_sources").fetchone()[0], 2)
+
+        with patch("plugscribe.pipeline.file_hash", side_effect=AssertionError("second source hash should be skipped")):
+            second = pipeline.scan_once()
+        self.assertEqual(len(second["actions"]), 2)
+        self.assertTrue(all(action["action"] == "duplicate" and action["fast_path"] for action in second["actions"]))
 
     def test_macos_appledouble_audio_metadata_is_not_scanned(self):
         (self.source / "._recording.mp3").write_bytes(b"not audio metadata")
@@ -388,6 +464,81 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result["processing"]["n_speakers"], 2)
         self.assertEqual(result["segments"][1]["start"], 10.2)
         self.assertEqual(result["segments"][1]["speaker"], "1")
+
+    def test_minimax_reconciles_speaker_ids_across_overlapping_chunks(self):
+        audio_file = self.source / "speaker-overlap.mp3"
+        audio_file.write_bytes(b"audio")
+        key_file = self.app_data / "minimax.key"
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        key_file.write_text("sk-test", encoding="utf-8")
+        chunk = self.app_data / "chunk.mp3"
+        chunk.write_bytes(b"chunk")
+        responses = iter([
+            {"segments": [{"start": 0, "end": 2, "text": "同一个人继续说", "speaker": "SPEAKER_00"}]},
+            {"segments": [{"start": 0, "end": 2, "text": "同一个人继续说", "speaker": "SPEAKER_01"}]},
+        ])
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(next(responses)).encode("utf-8")
+
+        transcriber = MiniMaxTranscriber(key_file, "ffmpeg", chunk_seconds=10, overlap_seconds=0.5)
+        with patch.object(transcriber, "_split_audio", return_value=[(chunk, 0), (chunk, 1.5)]), \
+                patch("plugscribe.transcription.urlopen", return_value=FakeResponse()):
+            result = transcriber.transcribe(
+                audio_file, task_id="task", content_hash="hash", source_filename=audio_file.name
+            )
+
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertEqual(result["segments"][0]["speaker"], "SPEAKER_00")
+
+    def test_minimax_reconciles_speaker_ids_across_silence_cut(self):
+        audio_file = self.source / "speaker-silence-cut.mp3"
+        audio_file.write_bytes(b"audio")
+        key_file = self.app_data / "minimax.key"
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        key_file.write_text("sk-test", encoding="utf-8")
+        chunk = self.app_data / "chunk.mp3"
+        chunk.write_bytes(b"chunk")
+        responses = iter([
+            {"segments": [{"start": 0, "end": 2, "text": "前一句", "speaker": "SPEAKER_00"}]},
+            {"segments": [{"start": 0, "end": 2, "text": "后一句", "speaker": "SPEAKER_01"}]},
+        ])
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(next(responses)).encode("utf-8")
+
+        transcriber = MiniMaxTranscriber(key_file, "ffmpeg", chunk_seconds=10, overlap_seconds=0.5)
+        with patch.object(transcriber, "_split_audio", return_value=[(chunk, 0), (chunk, 2.6)]), \
+                patch("plugscribe.transcription.urlopen", return_value=FakeResponse()):
+            result = transcriber.transcribe(
+                audio_file, task_id="task", content_hash="hash", source_filename=audio_file.name
+            )
+
+        self.assertEqual([segment["speaker"] for segment in result["segments"]], ["SPEAKER_00", "SPEAKER_00"])
+
+    def test_overlap_duplicate_merge_keeps_partial_prefix_and_suffix(self):
+        merged = _merge_overlap_duplicates([
+            Segment(10.0, 12.0, "他发了一个海报之后又有群友说你这个太贵了", speaker="S1"),
+            Segment(11.5, 13.5, "海报之后又有群友说你这个太贵了然后我不知道怎么回", speaker="S1"),
+        ], max_overlap_seconds=2.1)
+        self.assertEqual(len(merged), 1)
+        self.assertIn("他发了一个海报", merged[0].text)
+        self.assertIn("然后我不知道怎么回", merged[0].text)
+        self.assertEqual(merged[0].speaker, "S1")
 
     def test_exporter_generates_txt_and_srt_with_optional_speakers(self):
         source_file = self.source / "formats.wav"

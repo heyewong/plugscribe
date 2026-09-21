@@ -1,0 +1,158 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Filter, RefreshCw, Search, X } from "lucide-react"
+import { toast } from "sonner"
+import { RecordingDetail } from "@/components/recording-detail"
+import { RecordingRow } from "@/components/recording-row"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { SidebarTrigger } from "@/components/ui/sidebar"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { isActiveRecording, postAction } from "@/lib/api"
+import { groupLabel, recordingDate, recordingTitle } from "@/lib/format"
+import type { LibraryFilter } from "@/components/app-sidebar"
+import type { Snapshot } from "@/types"
+
+interface LibraryPageProps {
+  snapshot: Snapshot
+  filter: LibraryFilter
+  selectedDevice: string | null
+}
+
+export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPageProps) {
+  const [query, setQuery] = useState("")
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [desktopDetail, setDesktopDetail] = useState(() => window.matchMedia("(min-width: 1280px)").matches)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const queryClient = useQueryClient()
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+      if (event.key === "Escape" && selectedId) setSelectedId(null)
+    }
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
+  }, [selectedId])
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1280px)")
+    const update = () => setDesktopDetail(media.matches)
+    media.addEventListener("change", update)
+    return () => media.removeEventListener("change", update)
+  }, [])
+
+  const filtered = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase()
+    return snapshot.tasks.filter((recording) => {
+      if (filter === "active" && !isActiveRecording(recording)) return false
+      if (filter === "failed" && recording.status !== "failed" && recording.stage !== "failed") return false
+      if (selectedDevice && recording.device_id !== selectedDevice && !recording.sources?.some((source) => source.device_id === selectedDevice)) return false
+      if (!normalized) return true
+      return [recordingTitle(recording), recording.filename, recording.preview?.text].some((value) => value?.toLocaleLowerCase().includes(normalized))
+    })
+  }, [filter, query, selectedDevice, snapshot.tasks])
+
+  const grouped = useMemo(() => {
+    const groups = new Map<string, typeof filtered>()
+    for (const recording of filtered) {
+      const label = groupLabel(recordingDate(recording))
+      groups.set(label, [...(groups.get(label) || []), recording])
+    }
+    return [...groups.entries()]
+  }, [filtered])
+
+  const selected = snapshot.tasks.find((item) => item.id === selectedId)
+  const device = (snapshot.devices !== undefined ? snapshot.devices : [{ ...snapshot.device, id: snapshot.device.id || "primary" }]).find((item) => item.id === selectedDevice)
+  const visibleBatch = selectedDevice ? device?.batch : snapshot.batch
+  const batchSecured = Boolean(device?.connected && visibleBatch?.all_supported_recordings_secured)
+
+  const action = async (path: string, taskId?: string) => {
+    try {
+      const result = await postAction<{ accepted: boolean; message?: string }>(path, taskId ? { task_id: taskId } : {})
+      toast.success(result.message || "已提交")
+      await queryClient.invalidateQueries({ queryKey: ["snapshot"] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "操作失败")
+    }
+  }
+
+  const title = selectedDevice ? device?.display_name || device?.model || "设备录音" : filter === "active" ? "处理中" : filter === "failed" ? "需处理" : "录音库"
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col bg-background">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4 lg:px-5">
+          <SidebarTrigger className="md:hidden" />
+          <h1 className="shrink-0 text-[17px] font-semibold tracking-[-0.025em]">{title}</h1>
+          <div className="ml-auto flex items-center gap-1.5">
+            <div className="relative hidden sm:block">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索录音" className="h-8 w-[260px] bg-muted/50 pl-8 pr-14 shadow-none" />
+              {query ? <button onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label="清除搜索"><X className="size-3.5" /></button> : <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">⌘K</kbd>}
+            </div>
+            <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-8" aria-label="立即扫描" onClick={() => action("/api/actions/scan")}><RefreshCw className="size-4" /></Button></TooltipTrigger><TooltipContent>立即扫描</TooltipContent></Tooltip>
+          </div>
+        </header>
+
+        {selectedDevice && device?.connected && (
+          <div className="mx-4 mt-4 flex shrink-0 items-center gap-4 rounded-lg border bg-card px-4 py-3 lg:mx-5">
+            <div className="size-2 rounded-full bg-emerald-500" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">已连接</div>
+              {visibleBatch?.source_available && <div className="mt-0.5 text-xs text-muted-foreground">扫描到 {visibleBatch.files_seen || 0} 条 · 新增 {visibleBatch.new_recordings || 0}</div>}
+            </div>
+            {batchSecured && <div className="whitespace-nowrap text-xs font-medium text-emerald-700 dark:text-emerald-400">✓ 已全部入库</div>}
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 pt-2 lg:px-5">
+          <div className="mx-auto max-w-[920px]">
+            <div className="mb-2 px-1 py-2 text-xs text-muted-foreground">
+              <span>{filtered.length} 条录音</span>
+            </div>
+            {grouped.length ? grouped.map(([label, recordings]) => (
+              <section key={label} className="mb-7">
+                <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">{label}</h2>
+                <div className="overflow-hidden rounded-lg border bg-card">
+                  {recordings.map((recording) => (
+                    <RecordingRow
+                      key={recording.id}
+                      recording={recording}
+                      selected={selectedId === recording.id}
+                      onSelect={() => setSelectedId(recording.id)}
+                      onRetry={() => action("/api/actions/retry", recording.id)}
+                      onRetranscribe={() => action("/api/actions/retranscribe", recording.id)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )) : (
+              <div className="grid min-h-[420px] place-items-center text-center">
+                <div><Filter className="mx-auto size-7 text-muted-foreground/50" /><div className="mt-3 text-sm font-medium">没有匹配的录音</div><Button variant="ghost" size="sm" className="mt-2" onClick={() => setQuery("")}>清除筛选</Button></div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {selectedId && desktopDetail && (
+        <aside className="w-[420px] shrink-0 border-l bg-card">
+          <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />
+        </aside>
+      )}
+      {!desktopDetail && (
+        <Sheet open={Boolean(selectedId)} onOpenChange={(open) => !open && setSelectedId(null)}>
+          <SheetContent className="w-full p-0 sm:max-w-[440px]" side="right">
+            <SheetTitle className="sr-only">录音详情</SheetTitle>
+            {selectedId && <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />}
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
+  )
+}

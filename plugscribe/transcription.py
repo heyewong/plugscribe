@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from difflib import SequenceMatcher
 import shutil
 import subprocess
 import tempfile
@@ -72,8 +73,33 @@ def _normalised_segment_text(value: str) -> str:
     return "".join(str(value).lower().split())
 
 
-def _merge_overlap_duplicates(segments: list[Segment]) -> list[Segment]:
-    """Remove exact/substring repeats caused by overlapping API windows."""
+def _merge_duplicate_text(previous: Segment, current: Segment, match: Any | None = None) -> str:
+    """Keep the unique prefix/suffix when an overlap is only partly repeated."""
+    previous_text = _normalised_segment_text(previous.text)
+    current_text = _normalised_segment_text(current.text)
+    if previous_text in current_text:
+        return current.text
+    if current_text in previous_text:
+        return previous.text
+    match = match or SequenceMatcher(None, previous_text, current_text, autojunk=False).find_longest_match(
+        0, len(previous_text), 0, len(current_text)
+    )
+    if match.size >= 8:
+        # Chunk boundaries normally cut through an utterance.  The previous
+        # response contains the prefix and the current response contains the
+        # suffix, while their common text can begin slightly inside either
+        # response because the API's sentence boundaries are not identical.
+        if match.a + match.size >= len(previous_text) - 2 and match.b <= 2:
+            return previous_text + current_text[match.b + match.size:]
+        if match.b + match.size >= len(current_text) - 2 and match.a <= 2:
+            return current_text + previous_text[match.a + match.size:]
+    return previous.text if len(previous_text) >= len(current_text) else current.text
+
+
+def _merge_overlap_duplicates(
+    segments: list[Segment], *, max_overlap_seconds: float | None = None
+) -> list[Segment]:
+    """Remove exact/partial repeats caused by overlapping API windows."""
     merged: list[Segment] = []
     for segment in sorted(segments, key=lambda item: (item.start, item.end)):
         if not merged:
@@ -81,31 +107,133 @@ def _merge_overlap_duplicates(segments: list[Segment]) -> list[Segment]:
             continue
         previous = merged[-1]
         overlap = previous.end - segment.start
+        if max_overlap_seconds is not None and overlap > max_overlap_seconds:
+            merged.append(segment)
+            continue
         previous_text = _normalised_segment_text(previous.text)
         current_text = _normalised_segment_text(segment.text)
+        common = SequenceMatcher(None, previous_text, current_text, autojunk=False).find_longest_match(
+            0, len(previous_text), 0, len(current_text)
+        )
         duplicate = overlap > 0 and (
             previous_text == current_text
             or (len(previous_text) >= 8 and previous_text in current_text)
             or (len(current_text) >= 8 and current_text in previous_text)
+            or common.size >= 8
         )
         if duplicate:
-            if len(current_text) > len(previous_text):
-                merged[-1] = Segment(
-                    min(previous.start, segment.start),
-                    max(previous.end, segment.end),
-                    segment.text,
-                    speaker=segment.speaker or previous.speaker,
-                )
-            else:
-                merged[-1] = Segment(
-                    min(previous.start, segment.start),
-                    max(previous.end, segment.end),
-                    previous.text,
-                    speaker=previous.speaker or segment.speaker,
-                )
+            merged[-1] = Segment(
+                min(previous.start, segment.start),
+                max(previous.end, segment.end),
+                _merge_duplicate_text(previous, segment, common),
+                speaker=previous.speaker or segment.speaker,
+            )
             continue
         merged.append(segment)
     return merged
+
+
+def _align_chunk_speakers(
+    segments: list[Segment],
+    previous_segments: list[Segment],
+    *,
+    anchor_seconds: float = 4.0,
+) -> list[Segment]:
+    """Map provider-local speaker IDs onto IDs already used by earlier chunks.
+
+    Diarization services commonly restart labels such as ``SPEAKER_00`` for
+    every request.  The overlap window gives us a small, but useful, temporal
+    anchor for reconciling those labels.  If there is no evidence, the raw
+    label is retained rather than inventing a confident identity.
+    """
+    local_speakers = list(dict.fromkeys(
+        segment.speaker for segment in segments if segment.speaker is not None
+    ))
+    known_speakers = list(dict.fromkeys(
+        segment.speaker for segment in previous_segments if segment.speaker is not None
+    ))
+    if not local_speakers or not known_speakers:
+        return segments
+
+    scores: dict[str, dict[str, float]] = {
+        local: {known: 0.0 for known in known_speakers}
+        for local in local_speakers
+    }
+    current_start = min((segment.start for segment in segments), default=0.0)
+    previous_tail = [
+        segment for segment in previous_segments
+        if segment.end >= current_start - anchor_seconds
+    ]
+    current_head = [
+        segment for segment in segments
+        if segment.start <= current_start + anchor_seconds
+    ]
+    for current in current_head:
+        if current.speaker is None:
+            continue
+        has_overlap = False
+        for previous in previous_segments:
+            if previous.speaker is None:
+                continue
+            overlap = min(current.end, previous.end) - max(current.start, previous.start)
+            if overlap > 0:
+                scores[current.speaker][previous.speaker] += overlap
+                has_overlap = True
+        if has_overlap:
+            continue
+        # A silence cut can leave no overlapping speech at all. Use the
+        # nearest preceding voiced segment as a weak continuity anchor; direct
+        # overlap above always wins because its score is larger and exact.
+        preceding = [
+            previous for previous in previous_tail
+            if previous.speaker is not None and previous.end <= current.start
+            and current.start - previous.end <= anchor_seconds
+        ]
+        if preceding:
+            nearest = min(preceding, key=lambda item: current.start - item.end)
+            gap = current.start - nearest.end
+            scores[current.speaker][nearest.speaker] += max(0.01, anchor_seconds - gap) * 0.25
+
+    # Assign the strongest anchors first, while keeping the mapping one-to-one
+    # within a chunk.  This handles the usual two-speaker swap and also leaves
+    # room for a new third speaker when the overlap contains no evidence.
+    mapping: dict[str, str] = {}
+    available = set(known_speakers)
+    ranked = sorted(
+        local_speakers,
+        key=lambda local: max(scores[local].values(), default=0.0),
+        reverse=True,
+    )
+    for local in ranked:
+        candidates = [known for known in known_speakers if known in available]
+        if not candidates:
+            break
+        best = max(candidates, key=lambda known: scores[local][known])
+        if scores[local][best] <= 0:
+            continue
+        mapping[local] = best
+        available.remove(best)
+
+    for local in local_speakers:
+        if local in mapping:
+            continue
+        if local in available:
+            mapping[local] = local
+            available.remove(local)
+
+    # When the provider reports the same number of speakers in both chunks,
+    # an unanchored local label is the remaining global identity.  This is the
+    # common case where the overlap contains only one of two speakers and the
+    # other label would otherwise collapse onto its raw name.
+    if mapping and len(local_speakers) == len(known_speakers):
+        for local in local_speakers:
+            if local not in mapping and available:
+                mapping[local] = available.pop()
+
+    return [
+        Segment(segment.start, segment.end, segment.text, mapping.get(segment.speaker, segment.speaker))
+        for segment in segments
+    ]
 
 
 def _parse_timestamp(value: Any, *, milliseconds: bool = False) -> float | None:
@@ -430,7 +558,6 @@ class MiniMaxTranscriber:
     def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
         api_key = self._api_key()
         all_segments: list[Segment] = []
-        speakers: set[str] = set()
         with tempfile.TemporaryDirectory(prefix="plugscribe-minimax-") as temporary_dir:
             chunks = self._split_audio(audio_path, Path(temporary_dir))
             for chunk, offset in chunks:
@@ -441,22 +568,29 @@ class MiniMaxTranscriber:
                     engine=self.provider_label,
                     model=self.request_model,
                 )
+                chunk_segments: list[Segment] = []
                 if transcript.segments:
                     for segment in transcript.segments:
-                        adjusted = Segment(
+                        chunk_segments.append(Segment(
                             start=segment.start + offset,
                             end=segment.end + offset,
                             text=segment.text,
                             speaker=segment.speaker,
-                        )
-                        all_segments.append(adjusted)
-                        if adjusted.speaker:
-                            speakers.add(adjusted.speaker)
+                        ))
                 elif transcript.text:
                     duration = float(payload.get("duration") or self.chunk_seconds)
-                    all_segments.append(Segment(offset, offset + duration, transcript.text))
+                    chunk_segments.append(Segment(offset, offset + duration, transcript.text))
+                chunk_segments = _align_chunk_speakers(
+                    chunk_segments,
+                    all_segments,
+                    anchor_seconds=max(4.0, self.overlap_seconds * 3),
+                )
+                all_segments = _merge_overlap_duplicates(
+                    all_segments + chunk_segments,
+                    max_overlap_seconds=self.overlap_seconds + 0.1,
+                )
 
-        all_segments = _merge_overlap_duplicates(all_segments)
+        speakers = {segment.speaker for segment in all_segments if segment.speaker}
         text = "\n".join(segment.text for segment in all_segments).strip()
         result = Transcript(
             text=text,
@@ -479,17 +613,29 @@ class MiniMaxTranscriber:
 
 def build_transcriber(config: Config) -> TranscriptionProvider:
     if config.transcription_provider == "minimax":
+        if config.minimax_endpoint_profile == "stt-hub":
+            chunk_seconds = config.stt_hub_chunk_seconds
+            chunking = config.stt_hub_chunking
+            overlap_seconds = config.stt_hub_overlap_seconds
+            silence_threshold_db = config.stt_hub_silence_threshold_db
+            silence_duration = config.stt_hub_silence_duration
+        else:
+            chunk_seconds = config.minimax_chunk_seconds
+            chunking = config.minimax_chunking
+            overlap_seconds = config.minimax_overlap_seconds
+            silence_threshold_db = config.minimax_silence_threshold_db
+            silence_duration = config.minimax_silence_duration
         return MiniMaxTranscriber(
-            config.minimax_api_key_file,
+            config.stt_hub_api_key_file if config.minimax_endpoint_profile == "stt-hub" else config.minimax_api_key_file,
             config.ffmpeg,
             model=config.minimax_model,
             endpoint=config.minimax_endpoint,
             endpoint_profile=config.minimax_endpoint_profile,
             language=config.language,
-            chunk_seconds=config.minimax_chunk_seconds,
-            chunking=config.minimax_chunking,
-            overlap_seconds=config.minimax_overlap_seconds,
-            silence_threshold_db=config.minimax_silence_threshold_db,
-            silence_duration=config.minimax_silence_duration,
+            chunk_seconds=chunk_seconds,
+            chunking=chunking,
+            overlap_seconds=overlap_seconds,
+            silence_threshold_db=silence_threshold_db,
+            silence_duration=silence_duration,
         )
     return WhisperCppTranscriber(config.whisper_cli, config.ffmpeg, config.model_path, config.language, config.threads)

@@ -1,0 +1,77 @@
+import { MoreHorizontal, RotateCcw } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { StatusPill } from "@/components/status-pill"
+import { cn } from "@/lib/utils"
+import { formatDuration, formatTime, recordingDate, recordingTitle } from "@/lib/format"
+import type { Recording } from "@/types"
+
+interface RecordingRowProps {
+  recording: Recording
+  selected: boolean
+  onSelect: () => void
+  onRetry: () => void
+  onRetranscribe: () => void
+}
+
+export function RecordingRow({ recording, selected, onSelect, onRetry, onRetranscribe }: RecordingRowProps) {
+  const failed = recording.status === "failed" || recording.stage === "failed"
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-selected={selected}
+      onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault()
+          onSelect()
+        }
+      }}
+      className={cn(
+        "group grid min-h-[68px] cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-5 border-b px-4 py-2.5 outline-none transition-colors last:border-b-0 hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected && "bg-accent/65 hover:bg-accent/75",
+      )}
+    >
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium tracking-[-0.01em]">{recordingTitle(recording)}</div>
+        <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="max-w-[52%] truncate" title={recording.filename}>{recording.filename}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatDuration(recording.duration_seconds)}</span>
+          {recording.sources && recording.sources.length > 1 && <><span aria-hidden="true">·</span><span>{recording.sources.length} 个来源</span></>}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 pl-2">
+        <div className="hidden min-w-[76px] text-right sm:block">
+          <div className="text-xs tabular-nums text-muted-foreground">{formatTime(recordingDate(recording))}</div>
+          <div className="mt-1"><StatusPill recording={recording} /></div>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`${recordingTitle(recording)}的更多操作`}
+              className="size-8 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+            {failed && <DropdownMenuItem onSelect={onRetry}><RotateCcw />重试</DropdownMenuItem>}
+            {failed && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={onRetranscribe}>重新转录</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  )
+}

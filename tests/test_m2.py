@@ -334,6 +334,33 @@ class M2Tests(unittest.TestCase):
         self.assertEqual(transcriber.calls, 2)
         service.stop()
 
+    def test_retry_action_reports_task_failure_instead_of_false_success(self):
+        (self.source / "retry-fails.mp3").write_bytes(b"recording")
+
+        class AlwaysFail(FakeTranscriber):
+            def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
+                raise RuntimeError("模型仍不可用")
+
+        service = AppService(self.root / "config.json", initial_config=self.config(),
+                             pipeline_factory=lambda c: Pipeline(c, transcriber=AlwaysFail()), notifier=lambda *args: None)
+        service.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
+            time.sleep(0.03)
+        failed_task = service.snapshot()["tasks"][0]
+        response = service.enqueue("retry", task_id=failed_task["id"])
+        self.assertTrue(response["accepted"])
+        deadline = time.time() + 3
+        action = None
+        while time.time() < deadline:
+            action = service.action(response["action_id"])
+            if action and action["status"] != "queued":
+                break
+            time.sleep(0.03)
+        self.assertEqual(action["status"], "failed")
+        self.assertIn("模型仍不可用", action["error"])
+        service.stop()
+
     def test_login_start_only_creates_and_removes_its_own_launch_agent(self):
         from plugscribe import startup
 
@@ -390,6 +417,10 @@ class M2Tests(unittest.TestCase):
                                         "Host": "127.0.0.1:%d" % server.server_port})
             self.assertEqual(status(), 200)
             self.assertTrue(opened and opened[0].name.endswith(".md"))
+            connection.request("POST", "/api/actions/retranscribe", body='{"task_id":"%s"}' % task_id,
+                               headers={"Content-Type": "application/json", "X-PlugScribe-Token": token,
+                                        "Host": "127.0.0.1:%d" % server.server_port})
+            self.assertEqual(status(), 200)
             connection.request("POST", "/api/actions/open", body='{"task_id":"%s","kind":"markdown","path":"/tmp/other"}' % task_id,
                                headers={"Content-Type": "application/json", "X-PlugScribe-Token": token,
                                         "Host": "127.0.0.1:%d" % server.server_port})

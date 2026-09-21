@@ -1,5 +1,6 @@
 {
   "source_dir": "/Volumes/录音笔/RECORD",
+  "sources": ["/Volumes/录音笔/RECORD"],
   "output_dir": "~/Documents/PlugScribe",
   "app_data_dir": "~/Library/Application Support/PlugScribe",
   "model_path": "~/Models/ggml-large-v3-turbo.bin",
@@ -12,6 +13,7 @@
   "threads": 4,
   "transcription_provider": "local",
   "minimax_api_key_file": "",
+  "stt_hub_api_key_file": "",
   "minimax_model": "asr-1.0",
   "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
   "minimax_endpoint_profile": "minimax",
@@ -22,5 +24,8 @@
   "minimax_silence_duration": 0.45,
   "output_formats": ["markdown", "txt", "srt"],
   "include_timestamps": true,
-  "include_speakers": true
+  "include_speakers": true,
+  "title_enabled": false,
+  "title_provider": "deepseek",
+  "title_model": "deepseek-flash"
 }

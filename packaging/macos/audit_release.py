@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Read-only release gate for a PlugScribe macOS artifact.
+
+The gate checks the things a new Mac can validate without changing user data:
+bundle metadata, arm64 Mach-O linkage, absence of user assets/secrets, an
+isolated Python import/CLI smoke test, and (optionally) DMG integrity.  Missing
+ffmpeg/whisper binaries are warnings because the app intentionally supports a
+remote transcription provider too; the installed app's preflight remains the
+final provider-specific check.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+REQUIRED_EXTERNAL_TOOLS = ("ffmpeg", "ffprobe", "whisper-cli")
+FORBIDDEN_NAMES = {"config.json", "my_config.json"}
+FORBIDDEN_SUFFIXES = (".wav", ".mp3", ".m4a", ".sqlite", ".sqlite3", ".db")
+
+
+def _otool_dependencies(binary: Path) -> list[str]:
+    try:
+        result = subprocess.run(["otool", "-L", str(binary)], capture_output=True, text=True, check=False)
+    except OSError:
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip().split(" (", 1)[0] for line in result.stdout.splitlines()[1:] if line.strip().startswith("/")]
+
+
+def forbidden_bundle_files(app: Path) -> list[str]:
+    matches: list[str] = []
+    for path in app.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.name in FORBIDDEN_NAMES or path.suffix.lower() in FORBIDDEN_SUFFIXES:
+            matches.append(str(path.relative_to(app)))
+    return sorted(matches)
+
+
+def application_source_files(app: Path) -> list[str]:
+    """Return readable PlugScribe source files that should not ship in beta."""
+    source_root = app / "Contents/Resources/app"
+    if not source_root.is_dir():
+        return []
+    return sorted(str(path.relative_to(app)) for path in source_root.rglob("*.py") if path.is_file())
+
+
+def absolute_external_links(app: Path) -> list[dict[str, str]]:
+    candidates: list[Path] = []
+    for path in app.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.suffix in {".so", ".dylib"} or path.name in {"PlugScribe", "Python", "python3.14"}:
+            candidates.append(path)
+    failures: list[dict[str, str]] = []
+    for binary in candidates:
+        for dependency in _otool_dependencies(binary):
+            if dependency.startswith("/System/") or dependency.startswith("/usr/lib/"):
+                continue
+            failures.append({"file": str(binary.relative_to(app)), "dependency": dependency})
+    return failures
+
+
+def _python_smoke(app: Path) -> dict[str, Any]:
+    python = app / "Contents/Frameworks/Python.framework/Versions/3.14/bin/python3"
+    source = app / "Contents/Resources/app"
+    if not python.is_file() or not source.is_dir():
+        return {"ok": False, "error": "bundle Python 或 PlugScribe 源码目录缺失"}
+    environment = os.environ.copy()
+    environment.update({
+        "PYTHONPATH": str(source),
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    })
+    with tempfile.TemporaryDirectory(prefix="plugscribe-release-audit-") as directory:
+        code = "import lzma, sqlite3, ssl, plugscribe; print(sqlite3.sqlite_version, ssl.OPENSSL_VERSION)"
+        result = subprocess.run(
+            [str(python), "-c", code], cwd=directory, env=environment,
+            capture_output=True, text=True, check=False,
+        )
+        help_result = subprocess.run(
+            [str(python), "-m", "plugscribe", "--help"], cwd=directory, env=environment,
+            capture_output=True, text=True, check=False,
+        )
+    return {
+        "ok": result.returncode == 0 and help_result.returncode == 0,
+        "imports": result.stdout.strip(),
+        "help_exit": help_result.returncode,
+        "error": (result.stderr or help_result.stderr).strip()[:500],
+    }
+
+
+def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> dict[str, Any]:
+    app = app.expanduser().resolve()
+    errors: list[str] = []
+    warnings: list[str] = []
+    checks: dict[str, Any] = {}
+    info_path = app / "Contents/Info.plist"
+    if not app.is_dir() or not info_path.is_file():
+        errors.append(f"缺少应用包或 Info.plist：{app}")
+        return {"ok": False, "errors": errors, "warnings": warnings, "checks": checks}
+    with info_path.open("rb") as handle:
+        info = plistlib.load(handle)
+    checks["bundle"] = {
+        "identifier": info.get("CFBundleIdentifier"),
+        "executable": info.get("CFBundleExecutable"),
+        "version": info.get("CFBundleShortVersionString"),
+        "minimum_system": info.get("LSMinimumSystemVersion"),
+    }
+    if info.get("CFBundleIdentifier") != "com.plugscribe.app":
+        errors.append("Bundle identifier 不符合 PlugScribe 正式命名空间")
+    executable = app / "Contents/MacOS/PlugScribe"
+    if not executable.is_file():
+        errors.append("缺少原生启动入口 Contents/MacOS/PlugScribe")
+    icon = app / "Contents/Resources/PlugScribe.icns"
+    if not icon.is_file():
+        errors.append("缺少 PlugScribe.icns")
+
+    forbidden = forbidden_bundle_files(app)
+    checks["forbidden_files"] = forbidden
+    if forbidden:
+        errors.append("包内包含用户数据或配置文件：" + ", ".join(forbidden[:5]))
+    source_files = application_source_files(app)
+    checks["application_source_files"] = source_files
+    if source_files:
+        errors.append("PlugScribe 应用源码未编译为 sourceless bytecode")
+    links = absolute_external_links(app)
+    checks["external_macho_links"] = links
+    if links:
+        errors.append("包内存在未重定位的外部 Mach-O 依赖")
+
+    smoke = _python_smoke(app)
+    checks["python_smoke"] = smoke
+    if not smoke["ok"]:
+        errors.append("bundled Python 导入或 CLI smoke test 失败")
+
+    external = {tool: shutil.which(tool) for tool in REQUIRED_EXTERNAL_TOOLS}
+    checks["external_tools_on_audit_host"] = external
+    missing = [tool for tool, path in external.items() if not path]
+    if missing:
+        warnings.append("当前验收机缺少外部工具（安装目标机需按 README 配置）：" + ", ".join(missing))
+    checks["model_bundled"] = False
+    warnings.append("本发行包不包含 Whisper 模型；需用户提供本地模型或选择远程转录")
+    keychain_cli = shutil.which("security")
+    checks["macos_keychain_cli_on_audit_host"] = keychain_cli
+    if not keychain_cli:
+        warnings.append("验收机未找到 macOS security CLI；标题 API Key 无法使用系统 Keychain")
+
+    if verify_dmg:
+        if not dmg or not dmg.is_file():
+            errors.append("要求验证 DMG，但文件不存在")
+        else:
+            result = subprocess.run(["hdiutil", "verify", str(dmg)], capture_output=True, text=True, check=False)
+            checks["dmg_verify_exit"] = result.returncode
+            if result.returncode != 0:
+                errors.append("hdiutil verify 失败")
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "checks": checks}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="只读审计 PlugScribe macOS 自用发行包")
+    parser.add_argument("app", type=Path, help="PlugScribe.app 路径")
+    parser.add_argument("--dmg", type=Path)
+    parser.add_argument("--verify-dmg", action="store_true")
+    args = parser.parse_args()
+    report = audit(args.app, args.dmg, verify_dmg=args.verify_dmg)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

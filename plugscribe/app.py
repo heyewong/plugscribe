@@ -50,6 +50,7 @@ class AppService:
         pipeline_factory: Callable[[Config], Pipeline] | None = None,
         notifier: Callable[[str, str, str | None], None] | None = None,
         opener: Callable[[Path], None] | None = None,
+        credential_store: Any | None = None,
         clock: Callable[[], float] = time.time,
     ):
         self.config_path = expand_path(config_path)
@@ -57,6 +58,14 @@ class AppService:
         self._notifier = notifier or MacNotifier()
         self._opener = opener or (lambda path: subprocess.Popen(["open", str(path)]))
         self._clock = clock
+        if credential_store is None:
+            from .credentials import KeychainCredentialStore, development_credential_store
+            credential_store = development_credential_store() or KeychainCredentialStore()
+        self._credential_store = credential_store
+        try:
+            self._title_credentials_configured = bool(self._credential_store.get("deepseek"))
+        except (OSError, ValueError, PermissionError):
+            self._title_credentials_configured = False
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -125,6 +134,10 @@ class AppService:
                 self._config_error = short_error(error)
             return
         pipeline.interruption_event = self._stop
+        if config.title_enabled:
+            from .titles import DeepSeekTitleGenerator, TitleService
+            generator = DeepSeekTitleGenerator(self._credential_store, model=config.title_model)
+            pipeline.title_service = TitleService(pipeline.db, generator)
         with self._lock:
             self._config = config
             self._pipeline = pipeline
@@ -193,6 +206,39 @@ class AppService:
         if pipeline and not thread_alive:
             pipeline.db.set_state("worker_status", "stopped")
 
+    def request_exit(self, *, confirm: bool = False) -> dict[str, Any]:
+        """Request a local, explicit application shutdown.
+
+        A running worker is never interrupted silently.  The HTTP layer asks
+        for confirmation first, then polls ``stop`` in a background thread so
+        the current request can return without holding the server thread while
+        a transcription subprocess finishes releasing its files.
+        """
+        with self._lock:
+            thread = self._worker_thread
+            status = self._worker_status
+        running = bool(thread and thread.is_alive()) or status in {"starting", "running", "stopping"}
+        if running and not confirm:
+            return {
+                "accepted": False,
+                "requires_confirmation": True,
+                "worker_status": status,
+                "message": "后台仍在处理录音；确认后才会退出",
+                "error": "需要确认中断当前处理",
+            }
+        # Do not wait in the request thread.  The server handler will keep
+        # serving this response while a shutdown watcher waits for stop().
+        self.stop(timeout=0)
+        with self._lock:
+            final_status = self._worker_status
+        return {
+            "accepted": True,
+            "requires_confirmation": False,
+            "worker_status": final_status,
+            "message": "正在退出 PlugScribe" if final_status == "stopping" else "PlugScribe 已停止",
+            "error": None,
+        }
+
     def _record_action(self, action_id: str, action_type: str, task_id: str | None, message: str) -> None:
         values = {
             "id": action_id,
@@ -224,7 +270,7 @@ class AppService:
             return {"accepted": False, "action_id": None, "task_id": task_id,
                     "message": "应用当前未运行", "error": "后台 worker 未运行或正在停止"}
         action_id = uuid.uuid4().hex
-        message = {"scan": "已加入扫描队列", "retry": "已加入重试队列", "reload": "设置已保存，正在应用"}.get(
+        message = {"scan": "已加入扫描队列", "retry": "已加入重试队列", "retranscribe": "已加入重新转录队列", "title_generate": "正在生成标题", "title_generate_force": "正在重新生成标题", "reload": "设置已保存，正在应用"}.get(
             action_type, "已加入处理队列"
         )
         self._record_action(action_id, action_type, task_id, message)
@@ -248,14 +294,15 @@ class AppService:
         return result
 
     def choose_path(self, kind: str) -> dict[str, Any]:
-        if kind not in {"source_dir", "output_dir", "model_path", "minimax_api_key_file"}:
+        if kind not in {"source_dir", "output_dir", "model_path", "minimax_api_key_file", "stt_hub_api_key_file"}:
             return {"accepted": False, "action_id": None, "task_id": None, "message": "选择类型无效", "error": "只允许选择来源目录、输出目录、模型文件或 API Key 文件"}
-        is_file = kind in {"model_path", "minimax_api_key_file"}
+        is_file = kind in {"model_path", "minimax_api_key_file", "stt_hub_api_key_file"}
         prompt = {
             "source_dir": "选择录音来源目录",
             "output_dir": "选择输出目录",
             "model_path": "选择本地模型文件",
             "minimax_api_key_file": "选择 MiniMax API Key 文件",
+            "stt_hub_api_key_file": "选择 stt-hub Token 文件",
         }[kind]
         script_prompt = prompt.replace('"', '\\"')
         chooser = "choose file" if is_file else "choose folder"
@@ -366,10 +413,221 @@ class AppService:
         snapshot["settings"]["login_start"] = login_start_enabled()
         return snapshot
 
+    def recordings(self, *, query: str | None = None, status: str | None = None,
+                   limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        """Return the stable recording-library DTO used by the new client."""
+        database = self.database
+        if database is None:
+            return {"items": [], "limit": limit, "offset": offset, "total": 0}
+        from .recordings import RecordingService
+        return RecordingService(database).list(query=query, status=status, limit=limit, offset=offset)
+
+    def recording(self, recording_id: str) -> dict[str, Any] | None:
+        database = self.database
+        if database is None:
+            return None
+        from .recordings import RecordingService
+        return RecordingService(database).get(recording_id)
+
+    def devices(self) -> list[dict[str, Any]]:
+        database = self.database
+        if database is None:
+            return []
+        sources = [dict(row) for row in database.list_sources()]
+        result: list[dict[str, Any]] = []
+        for row in database.list_devices():
+            device = dict(row)
+            device["connected"] = bool(device.get("connected"))
+            device_sources = [item for item in sources if item.get("device_id") == device["id"]]
+            if not device_sources:
+                continue
+            device["sources"] = device_sources
+            source_ids = [str(item["id"]) for item in device_sources if item.get("id")]
+            if source_ids:
+                placeholders = ",".join("?" for _ in source_ids)
+                with database.connection() as connection:
+                    batch = connection.execute(
+                        f"SELECT * FROM batches WHERE source_id IN ({placeholders}) ORDER BY started_at DESC LIMIT 1",
+                        source_ids,
+                    ).fetchone()
+                if batch:
+                    device["batch"] = {**dict(batch), **database.batch_security(str(batch["id"]))}
+            result.append(device)
+        return result
+
+    def public_settings(self) -> dict[str, Any]:
+        """Return only UI settings; credentials remain write-only."""
+        config = self.config
+        if config is None:
+            return {"configured": False, "title_credentials_configured": False}
+        values = config.to_dict()
+        allowed = {
+            "source_dir", "sources", "output_dir", "model_path", "language",
+            "scan_interval_seconds", "stable_window_seconds", "transcription_provider",
+            "output_formats", "include_timestamps", "include_speakers",
+            "title_enabled", "title_provider", "title_model",
+            "minimax_endpoint", "minimax_endpoint_profile", "minimax_model",
+            "minimax_chunk_seconds", "minimax_chunking", "minimax_overlap_seconds",
+            "minimax_silence_threshold_db", "minimax_silence_duration",
+            "stt_hub_chunk_seconds", "stt_hub_chunking", "stt_hub_overlap_seconds",
+            "stt_hub_silence_threshold_db", "stt_hub_silence_duration",
+        }
+        result = {key: values[key] for key in allowed if key in values}
+        result["login_start"] = login_start_enabled()
+        result["minimax_api_key_configured"] = bool(config.minimax_api_key_file and config.minimax_api_key_file.is_file())
+        result["stt_hub_api_key_configured"] = bool(config.stt_hub_api_key_file and config.stt_hub_api_key_file.is_file())
+        result["title_credentials_configured"] = self._title_credentials_configured
+        return result
+
+    def runtime(self) -> dict[str, Any]:
+        database = self.database
+        config = self.config
+        latest = dict(database.latest_batch()) if database and database.latest_batch() else None
+        security = database.batch_security(str(latest["id"])) if database and latest else None
+        with self._lock:
+            worker = {"status": self._worker_status, "error": self._worker_error}
+        return {
+            "configured": self.configured,
+            "worker": worker,
+            "devices": self.devices(),
+            "batch": ({**latest, **security} if latest and security else latest),
+            "scan": {
+                "last_at": database.get_state("last_scan_at") if database else None,
+                "last_message": database.get_state("last_scan_message") if database else None,
+            },
+            "output_dir": str(config.output_dir) if config else None,
+            "transcription": {
+                "provider": config.transcription_provider if config else "local",
+                "label": ("本机 Whisper" if not config or config.transcription_provider == "local" else ("私有 stt-hub（WhisperX）" if config.minimax_endpoint_profile == "stt-hub" else "MiniMax 官方 API")),
+                "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
+                "supports_speakers": bool(config and config.transcription_provider == "minimax"),
+            },
+        }
+
+    def save_title_provider(self, values: dict[str, Any]) -> dict[str, Any]:
+        config = self.config
+        if config is None:
+            raise ValueError("请先完成设置")
+        enabled = values.get("enabled", config.title_enabled)
+        if not isinstance(enabled, bool):
+            raise ValueError("标题开关参数无效")
+        provider = str(values.get("provider") or config.title_provider).strip().lower()
+        model = str(values.get("model") or config.title_model).strip()
+        if provider != "deepseek" or not model:
+            raise ValueError("标题服务配置无效")
+        api_key = values.get("api_key")
+        if api_key is not None:
+            if not isinstance(api_key, str) or not api_key.strip():
+                raise ValueError("API Key 不能为空")
+            self._credential_store.set("deepseek", api_key.strip())
+            self._title_credentials_configured = True
+        settings = config.to_dict()
+        settings.update({"title_enabled": enabled, "title_provider": provider, "title_model": model})
+        result = self.save_configuration(settings)
+        result["configured"] = self._title_credentials_configured
+        return result
+
+    def check_title_provider(self, values: dict[str, Any]) -> dict[str, Any]:
+        import json
+        import urllib.error
+        import urllib.request
+
+        api_key = values.get("api_key")
+        if api_key is not None and (not isinstance(api_key, str) or not api_key.strip()):
+            raise ValueError("API Key 不能为空")
+        key = api_key.strip() if isinstance(api_key, str) else self._credential_store.get("deepseek")
+        if not key:
+            return {"available": False, "configured": False, "message": "尚未配置 API Key"}
+        request = urllib.request.Request(
+            "https://api.deepseek.com/models",
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=12) as response:
+                payload = json.loads(response.read())
+            available = isinstance(payload, dict) and isinstance(payload.get("data"), list)
+            return {"available": available, "configured": True, "message": "连接正常" if available else "服务返回异常"}
+        except urllib.error.HTTPError as error:
+            message = "API Key 无效" if error.code in {401, 403} else f"服务暂时不可用（HTTP {error.code}）"
+            return {"available": False, "configured": not bool(api_key), "message": message}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return {"available": False, "configured": not bool(api_key), "message": "无法连接标题服务"}
+
+    def set_manual_title(self, recording_id: str, title: str) -> dict[str, Any]:
+        database = self.database
+        if database is None:
+            raise ValueError("请先完成设置")
+        from .titles import TitleService
+        return TitleService(database).set_manual_title(recording_id, title)
+
+    def request_title(self, recording_id: str, *, force: bool = False) -> dict[str, Any]:
+        if self.recording(recording_id) is None:
+            raise KeyError("找不到录音")
+        return self.enqueue("title_generate_force" if force else "title_generate", task_id=recording_id)
+
+    def _run_multi_source_scan(self, pipeline: Pipeline) -> dict[str, Any]:
+        """Scan each configured source in its own import batch.
+
+        This path is used only when the new ``sources`` configuration has
+        more than one root.  The single-source path below remains unchanged
+        for existing installs and notification behavior.
+        """
+        database = pipeline.db
+        aggregate: dict[str, Any] = {"source_available": False, "files_seen": 0, "actions": [], "batches": []}
+        imported_task_ids: list[str] = []
+        for root in pipeline.config.source_dirs:
+            batch_id = uuid.uuid4().hex
+            started_at = now_iso()
+            database.create_batch(batch_id, started_at)
+            try:
+                result = pipeline.scan_once(process=False, source_root=root)
+            except Exception as error:
+                result = {"source_available": False, "files_seen": 0, "actions": [], "message": short_error(error)}
+            actions = result.get("actions") or []
+            waiting = sum(1 for item in actions if item.get("action") == "waiting_stable")
+            duplicates = sum(1 for item in actions if item.get("action") == "duplicate")
+            imported = sum(1 for item in actions if item.get("action") in {"processed", "retried", "reimported"})
+            failed = sum(1 for item in actions if item.get("action") == "failed")
+            finished_at = now_iso()
+            source_row = database.source_by_root(str(root.resolve()))
+            source_id = next((item.get("source_id") for item in actions if item.get("source_id")), source_row["id"] if source_row else None)
+            database.finish_batch(batch_id, source_id=source_id,
+                                  finished_import_at=finished_at, source_available=1 if result.get("source_available") else 0,
+                                  files_seen=int(result.get("files_seen") or 0), new_recordings=imported,
+                                  duplicates=duplicates, waiting_stable=waiting, import_failed=failed)
+            status_map = {"processed": "verified", "retried": "verified", "reimported": "verified", "duplicate": "duplicate_with_verified_object",
+                          "waiting_stable": "waiting", "failed": "failed"}
+            for item in actions:
+                task_id = item.get("task_id")
+                task = database.task_by_id(str(task_id)) if task_id else None
+                database.add_batch_item(batch_id, task_id=str(task_id) if task_id else None,
+                                        source_path=str(item.get("path") or ""),
+                                        status=status_map.get(str(item.get("action")), str(item.get("action") or "unknown")),
+                                        content_hash=task["content_hash"] if task else None,
+                                        verified_at=finished_at if item.get("action") in {"processed", "retried", "reimported", "duplicate"} else None,
+                                        last_error=item.get("error"))
+                if item.get("action") in {"processed", "retried", "reimported"} and task_id:
+                    imported_task_ids.append(str(task_id))
+            security = database.batch_security(batch_id)
+            if security["all_supported_recordings_secured"]:
+                database.finish_batch(batch_id, verified_at=finished_at)
+            aggregate["source_available"] = aggregate["source_available"] or bool(result.get("source_available"))
+            aggregate["files_seen"] += int(result.get("files_seen") or 0)
+            aggregate["actions"].extend(actions)
+            aggregate["batches"].append({"batch_id": batch_id, "source_id": security.get("source_id"), **security})
+        for task_id in dict.fromkeys(imported_task_ids):
+            pipeline.process_task(task_id)
+            self._queue_task_notification(database, task_id)
+        self._dispatch_notifications(database)
+        aggregate["batch_id"] = aggregate["batches"][-1]["batch_id"] if aggregate["batches"] else None
+        return aggregate
+
     def _run_scan(self) -> dict[str, Any]:
         pipeline = self._pipeline
         if pipeline is None:
             return {"source_available": False, "files_seen": 0, "actions": [], "message": "请先完成设置"}
+        if len(pipeline.config.source_dirs) > 1:
+            return self._run_multi_source_scan(pipeline)
         database = pipeline.db
         batch_id = uuid.uuid4().hex
         started_at = now_iso()
@@ -388,8 +646,10 @@ class AppService:
         imported = sum(1 for action in actions if action.get("action") in {"processed", "retried"})
         import_failed = sum(1 for action in actions if action.get("action") == "failed")
         finished_at = now_iso()
+        source_row = database.source_by_root(str(pipeline.config.source_dir.resolve()))
         database.finish_batch(
             batch_id,
+            source_id=str(source_row["id"]) if source_row else None,
             finished_import_at=finished_at,
             source_available=1 if result.get("source_available") else 0,
             files_seen=int(result.get("files_seen") or 0),
@@ -398,6 +658,26 @@ class AppService:
             waiting_stable=waiting,
             import_failed=import_failed,
         )
+        status_map = {
+            "processed": "verified", "retried": "verified", "reimported": "verified",
+            "duplicate": "duplicate_with_verified_object",
+            "waiting_stable": "waiting", "failed": "failed",
+        }
+        for action in actions:
+            task_id = action.get("task_id")
+            task = database.task_by_id(str(task_id)) if task_id else None
+            database.add_batch_item(
+                batch_id,
+                task_id=str(task_id) if task_id else None,
+                source_path=str(action.get("path") or ""),
+                status=status_map.get(str(action.get("action")), str(action.get("action") or "unknown")),
+                content_hash=task["content_hash"] if task else None,
+                verified_at=finished_at if action.get("action") in {"processed", "retried", "reimported", "duplicate"} else None,
+                last_error=action.get("error"),
+            )
+        security = database.batch_security(batch_id)
+        if security["all_supported_recordings_secured"]:
+            database.finish_batch(batch_id, verified_at=finished_at)
         database.set_state("last_scan_at", finished_at)
         database.set_state("last_scan_message", result.get("message") or "扫描完成")
         imported_task_ids = [
@@ -442,6 +722,7 @@ class AppService:
                 "body": str(task["original_filename"]),
                 "action_url": f"{self._dashboard_url}#task-{task_id}", "created_at": now_iso(),
             })
+
         elif task["status"] == "failed":
             event_key = f"task-failed:{task_id}:{task['retry_count']}"
             database.create_notification({
@@ -450,6 +731,13 @@ class AppService:
                 "body": f"{task['original_filename']}：{task['last_error'] or '未知错误'}",
                 "action_url": f"{self._dashboard_url}#task-{task_id}", "created_at": now_iso(),
             })
+
+    def _raise_if_task_failed(self, pipeline: Pipeline, task_ids: list[str], action_label: str) -> None:
+        """Make the queue action reflect a task failure instead of false success."""
+        for task_id in task_ids:
+            task = pipeline.db.task_by_id(task_id)
+            if task is not None and task["status"] == "failed":
+                raise RuntimeError(task["last_error"] or f"{action_label}失败")
 
     def _dispatch_notifications(self, database: Any) -> None:
         for notification in database.pending_notifications():
@@ -486,7 +774,29 @@ class AppService:
                 for task_id in ids:
                     self._queue_task_notification(pipeline.db, task_id)
                 self._dispatch_notifications(pipeline.db)
+                self._raise_if_task_failed(pipeline, ids, "重试")
                 self._finish_action(action_id, message=f"已处理重试任务：{len(ids)} 个")
+            elif action["type"] == "retranscribe":
+                pipeline = self._pipeline
+                if pipeline is None:
+                    raise ValueError("请先完成设置")
+                ids = pipeline.retranscribe(action.get("task_id"))
+                for task_id in ids:
+                    self._queue_task_notification(pipeline.db, task_id)
+                self._dispatch_notifications(pipeline.db)
+                self._raise_if_task_failed(pipeline, ids, "重新转录")
+                self._finish_action(action_id, message=f"已完成重新转录：{len(ids)} 个")
+            elif action["type"] in {"title_generate", "title_generate_force"}:
+                pipeline = self._pipeline
+                if pipeline is None or pipeline.title_service is None:
+                    raise ValueError("标题服务未启用")
+                result = pipeline.title_service.generate_for_task(
+                    str(action.get("task_id") or ""),
+                    force=action["type"] == "title_generate_force",
+                )
+                if result.get("status") == "failed":
+                    raise RuntimeError(result.get("error") or "标题生成失败")
+                self._finish_action(action_id, message="标题已生成")
             elif action["type"] == "reload":
                 self._reload()
                 self._finish_action(action_id, message="设置已应用")

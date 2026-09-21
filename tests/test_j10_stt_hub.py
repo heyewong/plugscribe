@@ -64,17 +64,83 @@ class SttHubIntegrationTests(unittest.TestCase):
         config = Config.from_dict(values)
         self.assertEqual(config.minimax_endpoint_profile, "stt-hub")
         self.assertEqual(config.to_dict()["minimax_endpoint_profile"], "stt-hub")
+        self.assertEqual(config.stt_hub_chunk_seconds, 120)
+        self.assertEqual(config.stt_hub_overlap_seconds, 2)
+        self.assertEqual(config.minimax_chunk_seconds, 240)
+        self.assertEqual(config.minimax_overlap_seconds, 8)
 
     def test_build_transcriber_passes_explicit_stt_hub_profile(self):
         config = Config.from_dict(self.config_values(
-            minimax_api_key_file=str(self.key_file),
+            stt_hub_api_key_file=str(self.key_file),
             minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
+            stt_hub_chunk_seconds=120,
+            stt_hub_overlap_seconds=2,
         ))
         transcriber = build_transcriber(config)
         self.assertIsInstance(transcriber, MiniMaxTranscriber)
         self.assertEqual(transcriber.endpoint_profile, "stt-hub")
         self.assertEqual(transcriber.request_model, "whisperx-large-v3")
+        self.assertEqual(transcriber.chunk_seconds, 120)
+        self.assertEqual(transcriber.overlap_seconds, 2)
+
+    def test_provider_specific_chunking_settings_are_independent(self):
+        config = Config.from_dict(self.config_values(
+            stt_hub_api_key_file=str(self.key_file),
+            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint_profile="stt-hub",
+            minimax_chunk_seconds=240,
+            minimax_overlap_seconds=8,
+            stt_hub_chunk_seconds=120,
+            stt_hub_overlap_seconds=2,
+        ))
+        transcriber = build_transcriber(config)
+        self.assertEqual(transcriber.chunk_seconds, config.stt_hub_chunk_seconds)
+        self.assertEqual(transcriber.overlap_seconds, config.stt_hub_overlap_seconds)
+        self.assertEqual(config.to_dict()["minimax_chunk_seconds"], 240)
+        self.assertEqual(config.to_dict()["stt_hub_chunk_seconds"], 120)
+
+    def test_remote_credentials_are_isolated_by_profile(self):
+        minimax_key = self.app_data / "minimax.key"
+        minimax_key.write_text("minimax-token", encoding="utf-8")
+        official = Config.from_dict(self.config_values(
+            minimax_api_key_file=str(minimax_key),
+            stt_hub_api_key_file=str(self.key_file),
+        ))
+        hub = Config.from_dict(self.config_values(
+            minimax_api_key_file=str(minimax_key),
+            stt_hub_api_key_file=str(self.key_file),
+            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint_profile="stt-hub",
+        ))
+        self.assertEqual(build_transcriber(official).api_key_file, minimax_key.resolve())
+        self.assertEqual(build_transcriber(hub).api_key_file, self.key_file.resolve())
+        self.assertEqual(official.to_dict()["minimax_api_key_file"], str(minimax_key.resolve()))
+        self.assertEqual(official.to_dict()["stt_hub_api_key_file"], str(self.key_file.resolve()))
+
+    def test_legacy_remote_settings_migrate_only_to_active_profile(self):
+        config = Config.from_dict(self.config_values(
+            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint_profile="stt-hub",
+            minimax_chunk_seconds=111,
+            minimax_overlap_seconds=3,
+        ))
+        self.assertEqual(config.stt_hub_chunk_seconds, 111)
+        self.assertEqual(config.stt_hub_overlap_seconds, 3)
+        self.assertEqual(config.minimax_chunk_seconds, 240)
+        self.assertEqual(config.minimax_overlap_seconds, 8)
+
+    def test_legacy_local_config_gets_new_remote_defaults(self):
+        values = self.config_values(
+            transcription_provider="local",
+            minimax_chunk_seconds=120,
+            minimax_overlap_seconds=2,
+        )
+        config = Config.from_dict(values)
+        self.assertEqual(config.minimax_chunk_seconds, 240)
+        self.assertEqual(config.minimax_overlap_seconds, 8)
+        self.assertEqual(config.stt_hub_chunk_seconds, 120)
+        self.assertEqual(config.stt_hub_overlap_seconds, 2)
 
     def test_stt_hub_profile_rejects_public_http_endpoint(self):
         with self.assertRaisesRegex(ValueError, "私网或 Tailscale"):

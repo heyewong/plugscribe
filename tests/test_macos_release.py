@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+
+MODULE_PATH = Path(__file__).parents[1] / "packaging/macos/release_self_use.py"
+SPEC = importlib.util.spec_from_file_location("plugscribe_macos_release", MODULE_PATH)
+assert SPEC and SPEC.loader
+RELEASE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(RELEASE)
+
+
+class MacOSReleaseTests(unittest.TestCase):
+    def test_release_name_and_readme_are_stable(self):
+        self.assertEqual(RELEASE.release_name("1.2.3"), "PlugScribe-v1.2.3-macos-arm64")
+        self.assertEqual(RELEASE.release_name("0.1.0-beta.1"), "PlugScribe-v0.1.0-beta.1-macos-arm64")
+        readme = RELEASE.render_readme("1.2.3")
+        self.assertIn("PlugScribe 1.2.3", readme)
+        self.assertIn("Application Support/PlugScribe", readme)
+        self.assertIn("whisper-cli", readme)
+
+    def test_sha256_file_matches_stdlib(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "artifact"
+            path.write_bytes(b"plugscribe-release")
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(RELEASE.sha256_file(path), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

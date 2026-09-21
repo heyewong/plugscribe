@@ -60,8 +60,79 @@ CREATE TABLE IF NOT EXISTS task_sources (
     source_mtime_ns INTEGER NOT NULL,
     source_mtime TEXT NOT NULL,
     imported_at TEXT NOT NULL,
+    source_id TEXT,
+    last_seen_at TEXT,
     UNIQUE(task_id, source_path, source_size, source_mtime_ns)
 );
+
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    stable_key TEXT NOT NULL UNIQUE,
+    display_name TEXT,
+    manufacturer TEXT,
+    model TEXT,
+    serial TEXT,
+    volume_uuid TEXT,
+    volume_name TEXT,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    connected INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_devices_stable_key ON devices(stable_key);
+
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY,
+    device_id TEXT REFERENCES devices(id),
+    adapter_type TEXT NOT NULL DEFAULT 'filesystem',
+    display_name TEXT,
+    root_path TEXT NOT NULL,
+    volume_uuid TEXT,
+    volume_name TEXT,
+    relative_root TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    connected INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    UNIQUE(root_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sources_device ON sources(device_id);
+CREATE INDEX IF NOT EXISTS idx_sources_enabled ON sources(enabled, connected);
+
+CREATE TABLE IF NOT EXISTS recording_titles (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    title TEXT,
+    source TEXT NOT NULL DEFAULT 'fallback',
+    status TEXT NOT NULL DEFAULT 'pending',
+    provider TEXT,
+    model TEXT,
+    prompt_version TEXT,
+    transcript_hash TEXT,
+    confidence REAL,
+    last_error TEXT,
+    generated_at TEXT,
+    edited_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_recording_titles_status ON recording_titles(status, updated_at);
+
+CREATE TABLE IF NOT EXISTS ingest_batch_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+    task_id TEXT REFERENCES tasks(id),
+    source_path TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content_hash TEXT,
+    verified_at TEXT,
+    last_error TEXT,
+    UNIQUE(batch_id, source_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingest_batch_items_batch ON ingest_batch_items(batch_id, status);
 
 CREATE TABLE IF NOT EXISTS source_observations (
     source_path TEXT PRIMARY KEY,
@@ -83,7 +154,10 @@ CREATE TABLE IF NOT EXISTS app_state (
 
 CREATE TABLE IF NOT EXISTS batches (
     id TEXT PRIMARY KEY,
+    source_id TEXT,
     started_at TEXT NOT NULL,
+    scan_finished_at TEXT,
+    verified_at TEXT,
     finished_import_at TEXT,
     source_available INTEGER NOT NULL DEFAULT 0,
     files_seen INTEGER NOT NULL DEFAULT 0,
@@ -152,6 +226,25 @@ class Database:
             ):
                 if name not in columns:
                     connection.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+            # The schema above creates these columns for new databases.  Keep
+            # migrations explicit and repeatable for databases from M1-M3.
+            self._ensure_columns(connection, "task_sources", {
+                "source_id": "TEXT",
+                "last_seen_at": "TEXT",
+            })
+            self._ensure_columns(connection, "batches", {
+                "source_id": "TEXT",
+                "scan_finished_at": "TEXT",
+                "verified_at": "TEXT",
+            })
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_task_sources_source ON task_sources(source_id, last_seen_at)")
+
+    @staticmethod
+    def _ensure_columns(connection: sqlite3.Connection, table: str, definitions: dict[str, str]) -> None:
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for name, definition in definitions.items():
+            if name not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -233,9 +326,15 @@ class Database:
     def task_for_source(self, source_path: str, size: int, mtime_ns: int) -> sqlite3.Row | None:
         with self.connection() as connection:
             return connection.execute(
-                """SELECT * FROM tasks WHERE source_path=? AND source_size=? AND source_mtime_ns=?
+                """SELECT t.* FROM tasks t
+                   WHERE (t.source_path=? AND t.source_size=? AND t.source_mtime_ns=?)
+                      OR EXISTS (
+                          SELECT 1 FROM task_sources ts
+                          WHERE ts.task_id=t.id AND ts.source_path=?
+                            AND ts.source_size=? AND ts.source_mtime_ns=?
+                      )
                    ORDER BY updated_at DESC LIMIT 1""",
-                (source_path, size, mtime_ns),
+                (source_path, size, mtime_ns, source_path, size, mtime_ns),
             ).fetchone()
 
     def observation_for(self, source_path: str) -> sqlite3.Row | None:
@@ -253,13 +352,20 @@ class Database:
             )
         return str(values["id"])
 
-    def add_source(self, task_id: str, metadata: dict[str, Any], imported_at: str) -> None:
+    def add_source(
+        self,
+        task_id: str,
+        metadata: dict[str, Any],
+        imported_at: str,
+        *,
+        source_id: str | None = None,
+    ) -> None:
         with self.connection() as connection:
             connection.execute(
                 """INSERT OR IGNORE INTO task_sources
                    (task_id, source_path, source_device_id, original_filename, source_size,
-                    source_mtime_ns, source_mtime, imported_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    source_mtime_ns, source_mtime, imported_at, source_id, last_seen_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     task_id,
                     metadata["source_path"],
@@ -269,8 +375,257 @@ class Database:
                     metadata["source_mtime_ns"],
                     metadata["source_mtime"],
                     imported_at,
+                    source_id or metadata.get("source_id"),
+                    imported_at,
                 ),
             )
+            connection.execute(
+                """UPDATE task_sources SET last_seen_at=?, source_id=COALESCE(source_id, ?)
+                   WHERE task_id=? AND source_path=? AND source_size=? AND source_mtime_ns=?""",
+                (imported_at, source_id or metadata.get("source_id"), task_id,
+                 metadata["source_path"], metadata["source_size"], metadata["source_mtime_ns"]),
+            )
+
+    def touch_source(self, task_id: str, metadata: dict[str, Any], seen_at: str) -> None:
+        """Update provenance presence without opening the source file."""
+        with self.connection() as connection:
+            connection.execute(
+                """UPDATE task_sources SET last_seen_at=?, source_id=COALESCE(source_id, ?)
+                   WHERE task_id=? AND source_path=? AND source_size=? AND source_mtime_ns=?""",
+                (seen_at, metadata.get("source_id"), task_id, metadata["source_path"],
+                 metadata["source_size"], metadata["source_mtime_ns"]),
+            )
+
+    def upsert_device(self, values: dict[str, Any]) -> str:
+        """Register a physical/removable device without tying library data to it."""
+        now = values.get("updated_at") or datetime.now().astimezone().isoformat(timespec="seconds")
+        device_id = str(values.get("id") or values["stable_key"])
+        with self.connection() as connection:
+            connection.execute(
+                """INSERT INTO devices
+                   (id, stable_key, display_name, manufacturer, model, serial, volume_uuid,
+                    volume_name, first_seen_at, last_seen_at, connected, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(stable_key) DO UPDATE SET
+                     display_name=COALESCE(excluded.display_name, devices.display_name),
+                     manufacturer=COALESCE(excluded.manufacturer, devices.manufacturer),
+                     model=COALESCE(excluded.model, devices.model),
+                     serial=COALESCE(excluded.serial, devices.serial),
+                     volume_uuid=COALESCE(excluded.volume_uuid, devices.volume_uuid),
+                     volume_name=COALESCE(excluded.volume_name, devices.volume_name),
+                     last_seen_at=excluded.last_seen_at, connected=excluded.connected,
+                     updated_at=excluded.updated_at""",
+                (device_id, values["stable_key"], values.get("display_name"), values.get("manufacturer"),
+                 values.get("model"), values.get("serial"), values.get("volume_uuid"), values.get("volume_name"),
+                 values.get("first_seen_at", now), values.get("last_seen_at", now),
+                 1 if values.get("connected", True) else 0, now),
+            )
+            row = connection.execute("SELECT id FROM devices WHERE stable_key=?", (values["stable_key"],)).fetchone()
+        return str(row[0])
+
+    def upsert_source(self, values: dict[str, Any]) -> str:
+        now = values.get("updated_at") or datetime.now().astimezone().isoformat(timespec="seconds")
+        source_id = str(values.get("id") or __import__("uuid").uuid4().hex)
+        root_path = str(values["root_path"])
+        with self.connection() as connection:
+            connection.execute(
+                """INSERT INTO sources
+                   (id, device_id, adapter_type, display_name, root_path, volume_uuid, volume_name,
+                    relative_root, enabled, first_seen_at, last_seen_at, connected, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(root_path) DO UPDATE SET
+                     device_id=COALESCE(excluded.device_id, sources.device_id),
+                     display_name=COALESCE(excluded.display_name, sources.display_name),
+                     volume_uuid=COALESCE(excluded.volume_uuid, sources.volume_uuid),
+                     volume_name=COALESCE(excluded.volume_name, sources.volume_name),
+                     relative_root=COALESCE(excluded.relative_root, sources.relative_root),
+                     enabled=excluded.enabled, last_seen_at=excluded.last_seen_at,
+                     connected=excluded.connected, updated_at=excluded.updated_at""",
+                (source_id, values.get("device_id"), values.get("adapter_type", "filesystem"),
+                 values.get("display_name"), root_path, values.get("volume_uuid"), values.get("volume_name"),
+                 values.get("relative_root"), 1 if values.get("enabled", True) else 0,
+                 values.get("first_seen_at", now), values.get("last_seen_at", now),
+                 1 if values.get("connected", True) else 0, now),
+            )
+            row = connection.execute("SELECT id FROM sources WHERE root_path=?", (root_path,)).fetchone()
+        return str(row[0])
+
+    def source_by_root(self, root_path: str) -> sqlite3.Row | None:
+        with self.connection() as connection:
+            return connection.execute("SELECT * FROM sources WHERE root_path=?", (root_path,)).fetchone()
+
+    def source_by_id(self, source_id: str) -> sqlite3.Row | None:
+        with self.connection() as connection:
+            return connection.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+
+    def list_sources(self, *, enabled_only: bool = False) -> list[sqlite3.Row]:
+        query = "SELECT * FROM sources"
+        if enabled_only:
+            query += " WHERE enabled=1"
+        query += " ORDER BY display_name COLLATE NOCASE, root_path"
+        with self.connection() as connection:
+            return list(connection.execute(query))
+
+    def list_devices(self) -> list[sqlite3.Row]:
+        with self.connection() as connection:
+            return list(connection.execute("SELECT * FROM devices ORDER BY COALESCE(display_name, model, stable_key) COLLATE NOCASE"))
+
+    def update_device(self, device_id: str, *, display_name: str | None = None,
+                      enabled: bool | None = None) -> None:
+        values: dict[str, Any] = {}
+        if display_name is not None:
+            values["display_name"] = display_name.strip() or None
+        if enabled is not None:
+            # Device enablement is represented by its sources; keep the
+            # device label update narrow and avoid deleting provenance.
+            with self.connection() as connection:
+                connection.execute("UPDATE sources SET enabled=? WHERE device_id=?", (1 if enabled else 0, device_id))
+        if values:
+            values["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            assignments = ", ".join(f"{key}=?" for key in values)
+            with self.connection() as connection:
+                connection.execute(f"UPDATE devices SET {assignments} WHERE id=?", (*values.values(), device_id))
+
+    def update_source(self, source_id: str, *, display_name: str | None = None,
+                      enabled: bool | None = None) -> None:
+        values: dict[str, Any] = {}
+        if display_name is not None:
+            values["display_name"] = display_name.strip() or None
+        if enabled is not None:
+            values["enabled"] = 1 if enabled else 0
+        if values:
+            values["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            assignments = ", ".join(f"{key}=?" for key in values)
+            with self.connection() as connection:
+                connection.execute(f"UPDATE sources SET {assignments} WHERE id=?", (*values.values(), source_id))
+
+    def mark_source_presence(self, source_id: str, *, connected: bool, when: str | None = None) -> None:
+        stamp = when or datetime.now().astimezone().isoformat(timespec="seconds")
+        with self.connection() as connection:
+            connection.execute("UPDATE sources SET connected=?, last_seen_at=?, updated_at=? WHERE id=?",
+                               (1 if connected else 0, stamp, stamp, source_id))
+            row = connection.execute("SELECT device_id FROM sources WHERE id=?", (source_id,)).fetchone()
+            if row and row[0]:
+                connection.execute("UPDATE devices SET connected=?, last_seen_at=?, updated_at=? WHERE id=?",
+                                   (1 if connected else 0, stamp, stamp, row[0]))
+
+    def create_batch(self, batch_id: str, started_at: str, *, source_id: str | None = None) -> None:
+        with self.connection() as connection:
+            connection.execute("INSERT INTO batches(id, source_id, started_at) VALUES (?, ?, ?)",
+                               (batch_id, source_id, started_at))
+
+    def add_batch_item(self, batch_id: str, *, task_id: str | None, source_path: str,
+                       status: str, content_hash: str | None = None,
+                       verified_at: str | None = None, last_error: str | None = None) -> None:
+        with self.connection() as connection:
+            connection.execute(
+                """INSERT INTO ingest_batch_items(batch_id, task_id, source_path, status, content_hash, verified_at, last_error)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(batch_id, source_path) DO UPDATE SET task_id=excluded.task_id,
+                     status=excluded.status, content_hash=excluded.content_hash,
+                     verified_at=excluded.verified_at, last_error=excluded.last_error""",
+                (batch_id, task_id, source_path, status, content_hash, verified_at, last_error),
+            )
+
+    def batch_items(self, batch_id: str) -> list[sqlite3.Row]:
+        with self.connection() as connection:
+            return list(connection.execute("SELECT * FROM ingest_batch_items WHERE batch_id=? ORDER BY id", (batch_id,)))
+
+    def batch_security(self, batch_id: str) -> dict[str, Any]:
+        """Compute read-only import assurances for one bounded scan batch."""
+        batch = self.latest_batch() if batch_id == "latest" else None
+        with self.connection() as connection:
+            if batch is None:
+                batch = connection.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+            items = list(connection.execute("SELECT status FROM ingest_batch_items WHERE batch_id=?", (batch["id"],))) if batch else []
+        statuses = [str(item["status"]) for item in items]
+        secured_statuses = {"verified", "duplicate_with_verified_object"}
+        active_statuses = {"discovered", "waiting", "copying", "importing"}
+        all_secured = bool(batch) and bool(batch["source_available"]) and int(batch["files_seen"] or 0) == len(items) and all(status in secured_statuses for status in statuses)
+        return {
+            "batch_id": batch["id"] if batch else batch_id,
+            "source_id": batch["source_id"] if batch else None,
+            "safe_to_disconnect": not any(status in active_statuses for status in statuses),
+            "all_supported_recordings_secured": all_secured,
+            "files_seen": int(batch["files_seen"] or 0) if batch else 0,
+            "waiting": statuses.count("waiting"),
+            "copying": statuses.count("copying") + statuses.count("importing"),
+            "failed": statuses.count("failed"),
+            "reason": "all_verified" if all_secured else ("import_in_progress" if any(status in active_statuses for status in statuses) else "needs_attention"),
+        }
+
+    def upsert_title(self, task_id: str, values: dict[str, Any]) -> None:
+        allowed = {"title", "source", "status", "provider", "model", "prompt_version",
+                   "transcript_hash", "confidence", "last_error", "generated_at", "edited_at", "updated_at"}
+        values = {key: value for key, value in values.items() if key in allowed}
+        values.setdefault("updated_at", datetime.now().astimezone().isoformat(timespec="seconds"))
+        columns = ", ".join(["task_id", *values])
+        placeholders = ", ".join("?" for _ in columns.split(", "))
+        with self.connection() as connection:
+            connection.execute(
+                f"INSERT INTO recording_titles({columns}) VALUES ({placeholders}) ON CONFLICT(task_id) DO UPDATE SET "
+                + ", ".join(f"{key}=excluded.{key}" for key in values),
+                (task_id, *values.values()),
+            )
+
+    def title_for_task(self, task_id: str) -> sqlite3.Row | None:
+        with self.connection() as connection:
+            return connection.execute("SELECT * FROM recording_titles WHERE task_id=?", (task_id,)).fetchone()
+
+    def list_recordings(self, *, query: str | None = None, status: str | None = None,
+                        limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
+        clauses, params = [], []
+        if query:
+            needle = f"%{query}%"
+            clauses.append("(COALESCE(rt.title, '') LIKE ? OR t.original_filename LIKE ? OR t.source_path LIKE ? OR COALESCE(t.transcript_path, '') LIKE ?)")
+            params.extend([needle] * 4)
+        if status:
+            if status in {"processing", "in_progress"}:
+                clauses.append("t.stage IN ('importing','imported','exporting','transcribing')")
+            elif status in {"needs_processing", "needs_attention"}:
+                clauses.append("(t.status='failed' OR COALESCE(rt.status, '') IN ('failed','pending'))")
+            else:
+                clauses.append("t.stage=?")
+                params.append(status)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.extend([max(1, min(int(limit), 500)), max(0, int(offset))])
+        with self.connection() as connection:
+            return list(connection.execute(
+                """SELECT t.*, rt.title AS topic_title, rt.source AS title_source, rt.status AS title_status,
+                          rt.confidence AS title_confidence, rt.last_error AS title_error
+                   FROM tasks t LEFT JOIN recording_titles rt ON rt.task_id=t.id""" + where
+                + " ORDER BY COALESCE(t.source_mtime, t.created_at) DESC, t.created_at DESC LIMIT ? OFFSET ?", params))
+
+    def recording_count(self, *, query: str | None = None, status: str | None = None) -> int:
+        clauses, params = [], []
+        if query:
+            needle = f"%{query}%"; clauses.append("(COALESCE(rt.title, '') LIKE ? OR t.original_filename LIKE ? OR t.source_path LIKE ? OR COALESCE(t.transcript_path, '') LIKE ?)"); params.extend([needle] * 4)
+        if status:
+            if status in {"processing", "in_progress"}:
+                clauses.append("t.stage IN ('importing','imported','exporting','transcribing')")
+            elif status in {"needs_processing", "needs_attention"}:
+                clauses.append("(t.status='failed' OR COALESCE(rt.status, '') IN ('failed','pending'))")
+            else:
+                clauses.append("t.stage=?"); params.append(status)
+        with self.connection() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM tasks t LEFT JOIN recording_titles rt ON rt.task_id=t.id" + ((" WHERE " + " AND ".join(clauses)) if clauses else ""), params).fetchone()[0])
+
+    def recording_sources(self, task_id: str) -> list[sqlite3.Row]:
+        with self.connection() as connection:
+            return list(connection.execute(
+                """SELECT ts.*, s.display_name AS source_name, s.device_id,
+                          COALESCE(d.display_name, d.model) AS device_name,
+                          d.model AS device_model FROM task_sources ts
+                   LEFT JOIN sources s ON s.id=ts.source_id LEFT JOIN devices d ON d.id=COALESCE(s.device_id, ts.source_device_id)
+                WHERE ts.task_id=? ORDER BY ts.imported_at""", (task_id,)))
+
+    def recording_by_id(self, task_id: str) -> sqlite3.Row | None:
+        with self.connection() as connection:
+            return connection.execute(
+                """SELECT t.*, rt.title AS topic_title, rt.source AS title_source,
+                          rt.status AS title_status, rt.confidence AS title_confidence, rt.last_error AS title_error
+                   FROM tasks t LEFT JOIN recording_titles rt ON rt.task_id=t.id
+                   WHERE t.id=?""", (task_id,)).fetchone()
 
     def update_task(self, task_id: str, **values: Any) -> None:
         if not values:
@@ -310,10 +665,6 @@ class Database:
             return json.loads(row[0])
         except (TypeError, json.JSONDecodeError):
             return row[0]
-
-    def create_batch(self, batch_id: str, started_at: str) -> None:
-        with self.connection() as connection:
-            connection.execute("INSERT INTO batches(id, started_at) VALUES (?, ?)", (batch_id, started_at))
 
     def finish_batch(self, batch_id: str, **values: Any) -> None:
         if not values:
@@ -398,5 +749,20 @@ class Database:
                    next_retry_at=?, retry_count=retry_count+1, started_at=NULL, completed_at=NULL,
                    duration_seconds=NULL, updated_at=? WHERE id=?""",
                 (stage, now, datetime.now().astimezone().isoformat(timespec="seconds"), task_id),
+            )
+            return connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+
+    def prepare_retranscription(self, task_id: str, result_path: str, now: float) -> sqlite3.Row:
+        """Invalidate a completed result while keeping its old JSON path."""
+        with self.connection() as connection:
+            task = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if task is None:
+                raise KeyError(f"找不到任务 {task_id}")
+            connection.execute(
+                """UPDATE tasks SET stage='imported', status='waiting', failed_stage=NULL,
+                   last_error=NULL, next_retry_at=?, retry_count=retry_count+1,
+                   result_path=?, result_hash=NULL, started_at=NULL, completed_at=NULL,
+                   duration_seconds=NULL, updated_at=? WHERE id=?""",
+                (now, result_path, datetime.now().astimezone().isoformat(timespec="seconds"), task_id),
             )
             return connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()

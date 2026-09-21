@@ -1,0 +1,189 @@
+import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { Check, Copy, ExternalLink, FileText, FolderOpen, Loader2, MoreHorizontal, Pencil, RotateCcw, Sparkles, X } from "lucide-react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Input } from "@/components/ui/input"
+import { StatusPill } from "@/components/status-pill"
+import { fetchRecording, patchAction, postAction } from "@/lib/api"
+import { formatDuration, formatFullDate, formatSize, recordingTitle } from "@/lib/format"
+import type { Recording } from "@/types"
+
+interface RecordingDetailProps {
+  id: string
+  fallback?: Recording
+  onClose: () => void
+  onChanged: () => void
+}
+
+export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingDetailProps) {
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [draftTitle, setDraftTitle] = useState("")
+  const [savingTitle, setSavingTitle] = useState(false)
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false)
+  const detail = useQuery({
+    queryKey: ["recording", id],
+    queryFn: () => fetchRecording(id),
+    placeholderData: fallback,
+  })
+  const recording = detail.data
+
+  useEffect(() => {
+    if (recording) setDraftTitle(recordingTitle(recording))
+  }, [recording])
+
+  if (!recording) {
+    return <div className="space-y-3 p-5"><Skeleton className="h-7 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="mt-8 h-44 w-full" /></div>
+  }
+
+  const openArtifact = async (kind: "markdown" | "txt" | "srt" | "output") => {
+    try {
+      await postAction("/api/actions/open", { task_id: recording.id, kind })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法打开文件")
+    }
+  }
+
+  const retry = async (type: "retry" | "retranscribe") => {
+    try {
+      await postAction(`/api/actions/${type}`, { task_id: recording.id })
+      toast.success(type === "retry" ? "已加入重试队列" : "已加入重新转录队列")
+      onChanged()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "操作失败")
+    }
+  }
+
+  const saveTitle = async () => {
+    const title = draftTitle.trim()
+    if (!title) return toast.error("标题不能为空")
+    setSavingTitle(true)
+    try {
+      await patchAction(`/api/recordings/${encodeURIComponent(recording.id)}/title`, { title })
+      toast.success("标题已更新")
+      setEditingTitle(false)
+      await detail.refetch()
+      onChanged()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法保存标题")
+    } finally {
+      setSavingTitle(false)
+    }
+  }
+
+  const regenerateTitle = async () => {
+    if (recording.title_source === "manual" && !confirmRegenerate) {
+      setConfirmRegenerate(true)
+      return
+    }
+    setConfirmRegenerate(false)
+    try {
+      await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/title/generate`, { replace_manual: recording.title_source === "manual" })
+      toast.success("正在生成标题")
+      await detail.refetch()
+      onChanged()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法生成标题")
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      <div className="border-b px-5 pb-4 pt-5">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            {editingTitle ? (
+              <div className="flex items-center gap-1.5">
+                <Input autoFocus value={draftTitle} maxLength={22} onChange={(event) => setDraftTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveTitle(); if (event.key === "Escape") setEditingTitle(false) }} className="h-8 text-sm font-semibold" />
+                <Button variant="ghost" size="icon" className="size-8" disabled={savingTitle} onClick={saveTitle} aria-label="保存标题">{savingTitle ? <Loader2 className="animate-spin" /> : <Check />}</Button>
+                <Button variant="ghost" size="icon" className="size-8" onClick={() => setEditingTitle(false)} aria-label="取消编辑"><X /></Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <h2 className="min-w-0 truncate text-lg font-semibold tracking-[-0.025em]">{recordingTitle(recording)}</h2>
+                <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="编辑标题" onClick={() => setEditingTitle(true)}><Pencil className="size-3.5" /></Button>
+              </div>
+            )}
+            <div className="mt-1 truncate text-xs text-muted-foreground" title={recording.filename}>{recording.filename}</div>
+          </div>
+          <Button variant="ghost" size="icon" className="-mr-2 -mt-1 size-8" onClick={onClose} aria-label="关闭详情"><X className="size-4" /></Button>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <StatusPill recording={recording} />
+          <div className="flex items-center gap-1.5">
+            {recording.markdown_path && <Button size="sm" variant="outline" onClick={() => openArtifact("markdown")}><FileText />打开稿件</Button>}
+            {recording.output_dir && <Button size="sm" variant="ghost" onClick={() => openArtifact("output")}><FolderOpen /></Button>}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" aria-label="更多操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => retry("retranscribe")}><RotateCcw />重新转录</DropdownMenuItem>
+                <DropdownMenuItem onSelect={regenerateTitle}><Sparkles />重新生成标题</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {recording.txt_path && <DropdownMenuItem onSelect={() => openArtifact("txt")}><ExternalLink />打开 TXT</DropdownMenuItem>}
+                {recording.srt_path && <DropdownMenuItem onSelect={() => openArtifact("srt")}><ExternalLink />打开 SRT</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-6 p-5">
+          {recording.last_error && (
+            <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-sm text-destructive">
+              <div className="font-medium">{recording.last_error}</div>
+              <Button variant="outline" size="sm" className="mt-3 border-destructive/25 bg-background" onClick={() => retry("retry")}>重试</Button>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+            <Meta label="录音时间" value={formatFullDate(recording.source_mtime)} />
+            <Meta label="时长" value={formatDuration(recording.duration_seconds)} />
+            <Meta label="大小" value={formatSize(recording.source_size)} />
+            <Meta label="转录片段" value={`${recording.preview?.segments || 0} 段`} />
+          </div>
+          <section>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-medium text-muted-foreground">转录</h3>
+              {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(recording.preview?.text || "").then(() => toast.success("已复制"))}><Copy className="size-3.5" />复制</Button>}
+            </div>
+            <div className="whitespace-pre-wrap text-[13px] leading-7 text-foreground/90">
+              {recording.preview?.text || (recording.stage === "no_speech" ? "未识别到有效语音。" : "转录完成后会显示在这里。")}
+            </div>
+          </section>
+          <details className="group rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none py-1 font-medium text-foreground/75">来源与技术信息</summary>
+            <div className="space-y-2 pb-2 pt-3">
+              {(recording.sources?.length ? recording.sources : [{ device_name: recording.device_name, source_path: recording.source_path }]).map((source, index) => (
+                <div key={`${source.source_path}-${index}`} className="rounded-md bg-background px-3 py-2">
+                  <div className="font-medium text-foreground/80">{source.device_name || "来源设备"}</div>
+                  <div className="mt-1 break-all">{source.source_path || "—"}</div>
+                </div>
+              ))}
+              <div>引擎：{recording.preview?.processing?.engine || recording.preview?.processing?.provider || "—"}</div>
+              <div>模型：{recording.preview?.processing?.model || "—"}</div>
+            </div>
+          </details>
+        </div>
+      </ScrollArea>
+      <Dialog open={confirmRegenerate} onOpenChange={setConfirmRegenerate}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>替换手工标题？</DialogTitle><DialogDescription>重新生成会替换你编辑过的标题。原始文件名不会改变。</DialogDescription></DialogHeader>
+          <DialogFooter><Button variant="outline" onClick={() => setConfirmRegenerate(false)}>取消</Button><Button onClick={regenerateTitle}>重新生成</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function Meta({ label, value }: { label: string; value: string }) {
+  return <div><div className="text-muted-foreground">{label}</div><div className="mt-1 font-medium text-foreground/80">{value}</div></div>
+}
