@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from plugscribe.config import Config
 from plugscribe.benchmark import markdown_report, run_benchmark
-from plugscribe.chunking import SilenceGap, parse_silencedetect, plan_chunks
+from plugscribe.chunking import SilenceDetectionUnavailable, SilenceGap, parse_silencedetect, plan_chunks
 from plugscribe.export import ExportError, Exporter
 from plugscribe.pipeline import Pipeline
 from plugscribe.transcription import (
@@ -616,6 +616,40 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual((merged[0].start, merged[0].end), (57.0, 60.0))
         self.assertEqual(merged[0].speaker, "S1")
+
+    def test_minimax_falls_back_to_fixed_chunks_when_silence_filter_is_unavailable(self):
+        audio = self.source / "long-recording.mp3"
+        audio.write_bytes(b"audio")
+        temporary = self.root / "chunks"
+        temporary.mkdir()
+        transcriber = MiniMaxTranscriber(
+            self.root / "api-key.txt",
+            "ffmpeg",
+            chunk_seconds=60,
+            overlap_seconds=2,
+            chunking="silence",
+        )
+        paths = [
+            temporary / "chunk-0000.wav",
+            temporary / "chunk-0001.wav",
+            temporary / "chunk-0002.wav",
+        ]
+        with patch.object(transcriber, "_executable", return_value="/bundled/ffmpeg"), \
+             patch("plugscribe.transcription.probe_duration", return_value=120), \
+             patch(
+                 "plugscribe.transcription.detect_silences",
+                 side_effect=SilenceDetectionUnavailable("silencedetect unavailable"),
+             ), \
+             patch("plugscribe.transcription.extract_chunks", return_value=paths) as extract:
+            result = transcriber._split_audio(audio, temporary)
+
+        self.assertEqual(result, list(zip(paths, (0.0, 58.0, 116.0))))
+        planned = extract.call_args.args[2]
+        self.assertEqual([(chunk.start, chunk.end) for chunk in planned], [
+            (0.0, 60.0),
+            (58.0, 118.0),
+            (116.0, 120.0),
+        ])
 
 
 if __name__ == "__main__":

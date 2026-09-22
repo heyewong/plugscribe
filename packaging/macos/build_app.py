@@ -71,11 +71,39 @@ def copy_source_package(resources: Path) -> None:
         source.unlink()
 
 
+def bundle_local_runtime(resources: Path, runtime_source: Path | None) -> None:
+    """Copy audited arm64 whisper.cpp/FFmpeg tools into app resources."""
+    if runtime_source is None:
+        print("警告：未提供 --local-runtime；本包不宣称本机 Whisper 开箱可用")
+        return
+    required = ("whisper-cli", "ffmpeg", "ffprobe")
+    target = resources / "local-runtime"
+    target.mkdir(parents=True, exist_ok=True)
+    for name in required:
+        source = runtime_source / name
+        if not source.is_file() or not os.access(source, os.X_OK):
+            raise SystemExit(f"本机运行时缺少可执行文件：{source}")
+        run([command("file"), str(source)])
+        shutil.copy2(source, target / name)
+        (target / name).chmod(0o755)
+    license_file = runtime_source / "LICENSES.txt"
+    if not license_file.is_file():
+        raise SystemExit(f"本机运行时缺少许可清单：{license_file}")
+    shutil.copy2(license_file, target / "LICENSES.txt")
+    notice_file = runtime_source / "RUNTIME_NOTICE.txt"
+    if notice_file.is_file():
+        shutil.copy2(notice_file, target / notice_file.name)
+
+
 def build_icon(resources: Path) -> None:
     source = ROOT / "assets" / "PlugScribe-app-icon.svg"
+    menu_source = ROOT / "assets" / "PlugScribe-menu-icon.svg"
     if not source.is_file():
         raise SystemExit(f"缺少应用图标源文件：{source}")
+    if not menu_source.is_file():
+        raise SystemExit(f"缺少菜单栏图标源文件：{menu_source}")
     rsvg = command("rsvg-convert")
+    run([rsvg, "-w", "36", "-h", "36", "-o", str(resources / "PlugScribeMenu.png"), str(menu_source)])
     iconutil = command("iconutil")
     iconset = resources / "PlugScribe.iconset"
     iconset.mkdir(parents=True)
@@ -268,7 +296,7 @@ def read_version() -> str:
     return "0.1.0"
 
 
-def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str | None = None) -> tuple[Path, Path | None]:
+def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str | None = None, local_runtime: Path | None = None) -> tuple[Path, Path | None]:
     command("clang")
     command("hdiutil")
     if sys.platform != "darwin":
@@ -294,12 +322,15 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     (contents / "MacOS").mkdir(parents=True)
     resources.mkdir(parents=True)
     copy_source_package(resources)
+    bundle_local_runtime(resources, local_runtime)
     build_icon(resources)
     python_binary = bundle_framework(contents, framework_source)
     write_info(contents, version or read_version())
 
     launcher = contents / "MacOS" / "PlugScribe"
-    run([command("clang"), "-O2", "-Wall", "-Wextra", "-o", str(launcher), str(ROOT / "packaging/macos/launcher.c")])
+    # AppKit/WKWebView thin shell: the Python service is a child process and
+    # the user-facing surface is a real macOS window, not an external browser.
+    run([command("clang"), "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-framework", "AppKit", "-framework", "WebKit", "-o", str(launcher), str(ROOT / "packaging/macos/launcher.m")])
     launcher.chmod(0o755)
     validate_macho_links(app)
 
@@ -343,9 +374,11 @@ def main() -> int:
     parser.add_argument("--python-framework", type=Path)
     parser.add_argument("--skip-dmg", action="store_true")
     parser.add_argument("--version", help="发行标签（例如 0.1.0-beta.1；Info.plist 使用兼容的数字版本）")
+    parser.add_argument("--local-runtime", type=Path, help="已审计的 arm64 whisper-cli/ffmpeg/ffprobe 与 LICENSES.txt 目录")
     args = parser.parse_args()
     build(args.output.resolve(), framework=args.python_framework.resolve() if args.python_framework else None,
-          skip_dmg=args.skip_dmg, version=args.version)
+          skip_dmg=args.skip_dmg, version=args.version,
+          local_runtime=args.local_runtime.resolve() if args.local_runtime else None)
     return 0
 
 

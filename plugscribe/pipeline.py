@@ -13,6 +13,7 @@ from .db import Database
 from .device import device_info
 from .export import Exporter
 from .transcription import build_transcriber
+from .credentials import CredentialStore
 from .util import (
     atomic_copy_verified,
     atomic_write_json,
@@ -31,6 +32,7 @@ class Pipeline:
         config: Config,
         *,
         transcriber: Any | None = None,
+        credential_store: CredentialStore | None = None,
         exporter: Exporter | None = None,
         copy_func: Callable[[Path, Path, str | None], str] | None = None,
         title_service: Any | None = None,
@@ -40,7 +42,7 @@ class Pipeline:
         self.config = config
         self.config.app_data_dir.mkdir(parents=True, exist_ok=True)
         self.db = Database(self.config.app_data_dir / "plugscribe.sqlite3")
-        self.transcriber = transcriber or build_transcriber(config)
+        self.transcriber = transcriber or build_transcriber(config, credential_store=credential_store)
         self.exporter = exporter or Exporter(
             config.output_dir,
             formats=config.output_formats,

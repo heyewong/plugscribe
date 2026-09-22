@@ -525,6 +525,56 @@ def _static_file(path: str) -> tuple[bytes, str] | None:
         return None
 
 
+# Keep the first-run credential field distinct from the private stt-hub token.
+# The key is sent only to the Keychain endpoint, never in setup/preflight/save.
+_legacy_key_field = SETUP_PAGE[SETUP_PAGE.index('<div class="field minimax-only"><label>服务 API Key / Token 文件</label>'):SETUP_PAGE.index('<div class="field stt-hub-only">')]
+SETUP_PAGE = SETUP_PAGE.replace(
+    _legacy_key_field,
+    '<div class="field minimax-official-only"><label>MiniMax API Key</label>'
+    '<input id="minimax_api_key" type="password" autocomplete="new-password" placeholder="输入后保存到 PlugScribe 钥匙串">'
+    '<div class="help">仅保存在这台 Mac 的 PlugScribe 钥匙串中。</div></div>',
+    1,
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    'id="model_path" placeholder="例如 ~/Models/ggml-large-v3-turbo.bin"',
+    'id="model_path" value="~/Models/ggml-base.bin"',
+    1,
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<button type="button" data-choose="model_path">选择文件</button></div></div>',
+    '<button type="button" data-choose="model_path">选择文件</button>'
+    '<button type="button" id="install-local-model">安装模型</button></div>'
+    '<div class="help">约 142 MiB；下载后自动校验。</div></div>',
+    1,
+)
+SETUP_PAGE = SETUP_PAGE.replace("'minimax_api_key_file',", "", 1)
+SETUP_PAGE = SETUP_PAGE.replace(
+    '<div class="field minimax-official-only">',
+    '<span id="minimax-balance-link" hidden><a href="https://platform.minimaxi.com/user-center/payment/balance">MiniMax 余额</a></span><div class="field minimax-official-only">',
+    1,
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    "const p=await preflight();if(!p.ok)return;const r=await fetch('/api/setup/save'",
+    "const key=document.querySelector('#minimax_api_key');"
+    "if(document.querySelector('#transcription_provider').value==='minimax'&&key&&key.value){"
+    "try{const kr=await fetch('/api/settings/minimax-credentials',{method:'POST',headers:{'Content-Type':'application/json','X-PlugScribe-Token':TOKEN},body:JSON.stringify({api_key:key.value})});"
+    "const kd=await kr.json();if(!kr.ok||!kd.accepted)throw Error(kd.error||'API Key 保存失败');key.value=''}"
+    "catch(e){checks({items:[{status:'error',label:'MiniMax API Key',message:e.message||'保存失败'}]});return}}"
+    "const p=await preflight();if(!p.ok)return;const r=await fetch('/api/setup/save'",
+    1,
+)
+SETUP_PAGE = SETUP_PAGE.replace(
+    '</script></body></html>',
+    "document.querySelector('#install-local-model').addEventListener('click',async()=>{"
+    "const button=document.querySelector('#install-local-model');button.disabled=true;button.textContent='下载中…';"
+    "try{const r=await fetch('/api/local-runtime/install',{method:'POST',headers:{'Content-Type':'application/json','X-PlugScribe-Token':TOKEN},body:JSON.stringify({model_path:document.querySelector('#model_path').value})});"
+    "const d=await r.json();if(!r.ok||!d.accepted)throw Error(d.error||d.message||'模型安装失败');"
+    "checks({items:[{status:'ok',label:'本机模型',message:'模型已安装并校验'}]})}"
+    "catch(e){checks({items:[{status:'error',label:'本机模型',message:e.message||'下载失败，请重试'}]})}"
+    "finally{button.disabled=false;button.textContent='安装模型'}});</script></body></html>",
+    1,
+)
+
 def make_handler(service: Any):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, body: str | bytes, content_type: str, status: int = 200) -> None:
@@ -622,6 +672,9 @@ def make_handler(service: Any):
             if path == "/api/runtime":
                 self._json(service.runtime())
                 return
+            if path == "/api/local-runtime":
+                self._json(service.local_runtime_status())
+                return
             if path == "/api/devices":
                 self._json({"items": service.devices()})
                 return
@@ -684,6 +737,15 @@ def make_handler(service: Any):
                     self._json(service.login_start(values["enabled"]))
                 elif path == "/api/settings/title-provider":
                     result = service.save_title_provider(values)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
+                elif path == "/api/settings/minimax-credentials":
+                    result = service.save_minimax_credentials(values)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
+                elif path == "/api/settings/minimax-credentials/check":
+                    self._json(service.check_minimax_credentials(values))
+                elif path == "/api/local-runtime/install":
+                    requested_path = values.get("model_path")
+                    result = service.install_local_model(requested_path if requested_path is not None else None)
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/settings/title-provider/check":
                     self._json(service.check_title_provider(values))

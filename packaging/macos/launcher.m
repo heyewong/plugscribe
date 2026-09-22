@@ -1,0 +1,222 @@
+#import <AppKit/AppKit.h>
+#import <WebKit/WebKit.h>
+
+@interface PlugScribeDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate>
+@property(nonatomic,strong) NSWindow *window;
+@property(nonatomic,strong) WKWebView *webView;
+@property(nonatomic,strong) NSStatusItem *statusItem;
+@property(nonatomic,strong) NSMenuItem *statusLine;
+@property(nonatomic,strong) NSTask *task;
+@property(nonatomic,assign) BOOL activeWork;
+@property(nonatomic,assign) BOOL quitting;
+@property(nonatomic,assign) BOOL quitApproved;
+@property(nonatomic,assign) NSUInteger startupAttempts;
+@end
+
+@implementation PlugScribeDelegate
+- (void)buildMenus {
+    NSMenu *app = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
+    [app addItemWithTitle:@"打开录音库" action:@selector(showWindow:) keyEquivalent:@"o"].target = self;
+    [app addItem:[NSMenuItem separatorItem]];
+    [app addItemWithTitle:@"退出 PlugScribe" action:@selector(requestQuit:) keyEquivalent:@"q"].target = self;
+    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"PlugScribe" action:nil keyEquivalent:@""];
+    root.submenu = app;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
+    [main addItem:root];
+    // WKWebView relies on the responder chain for standard text commands.
+    // Without an Edit menu macOS does not route common key equivalents such
+    // as Command-V and Command-A into password and text fields.
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"编辑"];
+    [edit addItemWithTitle:@"撤销" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redo = [edit addItemWithTitle:@"重做" action:@selector(redo:) keyEquivalent:@"Z"];
+    redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [edit addItem:[NSMenuItem separatorItem]];
+    [edit addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenuItem *editRoot = [[NSMenuItem alloc] initWithTitle:@"编辑" action:nil keyEquivalent:@""];
+    editRoot.submenu = edit;
+    [main addItem:editRoot];
+    NSApp.mainMenu = main;
+    self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+    NSString *iconPath = [[NSBundle mainBundle] pathForResource:@"PlugScribeMenu" ofType:@"png"];
+    NSImage *statusIcon = iconPath ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
+    if (!statusIcon) statusIcon = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"PlugScribe"];
+    statusIcon.size = NSMakeSize(18, 18);
+    statusIcon.template = YES;
+    self.statusItem.button.image = statusIcon;
+    NSMenu *status = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
+    [status addItemWithTitle:@"打开录音库" action:@selector(showWindow:) keyEquivalent:@""].target = self;
+    self.statusLine = [status addItemWithTitle:@"状态：正在启动" action:nil keyEquivalent:@""];
+    self.statusLine.enabled = NO;
+    [status addItem:[NSMenuItem separatorItem]];
+    [status addItemWithTitle:@"退出 PlugScribe" action:@selector(requestQuit:) keyEquivalent:@""].target = self;
+    self.statusItem.menu = status;
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    [self buildMenus];
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1180, 780)
+        styleMask:(NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable)
+        backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = @"PlugScribe";
+    self.window.delegate = self;
+    self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds];
+    self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.webView.navigationDelegate = self;
+    [self.window.contentView addSubview:self.webView];
+    [self.window center];
+    [self showWindow:nil];
+    [self waitForBackend];
+}
+- (void)waitForBackend {
+    if (self.quitting) return;
+    if (!self.task.isRunning) { [self showStartupFailure:@"本地服务未启动。请确认旧版没有运行，并检查 PlugScribe 日志。"]; return; }
+    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:8765/api/runtime"];
+    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        (void)data;
+        NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.quitting) return;
+            if (!error && http.statusCode == 200 && self.task.isRunning) {
+                [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:8765/"]]];
+                [self pollStatus];
+            } else if (++self.startupAttempts >= 60) {
+                [self showStartupFailure:@"本地服务启动超时。请检查 PlugScribe 日志后重新打开。"];
+            } else {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self waitForBackend]; });
+            }
+        });
+    }] resume];
+}
+- (void)showStartupFailure:(NSString *)detail {
+    self.statusLine.title = @"状态：启动失败";
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"PlugScribe 无法启动";
+    alert.informativeText = detail;
+    [alert runModal];
+}
+- (void)pollStatus {
+    if (self.quitting || !self.task.isRunning) return;
+    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:8765/api/status"];
+    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+        BOOL active = NO;
+        if (!error && http.statusCode == 200 && data) {
+            NSDictionary *body = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *summary = [body isKindOfClass:[NSDictionary class]] ? body[@"summary"] : nil;
+            active = [summary isKindOfClass:[NSDictionary class]] && [summary[@"active"] respondsToSelector:@selector(integerValue)] && [summary[@"active"] integerValue] > 0;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.quitting) return;
+            self.activeWork = active;
+            self.statusLine.title = !self.task.isRunning ? @"状态：已停止" : error ? @"状态：连接中断" : active ? @"状态：处理中" : @"状态：空闲";
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self pollStatus]; });
+        });
+    }] resume];
+}
+- (void)showWindow:(id)sender { (void)sender; [self.window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
+- (BOOL)windowShouldClose:(NSWindow *)window { [window orderOut:nil]; return NO; }
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)visible {
+    (void)application; (void)visible; [self showWindow:nil]; return YES;
+}
+- (BOOL)hasActiveWorkNow {
+    __block NSNumber *active = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:8765/api/status"];
+    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (!error && [(NSHTTPURLResponse *)response statusCode] == 200 && data) {
+            NSDictionary *body = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *summary = [body isKindOfClass:[NSDictionary class]] ? body[@"summary"] : nil;
+            if ([summary isKindOfClass:[NSDictionary class]]) active = summary[@"active"];
+        }
+        dispatch_semaphore_signal(done);
+    }] resume];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5*NSEC_PER_SEC))) != 0) return self.activeWork;
+    return [active respondsToSelector:@selector(integerValue)] ? active.integerValue > 0 : self.activeWork;
+}
+- (void)requestQuit:(id)sender {
+    (void)sender;
+    if (self.quitting) return;
+    if ([self hasActiveWorkNow]) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"还有录音正在处理";
+        alert.informativeText = @"停止并退出会尽快结束当前处理。已完整复制的录音仍留在本机；下次打开时，这条录音可能需要重新转录。";
+        [alert addButtonWithTitle:@"停止并退出"];
+        [alert addButtonWithTitle:@"继续后台运行"];
+        [alert addButtonWithTitle:@"取消"];
+        NSModalResponse answer = [alert runModal];
+        if (answer == NSAlertSecondButtonReturn) { [self.window orderOut:nil]; return; }
+        if (answer != NSAlertFirstButtonReturn) return;
+    }
+    self.quitting = YES;
+    self.statusLine.title = @"状态：正在退出";
+    if (!self.task.isRunning) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
+    __weak PlugScribeDelegate *weakSelf = self;
+    self.task.terminationHandler = ^(NSTask *finished) {
+        (void)finished;
+        dispatch_async(dispatch_get_main_queue(), ^{ weakSelf.quitApproved = YES; [NSApp terminate:nil]; });
+    };
+    [self.task terminate];
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
+    (void)application;
+    if (self.quitApproved) return NSTerminateNow;
+    [self requestQuit:nil];
+    return NSTerminateCancel;
+}
+- (void)applicationWillTerminate:(NSNotification *)notification { (void)notification; if (self.task.isRunning) [self.task terminate]; }
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
+    (void)view;
+    NSURL *url = action.request.URL;
+    BOOL local = [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"] && url.port.integerValue == 8765;
+    if (local) { decision(WKNavigationActionPolicyAllow); return; }
+    if (action.navigationType == WKNavigationTypeLinkActivated && [@[@"https",@"http"] containsObject:url.scheme]) [[NSWorkspace sharedWorkspace] openURL:url];
+    decision(WKNavigationActionPolicyCancel);
+}
+@end
+
+int main(int argc, const char **argv) {
+    (void)argc; (void)argv;
+    @autoreleasepool {
+        NSString *root = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"app"];
+        NSString *runtime = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"local-runtime"];
+        NSString *python = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/Frameworks/Python.framework/Versions/3.14/bin/python3"];
+        NSString *home = NSHomeDirectory();
+        NSString *support = [home stringByAppendingPathComponent:@"Library/Application Support/PlugScribe"];
+        NSString *logs = [home stringByAppendingPathComponent:@"Library/Logs/PlugScribe"];
+        NSString *cache = [home stringByAppendingPathComponent:@"Library/Caches/PlugScribe"];
+        NSFileManager *files = [NSFileManager defaultManager];
+        [files createDirectoryAtPath:support withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+        [files createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+        [files createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+        NSString *logPath = [logs stringByAppendingPathComponent:@"app.log"];
+        if (![files fileExistsAtPath:logPath]) [files createFileAtPath:logPath contents:nil attributes:@{NSFilePosixPermissions:@0600}];
+        NSFileHandle *log = [NSFileHandle fileHandleForWritingAtPath:logPath];
+        [log seekToEndOfFile];
+        NSApplication *application = [NSApplication sharedApplication];
+        PlugScribeDelegate *delegate = [PlugScribeDelegate new];
+        application.delegate = delegate;
+        [application setActivationPolicy:NSApplicationActivationPolicyRegular];
+        delegate.task = [NSTask new];
+        delegate.task.launchPath = python;
+        delegate.task.arguments = @[@"-m",@"plugscribe",@"app",@"--config",[support stringByAppendingPathComponent:@"config.json"]];
+        delegate.task.currentDirectoryPath = root;
+        delegate.task.standardOutput = log;
+        delegate.task.standardError = log;
+        delegate.task.environment = @{@"PYTHONNOUSERSITE":@"1",@"PYTHONDONTWRITEBYTECODE":@"1",@"PYTHONPATH":root,
+            @"PLUGSCRIBE_APP_SUPPORT":support,@"PLUGSCRIBE_LOG_DIR":logs,@"PLUGSCRIBE_CACHE_DIR":cache,
+            @"TMPDIR":cache,@"PATH":[NSString stringWithFormat:@"%@:/usr/bin:/bin", runtime]};
+        NSError *error = nil;
+        if (![delegate.task launchAndReturnError:&error]) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"PlugScribe 无法启动";
+            alert.informativeText = error.localizedDescription ?: @"无法启动本地服务";
+            [alert runModal];
+            return 1;
+        }
+        [application run];
+    }
+    return 0;
+}

@@ -14,6 +14,7 @@ export interface TranscriptPreview {
   text: string
   text_chars?: number
   segments?: number
+  transcript_segments?: Array<{ start: number; end: number; text: string; speaker?: string | null }>
   processing?: {
     engine?: string
     provider?: string

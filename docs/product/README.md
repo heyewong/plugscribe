@@ -1,6 +1,6 @@
 # PlugScribe 当前产品与发行文档
 
-当前目标：面向受邀用户发布 macOS 内测版，验证安装、导入、转录与录音库。SwiftUI 暂停；Windows 与 NAS Hub 是需要保留选择权的后续方向，并非当前版交付物。
+当前目标：面向公开测试用户发布 macOS beta.2，验证安装、导入、转录与录音库。SwiftUI 暂停；Windows 与 NAS Hub 是需要保留选择权的后续方向，并非当前版交付物。
 
 1. [`MACOS_BETA.md`](./MACOS_BETA.md)：内测范围、发行前门槛与真实用户验收路线。
 2. [`SELF_USE_RELEASE.md`](./SELF_USE_RELEASE.md)：上一阶段本机发行包、安装/升级、依赖与已知限制。

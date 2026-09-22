@@ -54,7 +54,7 @@ class AppService:
         clock: Callable[[], float] = time.time,
     ):
         self.config_path = expand_path(config_path)
-        self._pipeline_factory = pipeline_factory or (lambda config: Pipeline(config))
+        self._pipeline_factory = pipeline_factory
         self._notifier = notifier or MacNotifier()
         self._opener = opener or (lambda path: subprocess.Popen(["open", str(path)]))
         self._clock = clock
@@ -62,6 +62,8 @@ class AppService:
             from .credentials import KeychainCredentialStore, development_credential_store
             credential_store = development_credential_store() or KeychainCredentialStore()
         self._credential_store = credential_store
+        if self._pipeline_factory is None:
+            self._pipeline_factory = lambda config: Pipeline(config, credential_store=self._credential_store)
         try:
             self._title_credentials_configured = bool(self._credential_store.get("deepseek"))
         except (OSError, ValueError, PermissionError):
@@ -155,7 +157,7 @@ class AppService:
             return
         # A persisted dangerous boundary is shown in setup instead of being
         # allowed to start a worker that could scan its own output.
-        check = run_preflight(config.to_dict(), self.config_path)
+        check = run_preflight(config.to_dict(), self.config_path, credential_store=self._credential_store)
         boundary_errors = [item for item in check["items"] if item["key"] == "path_boundary" and item["status"] == "error"]
         if boundary_errors:
             with self._lock:
@@ -283,7 +285,7 @@ class AppService:
             merged = self.config.to_dict()
             merged.update(values)
             values = merged
-        return run_preflight(values, self.config_path)
+        return run_preflight(values, self.config_path, credential_store=self._credential_store)
 
     def login_start(self, value: bool) -> dict[str, Any]:
         config = self.config
@@ -474,10 +476,154 @@ class AppService:
         }
         result = {key: values[key] for key in allowed if key in values}
         result["login_start"] = login_start_enabled()
-        result["minimax_api_key_configured"] = bool(config.minimax_api_key_file and config.minimax_api_key_file.is_file())
+        try:
+            keychain_configured = bool(self._credential_store.get("minimax"))
+        except (OSError, PermissionError, ValueError):
+            keychain_configured = False
+        result["minimax_api_key_configured"] = keychain_configured
+        result["minimax_credential_source"] = "keychain" if keychain_configured else "none"
+        # Show legacy beta.1 file credentials as configured, but never expose
+        # their contents; the UI still guides users toward Keychain storage.
+        if not result["minimax_api_key_configured"] and config.minimax_api_key_file:
+            result["minimax_api_key_configured"] = config.minimax_api_key_file.is_file()
+            if result["minimax_api_key_configured"]:
+                result["minimax_credential_source"] = "legacy-file"
         result["stt_hub_api_key_configured"] = bool(config.stt_hub_api_key_file and config.stt_hub_api_key_file.is_file())
         result["title_credentials_configured"] = self._title_credentials_configured
         return result
+
+    def save_minimax_credentials(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Save or clear the official MiniMax API key without touching config.json."""
+        action = values.get("action", "set")
+        if action == "clear":
+            self._credential_store.delete("minimax")
+            # Disable (but never delete) a beta.1 key-file reference so a
+            # clear action cannot silently keep authenticating with the old
+            # file. The file itself remains untouched for user recovery.
+            config = self.config
+            if config is not None and config.minimax_api_key_file is not None:
+                settings = config.to_dict()
+                settings["minimax_api_key_file"] = ""
+                replacement = Config.from_dict(settings, base_dir=self.config_path.parent)
+                atomic_write_json(self.config_path, replacement.to_dict())
+                self._activate(replacement)
+            return {"accepted": True, "configured": False, "message": "MiniMax API Key 已清除", "error": None}
+        api_key = values.get("api_key")
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("MiniMax API Key 不能为空")
+        self._credential_store.set("minimax", api_key.strip())
+        return {"accepted": True, "configured": True, "message": "MiniMax API Key 已安全保存", "error": None}
+
+    def check_minimax_credentials(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Run a tiny synthetic ASR probe, never reading a user's recording."""
+        import io
+        import urllib.error
+        import urllib.request
+        import uuid
+        import wave
+
+        values = values or {}
+        supplied = values.get("api_key")
+        if supplied is not None and (not isinstance(supplied, str) or not supplied.strip()):
+            raise ValueError("MiniMax API Key 不能为空")
+        key = supplied.strip() if isinstance(supplied, str) else None
+        if not key:
+            try:
+                key = self._credential_store.get("minimax")
+            except (OSError, PermissionError, ValueError):
+                key = None
+        config = self.config
+        legacy = config.minimax_api_key_file if config else None
+        if not key and legacy and legacy.is_file():
+            try:
+                key = legacy.read_text(encoding="utf-8").strip()
+            except OSError:
+                key = None
+        if not key:
+            return {"available": False, "configured": False, "message": "尚未配置 MiniMax API Key"}
+        endpoint = (config.minimax_endpoint if config else "https://api.minimaxi.com/v1/speech_to_text")
+        if config and config.minimax_endpoint_profile != "minimax":
+            return {"available": False, "configured": True, "message": "当前不是 MiniMax 官方 API，无法在此检测"}
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as audio:
+            audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(16000)
+            audio.writeframes(b"\x00\x00" * 48000)
+        boundary = f"----PlugScribeProbe{uuid.uuid4().hex}"
+        fields = {"model": config.minimax_model if config else "asr-1.0", "response_format": "verbose_json",
+                  "timestamp_level": "sentence", "stream": "false", "language": config.language if config else "zh"}
+        body = bytearray()
+        for name, value in fields.items():
+            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
+        body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"plugscribe-probe.wav\"\r\nContent-Type: audio/wav\r\n\r\n".encode())
+        body.extend(wav.getvalue()); body.extend(f"\r\n--{boundary}--\r\n".encode())
+        request = urllib.request.Request(
+            endpoint, data=bytes(body),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=12) as response:
+                # A successful response is unusual for an empty ASR request.
+                # Inspect a JSON error envelope when present so a 200-level
+                # application error is not mistaken for a valid credential.
+                raw = response.read()
+                try:
+                    payload = __import__("json").loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    return {"available": False, "configured": True, "message": "MiniMax 返回格式异常，测试失败"}
+                base = payload.get("base_resp") if isinstance(payload, dict) else None
+                if isinstance(base, dict):
+                    if int(base.get("status_code", 0) or 0) != 0:
+                        return {"available": False, "configured": True, "message": "MiniMax 拒绝测试音频"}
+                elif not any(key in payload for key in ("text", "segments", "transcription", "result")):
+                    return {"available": False, "configured": True, "message": "MiniMax 返回结果异常，测试失败"}
+                return {"available": True, "configured": True, "message": "MiniMax API Key 有效，测试音频识别成功"}
+        except urllib.error.HTTPError as error:
+            if error.code in {401, 403}:
+                return {"available": False, "configured": True, "message": "API Key 无效或无权限"}
+            if error.code == 429:
+                return {"available": False, "configured": True, "message": "MiniMax 额度或频率受限，无法完成测试"}
+            return {"available": False, "configured": True, "message": f"服务暂时不可用（HTTP {error.code}）"}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return {"available": False, "configured": True, "message": "无法连接 MiniMax 服务"}
+
+    def local_runtime_status(self) -> dict[str, Any]:
+        config = self.config
+        from .local_runtime import status
+        # In a bundled .app Python runs from Contents/Resources/app while the
+        # audited executables live beside it in Contents/Resources/local-runtime.
+        # Keep the source checkout layout working too.
+        module_path = Path(__file__).resolve()
+        bundled_resources = module_path.parents[2]
+        resources = bundled_resources if (bundled_resources / "local-runtime").is_dir() else module_path.parent
+        model_path = config.model_path if config is not None else expand_path("~/Models/ggml-base.bin")
+        value = status(model_path, resources)
+        return {"configured": config is not None, "model_path": str(value.model_path),
+                "model_ready": value.model_ready, "bundled_tools_ready": value.bundled_tools_ready,
+                "required_bytes": value.required_bytes}
+
+    def install_local_model(self, requested_path: str | None = None) -> dict[str, Any]:
+        config = self.config
+        from .local_runtime import install_model, status
+        model_path = config.model_path if config is not None else expand_path("~/Models/ggml-base.bin")
+        if requested_path is not None:
+            if not isinstance(requested_path, str) or not requested_path.strip():
+                raise ValueError("模型路径不能为空")
+            model_path = expand_path(requested_path.strip())
+            if model_path == Path(model_path.anchor) or model_path.is_dir():
+                raise ValueError("模型路径必须是普通文件路径")
+        installed = install_model(model_path)
+        module_path = Path(__file__).resolve()
+        bundled_resources = module_path.parents[2]
+        resources = bundled_resources if (bundled_resources / "local-runtime").is_dir() else module_path.parent
+        value = status(model_path, resources)
+        return {"accepted": True, "message": "本机 Whisper 模型已安装并校验", "configured": config is not None,
+                "model_path": str(value.model_path), "model_ready": value.model_ready,
+                "bundled_tools_ready": value.bundled_tools_ready, "required_bytes": value.required_bytes}
 
     def runtime(self) -> dict[str, Any]:
         database = self.database
@@ -486,6 +632,14 @@ class AppService:
         security = database.batch_security(str(latest["id"])) if database and latest else None
         with self._lock:
             worker = {"status": self._worker_status, "error": self._worker_error}
+        active_task = None
+        if database:
+            for task in database.list_tasks(limit=200):
+                if task["status"] == "running" or task["stage"] in {"importing", "transcribing", "exporting"}:
+                    active_task = {"id": task["id"], "filename": task["original_filename"], "stage": task["stage"]}
+                    break
+        worker["active"] = active_task is not None
+        worker["active_task"] = active_task
         return {
             "configured": self.configured,
             "worker": worker,
@@ -754,7 +908,7 @@ class AppService:
             with self._lock:
                 self._config_error = error or "配置文件不存在"
             raise ValueError(self._config_error)
-        check = run_preflight(config.to_dict(), self.config_path)
+        check = run_preflight(config.to_dict(), self.config_path, credential_store=self._credential_store)
         errors = [item["message"] for item in check["items"] if item["status"] == "error"]
         if errors:
             raise ValueError("；".join(errors))
@@ -853,6 +1007,7 @@ class AppService:
 def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = False) -> None:
     from .ui import create_server
     import webbrowser
+    import signal
 
     service = AppService(config_path)
     server = create_server(service, host=host, port=port)
@@ -863,6 +1018,14 @@ def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 876
     print("浏览器关闭不会停止后台处理；按 Ctrl-C 退出应用。")
     if open_browser:
         threading.Timer(0.2, lambda: webbrowser.open(url)).start()
+    # The native AppKit shell terminates this child on explicit quit. Convert
+    # SIGTERM into the same orderly service/server shutdown path instead of
+    # allowing the interpreter to disappear mid-copy without cleanup.
+    def handle_term(signum, frame):
+        del signum, frame
+        threading.Thread(target=server.shutdown, name="plugscribe-server-shutdown", daemon=True).start()
+        service.stop(timeout=5)
+    signal.signal(signal.SIGTERM, handle_term)
     try:
         server.serve_forever()
     finally:

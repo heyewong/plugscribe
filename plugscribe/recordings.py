@@ -33,6 +33,40 @@ def _audio_duration(path: str | None) -> float | None:
     return _probe_imported_duration(path)
 
 
+def _transcript_segments(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the complete, UI-safe segment list from an engine result.
+
+    The text preview is intentionally capped, but segment data must not be
+    capped: it carries timestamps and MiniMax's speaker assignments.  Keep a
+    small, stable shape so raw provider-specific fields are not exposed.
+    """
+    segments = payload.get("segments")
+    if not isinstance(segments, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        text = segment.get("text")
+        if text is None:
+            text = ""
+        if not isinstance(text, str):
+            text = str(text)
+        start = segment.get("start", 0)
+        end = segment.get("end", start)
+        # Engine output is expected to be numeric.  Avoid returning provider
+        # objects/strings that the client cannot render as timestamps.
+        if not isinstance(start, (int, float)) or isinstance(start, bool):
+            continue
+        if not isinstance(end, (int, float)) or isinstance(end, bool):
+            continue
+        speaker = segment.get("speaker")
+        if speaker is not None and not isinstance(speaker, (str, int, float)):
+            speaker = str(speaker)
+        result.append({"start": start, "end": end, "text": text, "speaker": speaker})
+    return result
+
+
 class RecordingService:
     def __init__(self, database: Database):
         self.db = database
@@ -81,17 +115,21 @@ class RecordingService:
             preview = ""
             preview_segments = 0
             preview_processing = None
+            transcript_segments: list[dict[str, Any]] = []
             path = value.get("result_path")
             if path and Path(path).is_file():
                 try:
                     payload = json.loads(Path(path).read_text(encoding="utf-8"))
                     preview = str(payload.get("text") or "")[:12000]
-                    preview_segments = len(payload.get("segments") or [])
+                    transcript_segments = _transcript_segments(payload)
+                    preview_segments = len(transcript_segments)
                     preview_processing = payload.get("processing")
                 except (OSError, ValueError, TypeError):
                     preview = ""
             dto["transcript_preview"] = preview
-            dto["preview"] = {"text": preview, "segments": preview_segments, "processing": preview_processing}
+            dto["preview"] = {"text": preview, "segments": preview_segments,
+                               "transcript_segments": transcript_segments,
+                               "processing": preview_processing}
             title = self.db.title_for_task(value["id"])
             dto["title"] = _row_dict(title) if title else None
         return dto

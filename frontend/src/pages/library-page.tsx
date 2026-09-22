@@ -147,7 +147,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
       )}
       {!desktopDetail && (
         <Sheet open={Boolean(selectedId)} onOpenChange={(open) => !open && setSelectedId(null)}>
-          <SheetContent className="w-full p-0 sm:max-w-[440px]" side="right">
+          <SheetContent className="w-full p-0 sm:max-w-[440px]" side="right" showCloseButton={false}>
             <SheetTitle className="sr-only">录音详情</SheetTitle>
             {selectedId && <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />}
           </SheetContent>

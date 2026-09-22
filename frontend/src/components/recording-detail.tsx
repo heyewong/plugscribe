@@ -26,6 +26,34 @@ interface RecordingDetailProps {
   onChanged: () => void
 }
 
+type TranscriptSegment = NonNullable<NonNullable<Recording["preview"]>["transcript_segments"]>[number]
+
+function speakerName(value: string | null | undefined): string {
+  if (!value) return "未标记说话人"
+  const short = /^S(\d+)$/i.exec(value)
+  if (short) return `说话人 ${short[1]}`
+  const long = /^speaker[_\s-]*(\d+)$/i.exec(value)
+  if (long) return `说话人 ${long[1]}`
+  return value
+}
+
+function transcriptTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  return `${String(Math.floor(total / 3600)).padStart(2, "0")}:${String(Math.floor(total % 3600 / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
+}
+
+function speakerTurns(segments: TranscriptSegment[]) {
+  const turns: Array<{ speaker: string | null; start: number; text: string[] }> = []
+  for (const segment of segments) {
+    if (!segment.text.trim()) continue
+    const speaker = segment.speaker || null
+    const previous = turns.at(-1)
+    if (previous && previous.speaker === speaker) previous.text.push(segment.text.trim())
+    else turns.push({ speaker, start: segment.start, text: [segment.text.trim()] })
+  }
+  return turns
+}
+
 export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingDetailProps) {
   const [editingTitle, setEditingTitle] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
@@ -37,6 +65,9 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
     placeholderData: fallback,
   })
   const recording = detail.data
+  const transcriptSegments = recording?.preview?.transcript_segments || []
+  const hasSpeakers = transcriptSegments.some((segment) => segment.speaker)
+  const turns = hasSpeakers ? speakerTurns(transcriptSegments) : []
 
   useEffect(() => {
     if (recording) setDraftTitle(recordingTitle(recording))
@@ -129,8 +160,8 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
                 <DropdownMenuItem onSelect={() => retry("retranscribe")}><RotateCcw />重新转录</DropdownMenuItem>
                 <DropdownMenuItem onSelect={regenerateTitle}><Sparkles />重新生成标题</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                {recording.txt_path && <DropdownMenuItem onSelect={() => openArtifact("txt")}><ExternalLink />打开 TXT</DropdownMenuItem>}
-                {recording.srt_path && <DropdownMenuItem onSelect={() => openArtifact("srt")}><ExternalLink />打开 SRT</DropdownMenuItem>}
+                {recording.txt_path && <DropdownMenuItem onSelect={() => openArtifact("txt")}><ExternalLink />打开纯文本</DropdownMenuItem>}
+                {recording.srt_path && <DropdownMenuItem onSelect={() => openArtifact("srt")}><ExternalLink />打开字幕文件</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -153,11 +184,25 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           <section>
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-xs font-medium text-muted-foreground">转录</h3>
-              {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(recording.preview?.text || "").then(() => toast.success("已复制"))}><Copy className="size-3.5" />复制</Button>}
+              {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(hasSpeakers ? turns.map((turn) => `${speakerName(turn.speaker)}  ${transcriptTime(turn.start)}\n${turn.text.join("\n")}`).join("\n\n") : recording.preview?.text || "").then(() => toast.success("已复制"))}><Copy className="size-3.5" />复制</Button>}
             </div>
-            <div className="whitespace-pre-wrap text-[13px] leading-7 text-foreground/90">
-              {recording.preview?.text || (recording.stage === "no_speech" ? "未识别到有效语音。" : "转录完成后会显示在这里。")}
-            </div>
+            {hasSpeakers ? (
+              <div className="space-y-4">
+                {turns.map((turn, index) => (
+                  <div key={`${turn.start}-${index}`} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-7">
+                    <div className="pt-0.5">
+                      <div className="font-medium text-foreground/80">{speakerName(turn.speaker)}</div>
+                      <div className="font-mono text-[11px] leading-5 text-muted-foreground">{transcriptTime(turn.start)}</div>
+                    </div>
+                    <p className="min-w-0 whitespace-pre-wrap break-words text-foreground/90">{turn.text.join("\n")}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="whitespace-pre-wrap text-[13px] leading-7 text-foreground/90">
+                {recording.preview?.text || (recording.stage === "no_speech" ? "未识别到有效语音。" : "转录完成后会显示在这里。")}
+              </div>
+            )}
           </section>
           <details className="group rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer select-none py-1 font-medium text-foreground/75">来源与技术信息</summary>

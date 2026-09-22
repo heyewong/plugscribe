@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -129,6 +130,28 @@ class M4BackendTests(unittest.TestCase):
         detail = service.get("task-1")
         self.assertEqual(detail["sources"][0]["source_name"], "采访录音笔")
 
+    def test_recording_detail_returns_complete_timestamped_speaker_segments(self):
+        result = Path(self.tmp.name) / "speaker-task-1.json"
+        self.create_task(text="甲说乙说")
+        result.write_text(json.dumps({
+            "text": "甲说乙说",
+            "segments": [
+                {"start": 0, "end": 1.25, "text": "甲说", "speaker": "S1", "provider_field": "ignored"},
+                {"start": 1.25, "end": 2.5, "text": "乙说", "speaker": "S2"},
+            ],
+            "processing": {"n_speakers": 2},
+        }, ensure_ascii=False), encoding="utf-8")
+        # create_task writes its own result path; replace it with the fixture
+        with self.db.connection() as connection:
+            connection.execute("UPDATE tasks SET result_path=? WHERE id='task-1'", (str(result),))
+
+        detail = RecordingService(self.db).get("task-1")
+        self.assertEqual(detail["preview"]["segments"], 2)
+        self.assertEqual(detail["preview"]["transcript_segments"], [
+            {"start": 0, "end": 1.25, "text": "甲说", "speaker": "S1"},
+            {"start": 1.25, "end": 2.5, "text": "乙说", "speaker": "S2"},
+        ])
+
     def test_library_duration_is_audio_length_not_processing_time(self):
         self.create_task()
         with self.db.connection() as connection:
@@ -188,6 +211,121 @@ class M4BackendTests(unittest.TestCase):
         self.assertNotIn("stt_hub_api_key_file", settings)
         self.assertNotIn("never-return-this", json.dumps(settings))
         self.assertIsNotNone(service._pipeline.title_service)
+
+    def test_minimax_keychain_save_and_clear_never_persist_secret(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        store = MemoryCredentialStore()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data", model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config, credential_store=store,
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        self.assertTrue(service.save_minimax_credentials({"api_key": "minimax-secret"})["configured"])
+        self.assertNotIn("minimax-secret", json.dumps(service.public_settings()))
+        self.assertNotIn("minimax-secret", config.to_dict().__repr__())
+        self.assertTrue(service.save_minimax_credentials({"action": "clear"})["accepted"])
+        self.assertIsNone(store.get("minimax"))
+
+    def test_minimax_public_settings_report_non_secret_credential_source(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
+                        model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config,
+                             credential_store=MemoryCredentialStore({"minimax": "test-key"}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        settings = service.public_settings()
+        self.assertTrue(settings["minimax_api_key_configured"])
+        self.assertEqual(settings["minimax_credential_source"], "keychain")
+
+    def test_minimax_check_reachability_does_not_claim_key_is_valid(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
+                        model_path=root / "model.bin", transcription_provider="minimax")
+        service = AppService(root / "config.json", initial_config=config,
+                             credential_store=MemoryCredentialStore({"minimax": "test-key"}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        captured = {}
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            raise urllib.error.HTTPError(request.full_url, 422, "missing file", {}, None)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = service.check_minimax_credentials()
+        self.assertFalse(result["available"])
+        self.assertTrue(result["configured"])
+        self.assertIn(b'filename="plugscribe-probe.wav"', captured["request"].data)
+        self.assertIn(b"RIFF", captured["request"].data)
+        self.assertEqual(captured["request"].get_header("Authorization"), "Bearer test-key")
+
+    def test_minimax_check_rejects_invalid_key_without_echoing_secret(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
+                        model_path=root / "model.bin")
+        secret = "never-return-this"
+        service = AppService(root / "config.json", initial_config=config,
+                             credential_store=MemoryCredentialStore({"minimax": secret}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        def fake_urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 401, "unauthorized", {}, None)
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = service.check_minimax_credentials()
+        self.assertFalse(result["available"])
+        self.assertNotIn(secret, json.dumps(result))
+
+    def test_minimax_check_requires_explicit_success_envelope(self):
+        root = Path(self.tmp.name); source = root / "source"; source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data", model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config,
+                             credential_store=MemoryCredentialStore({"minimax": "test-key"}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        class Response:
+            def read(self): return b'{"base_resp":{"status_code":0}}'
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+        with patch("urllib.request.urlopen", return_value=Response()):
+            result = service.check_minimax_credentials()
+        self.assertTrue(result["available"])
+
+    def test_minimax_check_accepts_official_result_without_base_resp(self):
+        root = Path(self.tmp.name); source = root / "source"; source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data", model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config,
+                             credential_store=MemoryCredentialStore({"minimax": "test-key"}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        class Response:
+            def read(self): return b'{"text":"", "segments":[]}'
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+        with patch("urllib.request.urlopen", return_value=Response()):
+            result = service.check_minimax_credentials()
+        self.assertTrue(result["available"])
+
+    def test_minimax_clear_disables_legacy_file_without_deleting_it(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        legacy = root / "legacy-key"
+        legacy.write_text("old-key", encoding="utf-8")
+        config = Config.from_dict({"source_dir": str(source), "output_dir": str(root / "output"),
+                                   "app_data_dir": str(root / "app-data"), "model_path": str(root / "model"),
+                                   "transcription_provider": "minimax", "minimax_api_key_file": str(legacy)})
+        service = AppService(root / "config.json", initial_config=config, credential_store=MemoryCredentialStore({"minimax": "new-key"}),
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        service.save_minimax_credentials({"action": "clear"})
+        self.assertTrue(legacy.is_file())
+        self.assertIsNone(service.config.minimax_api_key_file)
 
     def test_exit_requires_confirmation_while_worker_is_alive(self):
         root = Path(self.tmp.name)

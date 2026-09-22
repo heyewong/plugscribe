@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plugscribe.config import Config
+from plugscribe.credentials import MemoryCredentialStore
 from plugscribe.transcription import MiniMaxTranscriber, TranscriptionError, build_transcriber
 
 
@@ -117,6 +118,14 @@ class SttHubIntegrationTests(unittest.TestCase):
         self.assertEqual(build_transcriber(hub).api_key_file, self.key_file.resolve())
         self.assertEqual(official.to_dict()["minimax_api_key_file"], str(minimax_key.resolve()))
         self.assertEqual(official.to_dict()["stt_hub_api_key_file"], str(self.key_file.resolve()))
+
+    def test_official_minimax_reads_keychain_and_never_requires_file(self):
+        config = Config.from_dict(self.config_values())
+        transcriber = build_transcriber(config, credential_store=MemoryCredentialStore({"minimax": "keychain-value"}))
+        self.assertEqual(transcriber._api_key(), "keychain-value")
+        missing = build_transcriber(config, credential_store=MemoryCredentialStore())
+        with self.assertRaisesRegex(TranscriptionError, "尚未配置 MiniMax"):
+            missing._api_key()
 
     def test_legacy_remote_settings_migrate_only_to_active_profile(self):
         config = Config.from_dict(self.config_values(

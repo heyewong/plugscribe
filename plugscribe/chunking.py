@@ -19,6 +19,10 @@ class AudioChunk:
     end: float
 
 
+class SilenceDetectionUnavailable(RuntimeError):
+    """The selected FFmpeg build does not provide the optional filter."""
+
+
 _SILENCE_START = re.compile(r"silence_start:\s*(?P<value>[0-9.]+)")
 _SILENCE_END = re.compile(r"silence_end:\s*(?P<value>[0-9.]+)")
 
@@ -129,6 +133,24 @@ def detect_silences(
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()[-1200:]
+        lowered = detail.lower()
+        filter_list = subprocess.run(
+            [executable, "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        has_silencedetect = "silencedetect" in (
+            (filter_list.stdout or "") + (filter_list.stderr or "")
+        ).lower()
+        filter_error = any(
+            marker in lowered
+            for marker in ("no such filter", "unknown filter", "filter not found", "not found")
+        )
+        if ("silencedetect" in lowered and filter_error) or not has_silencedetect:
+            raise SilenceDetectionUnavailable(
+                f"静音检测不可用（当前 FFmpeg 不包含 silencedetect）：{detail}"
+            )
         raise RuntimeError(f"静音检测失败：{detail or 'FFmpeg 返回失败'}")
     return parse_silencedetect(result.stderr or result.stdout)
 
@@ -144,14 +166,16 @@ def extract_chunks(
         raise RuntimeError(f"找不到 FFmpeg：{ffmpeg}")
     paths: list[Path] = []
     for index, chunk in enumerate(chunks):
-        output = temporary / f"chunk-{index:04d}.mp3"
+        # PCM WAV keeps the bundled LGPL-only FFmpeg path usable; remote
+        # providers accept WAV and whisper.cpp consumes it directly.
+        output = temporary / f"chunk-{index:04d}.wav"
         result = subprocess.run(
             [
                 executable, "-v", "error", "-nostdin", "-y",
                 "-ss", str(chunk.start), "-i", str(audio_path),
                 "-t", str(max(0.1, chunk.end - chunk.start)),
                 "-map", "0:a:0", "-ac", "1", "-ar", "16000",
-                "-c:a", "libmp3lame", "-b:a", "64k", str(output),
+                "-c:a", "pcm_s16le", str(output),
             ],
             capture_output=True, text=True, check=False,
         )

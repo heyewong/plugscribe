@@ -13,7 +13,14 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .config import Config, STT_HUB_MODEL_ALIASES, validate_minimax_endpoint
-from .chunking import detect_silences, extract_chunks, plan_chunks, probe_duration
+from .chunking import (
+    SilenceDetectionUnavailable,
+    detect_silences,
+    extract_chunks,
+    plan_chunks,
+    probe_duration,
+)
+from .credentials import CredentialStore
 
 
 class TranscriptionProvider(Protocol):
@@ -355,6 +362,11 @@ class WhisperCppTranscriber:
                 self.language,
                 "-t",
                 str(self.threads),
+                # The bundled static arm64 runtime must work on Macs without
+                # a usable Metal allocation (and on large-memory-pressure
+                # machines). CPU mode is slower but deterministic and avoids
+                # ggml backend buffer crashes during first-run setup.
+                "-ng",
                 "-ojf",
                 "-np",
                 "-of",
@@ -405,8 +417,10 @@ class MiniMaxTranscriber:
         overlap_seconds: float = 2.0,
         silence_threshold_db: float = -35.0,
         silence_duration: float = 0.45,
+        credential_store: CredentialStore | None = None,
     ):
         self.api_key_file = api_key_file
+        self.credential_store = credential_store
         self.ffmpeg = ffmpeg
         self.model = model
         self.endpoint = endpoint
@@ -434,8 +448,23 @@ class MiniMaxTranscriber:
         return "stt-hub" if self.endpoint_profile == "stt-hub" else "MiniMax"
 
     def _api_key(self) -> str:
+        # Official MiniMax credentials are kept in PlugScribe's Keychain. The
+        # file path remains a compatibility boundary for private stt-hub and
+        # older installations; it is never copied into the Keychain.
+        if self.endpoint_profile == "minimax" and self.credential_store is not None:
+            try:
+                key = self.credential_store.get("minimax")
+            except (OSError, PermissionError, ValueError) as error:
+                raise TranscriptionError("无法读取 PlugScribe 的 MiniMax 凭据，请在设置中重新保存") from error
+            if key:
+                return key.strip()
+            # Controlled compatibility for beta.1 configs: do not delete or
+            # migrate the old file implicitly; use it until the user saves a
+            # Keychain value through Settings.
+            if self.api_key_file is None:
+                raise TranscriptionError("尚未配置 MiniMax API Key，请在设置中输入并保存")
         if self.api_key_file is None:
-            raise TranscriptionError("未配置 MiniMax API Key 文件，请在设置中选择密钥文件")
+            raise TranscriptionError("未配置访问令牌，请在设置中完成配置")
         try:
             key = self.api_key_file.read_text(encoding="utf-8").strip()
         except OSError as error:
@@ -459,12 +488,20 @@ class MiniMaxTranscriber:
             duration = probe_duration(audio_path, self.ffmpeg)
             silences = []
             if self.chunking == "silence":
-                silences = detect_silences(
-                    audio_path,
-                    self.ffmpeg,
-                    threshold_db=self.silence_threshold_db,
-                    minimum_duration=self.silence_duration,
-                )
+                try:
+                    silences = detect_silences(
+                        audio_path,
+                        self.ffmpeg,
+                        threshold_db=self.silence_threshold_db,
+                        minimum_duration=self.silence_duration,
+                    )
+                except SilenceDetectionUnavailable:
+                    # Silence-aware boundaries are only an optimization. Some
+                    # bundled FFmpeg builds omit the silencedetect filter (and
+                    # report its configure flags instead), so fall back to
+                    # deterministic fixed windows with the configured overlap.
+                    # Duration probing and extraction errors remain fatal below.
+                    silences = []
             plans = plan_chunks(
                 duration,
                 silences,
@@ -484,9 +521,10 @@ class MiniMaxTranscriber:
             body.append(
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
             )
+        content_type = "audio/wav" if file_path.suffix.lower() == ".wav" else "audio/mpeg"
         body.append(
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_path.name}\"\r\n"
-            "Content-Type: audio/mpeg\r\n\r\n".encode()
+            f"Content-Type: {content_type}\r\n\r\n".encode()
         )
         body.append(file_path.read_bytes())
         body.append(f"\r\n--{boundary}--\r\n".encode())
@@ -611,7 +649,7 @@ class MiniMaxTranscriber:
         return result
 
 
-def build_transcriber(config: Config) -> TranscriptionProvider:
+def build_transcriber(config: Config, credential_store: CredentialStore | None = None) -> TranscriptionProvider:
     if config.transcription_provider == "minimax":
         if config.minimax_endpoint_profile == "stt-hub":
             chunk_seconds = config.stt_hub_chunk_seconds
@@ -628,6 +666,7 @@ def build_transcriber(config: Config) -> TranscriptionProvider:
         return MiniMaxTranscriber(
             config.stt_hub_api_key_file if config.minimax_endpoint_profile == "stt-hub" else config.minimax_api_key_file,
             config.ffmpeg,
+            credential_store=credential_store,
             model=config.minimax_model,
             endpoint=config.minimax_endpoint,
             endpoint_profile=config.minimax_endpoint_profile,

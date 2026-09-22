@@ -25,6 +25,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_EXTERNAL_TOOLS = ("ffmpeg", "ffprobe", "whisper-cli")
+REQUIRED_BUNDLED_TOOLS = ("ffmpeg", "ffprobe", "whisper-cli")
 FORBIDDEN_NAMES = {"config.json", "my_config.json"}
 FORBIDDEN_SUFFIXES = (".wav", ".mp3", ".m4a", ".sqlite", ".sqlite3", ".db")
 
@@ -55,6 +56,31 @@ def application_source_files(app: Path) -> list[str]:
     if not source_root.is_dir():
         return []
     return sorted(str(path.relative_to(app)) for path in source_root.rglob("*.py") if path.is_file())
+
+
+def bundled_runtime_files(app: Path) -> list[str]:
+    """Return missing or non-executable local transcription runtime files."""
+    root = app / "Contents/Resources/local-runtime"
+    failures: list[str] = []
+    for name in REQUIRED_BUNDLED_TOOLS:
+        path = root / name
+        if not path.is_file() or not os.access(path, os.X_OK):
+            failures.append(str(path.relative_to(app)))
+    if not (root / "LICENSES.txt").is_file():
+        failures.append(str((root / "LICENSES.txt").relative_to(app)))
+    return failures
+
+
+def bundled_runtime_architectures(app: Path) -> dict[str, str]:
+    """Read ``file`` output for bundled executables without executing them."""
+    result: dict[str, str] = {}
+    for name in REQUIRED_BUNDLED_TOOLS:
+        path = app / "Contents/Resources/local-runtime" / name
+        if not path.is_file():
+            continue
+        probe = subprocess.run(["file", str(path)], capture_output=True, text=True, check=False)
+        result[name] = probe.stdout.strip() or probe.stderr.strip()
+    return result
 
 
 def absolute_external_links(app: Path) -> list[dict[str, str]]:
@@ -136,6 +162,16 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> di
     checks["application_source_files"] = source_files
     if source_files:
         errors.append("PlugScribe 应用源码未编译为 sourceless bytecode")
+    runtime_files = bundled_runtime_files(app)
+    checks["bundled_runtime_files"] = runtime_files
+    if runtime_files:
+        errors.append("包内缺少可重定位的本机转录运行时或许可清单：" + ", ".join(runtime_files))
+    runtime_architectures = bundled_runtime_architectures(app)
+    checks["bundled_runtime_architectures"] = runtime_architectures
+    non_arm64 = [name for name, description in runtime_architectures.items()
+                  if "arm64" not in description.lower()]
+    if non_arm64:
+        errors.append("包内本机转录工具不是 arm64：" + ", ".join(non_arm64))
     links = absolute_external_links(app)
     checks["external_macho_links"] = links
     if links:
@@ -152,7 +188,7 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> di
     if missing:
         warnings.append("当前验收机缺少外部工具（安装目标机需按 README 配置）：" + ", ".join(missing))
     checks["model_bundled"] = False
-    warnings.append("本发行包不包含 Whisper 模型；需用户提供本地模型或选择远程转录")
+    warnings.append("本发行包不包含 Whisper 模型；首次使用本机转录时按应用提示下载并校验模型，或选择远程转录")
     keychain_cli = shutil.which("security")
     checks["macos_keychain_cli_on_audit_host"] = keychain_cli
     if not keychain_cli:

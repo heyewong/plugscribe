@@ -1,15 +1,12 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AudioLines,
   Bot,
-  Check,
   FolderOpen,
   HardDrive,
   Loader2,
   Plus,
   Play,
-  Power,
-  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react"
@@ -49,8 +46,10 @@ interface FormValues {
   title_model: string
   title_credentials_configured: boolean
   minimax_api_key_file: string
+  minimax_api_key: string
   stt_hub_api_key_file: string
   minimax_api_key_configured: boolean
+  minimax_credential_source: string
   stt_hub_api_key_configured: boolean
   minimax_endpoint: string
   minimax_model: string
@@ -97,8 +96,10 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     title_model: string("title_model", "deepseek-flash"),
     title_credentials_configured: boolean("title_credentials_configured", false),
     minimax_api_key_file: "",
+    minimax_api_key: "",
     stt_hub_api_key_file: "",
     minimax_api_key_configured: boolean("minimax_api_key_configured", false),
+    minimax_credential_source: string("minimax_credential_source", "none"),
     stt_hub_api_key_configured: boolean("stt_hub_api_key_configured", false),
     minimax_endpoint: string("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text"),
     minimax_model: string("minimax_model", "asr-1.0"),
@@ -111,6 +112,11 @@ function settingsFrom(snapshot: Snapshot): FormValues {
   }
 }
 
+function editableSettings({ title_credentials_configured: _titleConfigured, minimax_api_key_configured: _minimaxConfigured, minimax_credential_source: _minimaxSource, stt_hub_api_key_configured: _hubConfigured, ...editable }: FormValues) {
+  void _titleConfigured; void _minimaxConfigured; void _minimaxSource; void _hubConfigured
+  return editable
+}
+
 export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const initial = useMemo(() => settingsFrom(snapshot), [snapshot])
   const [pane, setPane] = useState<Pane>("transcription")
@@ -118,13 +124,23 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const [apiKey, setApiKey] = useState("")
   const [saving, setSaving] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [exitOpen, setExitOpen] = useState(false)
-  const [exiting, setExiting] = useState(false)
-  const [exitDone, setExitDone] = useState(false)
+  const [minimaxChecking, setMinimaxChecking] = useState(false)
+  const [installingModel, setInstallingModel] = useState(false)
+  const previousInitial = useRef<FormValues | null>(null)
+  const allowSnapshotReset = useRef(false)
+  const dirty = JSON.stringify(editableSettings(form)) !== JSON.stringify(editableSettings(initial)) || Boolean(apiKey)
 
-  useEffect(() => setForm(initial), [initial])
+  useEffect(() => {
+    const changed = previousInitial.current !== null && JSON.stringify(previousInitial.current) !== JSON.stringify(initial)
+    // Background refetches must not overwrite an in-progress edit. A reset is
+    // allowed only on first load, when there are no edits, or after a save.
+    if (previousInitial.current === null || !dirty || (allowSnapshotReset.current && changed)) {
+      setForm(initial)
+      allowSnapshotReset.current = false
+    }
+    previousInitial.current = initial
+  }, [initial, dirty])
 
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial) || Boolean(apiKey)
   const set = <K extends keyof FormValues>(key: K, value: FormValues[K]) => setForm((current) => ({ ...current, [key]: value }))
 
   useEffect(() => {
@@ -161,6 +177,16 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   })
 
   const save = async () => {
+    if (form.transcription_provider === "minimax" && !form.minimax_api_key_configured && !form.minimax_api_key) {
+      setPane("transcription")
+      toast.error("请先填写 MiniMax API Key")
+      return
+    }
+    if (form.transcription_provider === "stt-hub" && !form.stt_hub_api_key_configured && !form.stt_hub_api_key_file) {
+      setPane("transcription")
+      toast.error("请先选择私有服务的访问令牌文件")
+      return
+    }
     if (form.title_enabled && !form.title_credentials_configured && !apiKey) {
       setPane("titles")
       toast.error("请先填写 DeepSeek API Key")
@@ -172,12 +198,18 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       delete settings.login_start
       delete settings.title_credentials_configured
       delete settings.minimax_api_key_configured
+      delete settings.minimax_credential_source
       delete settings.stt_hub_api_key_configured
+      delete settings.minimax_api_key
       const service = form.transcription_provider
       settings.transcription_provider = service === "local" ? "local" : "minimax"
       settings.minimax_endpoint_profile = service === "stt-hub" ? "stt-hub" : "minimax"
       if (!form.minimax_api_key_file) delete settings.minimax_api_key_file
       if (!form.stt_hub_api_key_file) delete settings.stt_hub_api_key_file
+      if (form.transcription_provider === "minimax" && form.minimax_api_key) {
+        await postAction("/api/settings/minimax-credentials", { api_key: form.minimax_api_key })
+        set("minimax_api_key", "")
+      }
       await postAction("/api/settings/save", settings)
       if (form.login_start !== initial.login_start) await postAction("/api/settings/login-start", { enabled: form.login_start })
       if (apiKey || form.title_enabled !== initial.title_enabled || form.title_model !== initial.title_model) {
@@ -190,6 +222,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       }
       setApiKey("")
       toast.success("设置已保存")
+      allowSnapshotReset.current = true
       onSaved()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "保存失败")
@@ -203,7 +236,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     try {
       const result = await postAction<{ available?: boolean; message?: string }>("/api/settings/title-provider/check", apiKey ? { api_key: apiKey } : {})
       if (result.available === false) throw new Error(result.message || "连接不可用")
-      toast.success(result.message || "连接正常")
+      toast.success("DeepSeek 验证成功")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "检查失败")
     } finally {
@@ -211,16 +244,48 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     }
   }
 
-  const exitApp = async () => {
-    setExiting(true)
+  const checkMiniMax = async () => {
+    setMinimaxChecking(true)
     try {
-      await postAction('/api/lifecycle/exit', { confirm: true })
-      setExitDone(true)
+      const result = await postAction<{ available?: boolean; reachable?: boolean; message?: string }>("/api/settings/minimax-credentials/check", form.minimax_api_key ? { api_key: form.minimax_api_key } : {})
+      if (result.reachable && result.available === false) {
+        toast.error("未能完成验证，请稍后重试")
+        return
+      }
+      if (result.available === false) throw new Error(result.message || "连接不可用")
+      toast.success("MiniMax 验证成功，可以转录")
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '无法退出 PlugScribe')
-      setExitOpen(false)
+      toast.error(error instanceof Error ? error.message : "验证失败")
     } finally {
-      setExiting(false)
+      setMinimaxChecking(false)
+    }
+  }
+
+  const changeMiniMaxKey = (value: string) => {
+    set("minimax_api_key", value)
+  }
+
+  const clearMiniMaxKey = async () => {
+    try {
+      await postAction("/api/settings/minimax-credentials", { action: "clear" })
+      setForm((current) => ({ ...current, minimax_api_key: "", minimax_api_key_configured: false, minimax_credential_source: "none" }))
+      toast.success("MiniMax API Key 已清除")
+      onSaved()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "清除失败")
+    }
+  }
+
+  const installLocalModel = async () => {
+    setInstallingModel(true)
+    try {
+      await postAction("/api/local-runtime/install", {})
+      toast.success("本机 Whisper 模型已安装")
+      onSaved()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "模型安装失败，可重试")
+    } finally {
+      setInstallingModel(false)
     }
   }
 
@@ -258,25 +323,13 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
             </select>
           </div>
           <main className="mx-auto w-full max-w-[680px] px-5 py-8 lg:py-10">
-            {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} />}
+            {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} onClearMiniMax={clearMiniMaxKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
             {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} />}
-            {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} onExit={() => setExitOpen(true)} />}
+            {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} />}
           </main>
         </div>
       </div>
-      <Dialog open={exitOpen} onOpenChange={(open) => { if (!exiting && !exitDone) setExitOpen(open) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{exitDone ? 'PlugScribe 正在退出' : '退出 PlugScribe？'}</DialogTitle>
-            <DialogDescription>{exitDone ? '后台处理已停止或正在安全结束。现在可以关闭此页面。' : `退出会停止后台扫描；正在转录的录音可能需要下次启动后重试。${dirty ? '未保存的设置将丢失。' : ''}`}</DialogDescription>
-          </DialogHeader>
-          {!exitDone && <DialogFooter>
-            <Button variant="outline" onClick={() => setExitOpen(false)} disabled={exiting}>取消</Button>
-            <Button onClick={exitApp} disabled={exiting}>{exiting && <Loader2 className="animate-spin" />}退出应用</Button>
-          </DialogFooter>}
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -295,10 +348,9 @@ function PathField({ value, onChange, onChoose, file = false }: { value: string;
   return <div className="flex gap-2"><Input value={value} readOnly onChange={(event) => onChange(event.target.value)} className="min-w-0 flex-1 font-mono text-xs" /><Button variant="outline" size="icon" onClick={onChoose} aria-label={file ? "选择文件" : "选择目录"}><FolderOpen /></Button></div>
 }
 
-function TranscriptionPane({ form, set, choose }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file" | "stt_hub_api_key_file") => void }) {
+function TranscriptionPane({ form, set, choose, onClearMiniMax, onCheckMiniMax, onChangeMiniMaxKey, minimaxChecking, onInstallModel, installingModel }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file" | "stt_hub_api_key_file") => void; onClearMiniMax: () => void; onCheckMiniMax: () => void; onChangeMiniMaxKey: (value: string) => void; minimaxChecking: boolean; onInstallModel: () => void; installingModel: boolean }) {
   const remote = form.transcription_provider !== "local"
   const hub = form.transcription_provider === "stt-hub"
-  const toggleFormat = (format: string) => set("output_formats", form.output_formats.includes(format) ? form.output_formats.filter((item) => item !== format) : [...form.output_formats, format])
   return <>
     <PaneTitle title="转录" />
     <section className="rounded-xl border bg-card px-5">
@@ -309,14 +361,12 @@ function TranscriptionPane({ form, set, choose }: { form: FormValues; set: SetVa
       </SettingRow>
       <Separator />
       <SettingRow label="语言"><Input className="w-48" value={form.language} onChange={(event) => set("language", event.target.value)} /></SettingRow>
-      {form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">模型</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /></div></>}
-      {form.transcription_provider === "minimax" && <><Separator /><CredentialFile label="API Key 文件" configured={form.minimax_api_key_configured} selected={form.minimax_api_key_file} onChoose={() => choose("minimax_api_key_file")} /></>}
+      {form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">模型</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /><div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>首次下载约 142 MiB，来源和校验固定；需要网络和约 284 MiB 可用空间。</span><Button variant="outline" size="sm" disabled={installingModel} onClick={onInstallModel}>{installingModel && <Loader2 className="animate-spin" />}安装模型</Button></div></div></>}
+      {form.transcription_provider === "minimax" && <><Separator /><MiniMaxCredential configured={form.minimax_api_key_configured} apiKey={form.minimax_api_key} onChange={onChangeMiniMaxKey} onClear={onClearMiniMax} onCheck={onCheckMiniMax} checking={minimaxChecking} /></>}
       {hub && <><Separator /><CredentialFile label="访问令牌文件" configured={form.stt_hub_api_key_configured} selected={form.stt_hub_api_key_file} onChoose={() => choose("stt_hub_api_key_file")} /><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">服务地址</div><Input value={form.minimax_endpoint} onChange={(event) => set("minimax_endpoint", event.target.value)} /></div></>}
       {remote && <><Separator /><SettingRow label="模型"><Input className="w-52" value={form.minimax_model} onChange={(event) => set("minimax_model", event.target.value)} /></SettingRow></>}
     </section>
     <section className="mt-6 rounded-xl border bg-card px-5">
-      <SettingRow label="输出格式"><div className="flex gap-1.5">{["markdown", "txt", "srt"].map((format) => <Button key={format} size="sm" variant={form.output_formats.includes(format) ? "secondary" : "outline"} onClick={() => toggleFormat(format)}>{format === "markdown" ? "Markdown" : format.toUpperCase()}</Button>)}</div></SettingRow>
-      <Separator />
       <SettingRow label="时间戳"><Switch checked={form.include_timestamps} onCheckedChange={(value) => set("include_timestamps", value)} /></SettingRow>
       <Separator />
       <SettingRow label="说话人"><Switch checked={form.include_speakers} onCheckedChange={(value) => set("include_speakers", value)} /></SettingRow>
@@ -331,6 +381,17 @@ function TranscriptionPane({ form, set, choose }: { form: FormValues; set: SetVa
       <SettingRow label="上下文重叠"><NumberWithUnit value={hub ? form.stt_hub_overlap_seconds : form.minimax_overlap_seconds} unit="秒" onChange={(value) => set(hub ? "stt_hub_overlap_seconds" : "minimax_overlap_seconds", value)} /></SettingRow>
     </details>}
   </>
+}
+
+function MiniMaxCredential({ configured, apiKey, onChange, onClear, onCheck, checking }: { configured: boolean; apiKey: string; onChange: (value: string) => void; onClear: () => void; onCheck: () => void; checking: boolean }) {
+  return <div className="py-4">
+    <div className="text-sm font-medium">MiniMax API Key</div>
+    <div className="mt-3 flex gap-2">
+      <Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "已保存，输入新 Key 可更换" : "粘贴 API Key"} />
+      <Button variant="outline" size="sm" disabled={(!configured && !apiKey) || checking} onClick={onCheck} title="使用合成测试音频验证，可能产生少量 MiniMax 用量">{checking && <Loader2 className="animate-spin" />}验证</Button>
+      {configured && <Button variant="ghost" size="sm" onClick={onClear}>清除</Button>}
+    </div>
+  </div>
 }
 
 function CredentialFile({ label, configured, selected, onChoose }: { label: string; configured: boolean; selected: string; onChoose: () => void }) {
@@ -354,12 +415,11 @@ function TitlesPane({ form, set, apiKey, setApiKey, checking, onCheck }: { form:
         <SettingRow label="模型"><Input className="w-52" value={form.title_model} onChange={(event) => set("title_model", event.target.value)} /></SettingRow>
         <Separator />
         <div className="py-4">
-          <div className="flex items-center justify-between"><div className="text-sm font-medium">API Key</div>{form.title_credentials_configured && <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><Check className="size-3.5" />已配置</span>}</div>
-          <div className="mt-3 flex gap-2"><Input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={form.title_credentials_configured ? "输入新 Key 以更新" : "输入 DeepSeek API Key"} /><Button variant="outline" disabled={checking || (!apiKey && !form.title_credentials_configured)} onClick={onCheck}>{checking ? <Loader2 className="animate-spin" /> : <Play />}测试</Button></div>
+          <div className="text-sm font-medium">DeepSeek API Key</div>
+          <div className="mt-3 flex gap-2"><Input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={form.title_credentials_configured ? "已保存，输入新 Key 可更换" : "粘贴 API Key"} /><Button variant="outline" disabled={checking || (!apiKey && !form.title_credentials_configured)} onClick={onCheck}>{checking ? <Loader2 className="animate-spin" /> : <Play />}验证</Button></div>
         </div>
       </>}
     </section>
-    {form.title_enabled && <div className="mt-4 flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2.5 text-xs leading-5 text-muted-foreground"><ShieldCheck className="mt-0.5 size-4 shrink-0" /><span>标题服务会接收转录文字。API Key 由 PlugScribe 独立保存在 macOS 钥匙串中。</span></div>}
     <Dialog open={confirmEnable} onOpenChange={setConfirmEnable}>
       <DialogContent>
         <DialogHeader><DialogTitle>启用 AI 标题？</DialogTitle><DialogDescription>PlugScribe 会将转录文字发送给 DeepSeek 生成主题标题。录音文件不会发送，标题失败也不会影响转录。</DialogDescription></DialogHeader>
@@ -392,7 +452,7 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices }: { fo
   </>
 }
 
-function GeneralPane({ form, set, snapshot, onExit }: { form: FormValues; set: SetValue; snapshot: Snapshot; onExit: () => void }) {
+function GeneralPane({ form, set, snapshot }: { form: FormValues; set: SetValue; snapshot: Snapshot }) {
   return <>
     <PaneTitle title="启动与诊断" />
     <section className="rounded-xl border bg-card px-5">
@@ -407,10 +467,6 @@ function GeneralPane({ form, set, snapshot, onExit }: { form: FormValues; set: S
       <Diagnostic label="后台处理" ok={snapshot.runtime?.worker_status === "running"} value={snapshot.runtime?.worker_status || "未知"} />
       <Diagnostic label="转录服务" ok={snapshot.model.available} value={snapshot.model.label} />
     </section>
-    <div className="mt-8 flex items-center justify-between gap-4 border-t pt-6">
-      <span className="text-sm text-muted-foreground">关闭浏览器页面不会退出应用</span>
-      <Button variant="outline" onClick={onExit}><Power className="size-4" />退出 PlugScribe</Button>
-    </div>
   </>
 }
 
