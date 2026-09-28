@@ -22,3 +22,5 @@ steps:
       HTTP_PROXY: http://127.0.0.1:7897
       HTTPS_PROXY: http://127.0.0.1:7897
       NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16
+      PLUGSCRIBE_MACOS_BUILD_DEPS: /Users/huanghe/plugscribe-build-deps/macos-runtime
+      PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts

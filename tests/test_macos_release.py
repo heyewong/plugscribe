@@ -54,7 +54,9 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("audit_release.py", script)
         self.assertIn("publishing is disabled", script)
         self.assertIn("RELEASE-CANDIDATE.json", script)
-        self.assertIn("plugscribe-ci-artifacts/macos", script)
+        self.assertIn('ARTIFACT_DIR="$ARTIFACT_ROOT/macos/', script)
+        self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", script)
+        self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", workflow)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
         self.assertIn("SHA256 mismatch", preparation)
         self.assertEqual(

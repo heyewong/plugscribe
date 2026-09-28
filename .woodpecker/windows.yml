@@ -15,14 +15,14 @@ steps:
     image: powershell
     commands:
       - '$ErrorActionPreference = "Stop"'
-      - '& powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/ci.ps1'
+      - '& powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/ci.ps1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
       - '$Installer = Get-ChildItem build/windows-beta3/installer/PlugScribe-v*-windows-x64.exe | Select-Object -First 1'
       - 'if (-not $Installer) { throw "candidate installer missing" }'
       - '$Commit = $env:CI_COMMIT_SHA; $Pipeline = $env:CI_PIPELINE_NUMBER'
       - 'if ($Commit -notmatch "^[0-9a-fA-F]{40}$") { throw "CI_COMMIT_SHA must be 40 hex characters" }'
       - 'if ($Pipeline -notmatch "^[0-9]+$") { throw "CI_PIPELINE_NUMBER must be numeric" }'
       - '$Hash = (Get-FileHash $Installer -Algorithm SHA256).Hash.ToLowerInvariant()'
-      - '$ArtifactDir = Join-Path $env:USERPROFILE ("plugscribe-ci-artifacts/{0}-{1}" -f $Pipeline, $Commit.ToLowerInvariant())'
+      - '$ArtifactDir = Join-Path $env:PLUGSCRIBE_CI_ARTIFACTS ("windows/{0}-{1}" -f $Pipeline, $Commit.ToLowerInvariant())'
       - 'New-Item -ItemType Directory -Force $ArtifactDir | Out-Null; Copy-Item $Installer.FullName (Join-Path $ArtifactDir $Installer.Name) -Force'
       - 'Set-Content (Join-Path $ArtifactDir ($Installer.Name + ".sha256")) ("{0}  {1}" -f $Hash, $Installer.Name) -Encoding ASCII'
       - '$Report = @{ artifact = $Installer.Name; sha256 = $Hash; bytes = $Installer.Length; audit = "passed"; commit = $Commit; pipeline = $Pipeline; event = $env:CI_PIPELINE_EVENT; tag = $env:CI_COMMIT_TAG } | ConvertTo-Json'
@@ -31,3 +31,5 @@ steps:
     environment:
       UV_LINK_MODE: copy
       UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
+      PLUGSCRIBE_BUILD_DEPS: C:\Users\huanghe\plugscribe-build-deps
+      PLUGSCRIBE_CI_ARTIFACTS: C:\Users\huanghe\plugscribe-ci-artifacts

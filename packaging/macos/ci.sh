@@ -55,7 +55,8 @@ DMG="$RELEASE_DIR/PlugScribe-unsigned-arm64.dmg"
   --verify-dmg
 
 COMMIT_LOWER=$(printf '%s' "$COMMIT" | tr '[:upper:]' '[:lower:]')
-ARTIFACT_DIR="$HOME/plugscribe-ci-artifacts/macos/${PIPELINE}-${COMMIT_LOWER}"
+ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
+ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${PIPELINE}-${COMMIT_LOWER}"
 mkdir -p "$ARTIFACT_DIR"
 cp "$DMG" "$RELEASE_DIR/SHA256SUMS.txt" "$RELEASE_DIR/RELEASE_MANIFEST.json" \
   "$RELEASE_DIR/README.txt" "$RELEASE_DIR/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/"
