@@ -37,6 +37,7 @@ export async function fetchSnapshot(): Promise<Snapshot> {
     scan?: { last_at?: string | null; last_message?: string | null }
     output_dir?: string
     transcription?: Snapshot["model"]
+    platform?: Snapshot["runtime"] extends { platform?: infer T } ? T : never
   }
   const devices = (runtimeState.devices || []).map((device) => ({
     ...device,
@@ -58,7 +59,7 @@ export async function fetchSnapshot(): Promise<Snapshot> {
     devices,
     model: runtimeState.transcription || { provider: String(settings.transcription_provider || "local"), label: "转录服务", available: true },
     output_dir: runtimeState.output_dir,
-    runtime: { dashboard_healthy: true, worker_status: runtimeState.worker?.status || "unknown" },
+    runtime: { dashboard_healthy: true, worker_status: runtimeState.worker?.status || "unknown", platform: runtimeState.platform },
     scan: runtimeState.scan,
     batch: runtimeState.batch || null,
     current_task: tasks.find((item) => item.status === "running") || null,

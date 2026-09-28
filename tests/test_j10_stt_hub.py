@@ -158,6 +158,15 @@ class SttHubIntegrationTests(unittest.TestCase):
                 minimax_endpoint_profile="stt-hub",
             ))
 
+    def test_stt_hub_reads_store_before_legacy_file(self):
+        key_file = self.temp_dir.name and Path(self.temp_dir.name) / "token"
+        key_file.write_text("legacy", encoding="utf-8")
+        config = Config(**{**self.config_values(minimax_endpoint_profile="stt-hub", minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text"), "stt_hub_api_key_file": key_file})
+        transcriber = build_transcriber(config, MemoryCredentialStore({"stt-hub": "stored"}))
+        self.assertEqual(transcriber._api_key(), "stored")
+        fallback = build_transcriber(config, MemoryCredentialStore())
+        self.assertEqual(fallback._api_key(), "legacy")
+
     def test_stt_hub_maps_compatibility_model_only_on_wire(self):
         transcriber = MiniMaxTranscriber(
             self.key_file,

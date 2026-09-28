@@ -1,0 +1,107 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace PlugScribe.Shell;
+
+internal static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        using var mutex = new Mutex(true, "Local\\PlugScribe.Windows.Shell", out var owner);
+        if (!owner) { try { using var signal = EventWaitHandle.OpenExisting("Local\\PlugScribe.Windows.Shell.Activate"); signal.Set(); } catch { } return; }
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\PlugScribe.Windows.Shell.Activate");
+        ApplicationConfiguration.Initialize();
+        Application.Run(new ShellForm(activation, mutex));
+    }
+}
+
+internal sealed class ShellForm : Form
+{
+    readonly EventWaitHandle activation; readonly Mutex mutex; readonly NotifyIcon tray = new();
+    readonly WebView2 web = new(); readonly HttpClient http = new();
+    readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    Process? backend; bool closing; int port;
+    string BaseUrl => $"http://127.0.0.1:{port}";
+    public ShellForm(EventWaitHandle activation, Mutex mutex)
+    {
+        this.activation = activation; this.mutex = mutex;
+        Text = "PlugScribe"; Width = 1200; Height = 800; StartPosition = FormStartPosition.CenterScreen;
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "PlugScribe.ico");
+        if (File.Exists(iconPath)) Icon = new Icon(iconPath);
+        web.Dock = DockStyle.Fill; Controls.Add(web); tray.Icon = Icon ?? SystemIcons.Application; tray.Text = "PlugScribe"; tray.Visible = true;
+        var menu = new ContextMenuStrip(); menu.Items.Add("打开录音库", null, (_, _) => ShowWindow()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("退出 PlugScribe", null, async (_, _) => await ExitAsync()); tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => ShowWindow();
+        Shown += async (_, _) => await StartAsync(); FormClosing += OnClosing;
+        _ = Task.Run(() => { while (!closing) { if (activation.WaitOne(500) && !closing) BeginInvoke((Action)ShowWindow); } });
+    }
+    void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
+    static string ConfigPath() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return Path.Combine(d, "config.json"); }
+    async Task StartAsync()
+    {
+        port = FreePort();
+        var shellDirectory = new DirectoryInfo(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+        var installRoot = shellDirectory.Parent?.FullName ?? shellDirectory.FullName;
+        var exe = Path.Combine(installRoot, "backend", "PlugScribeBackend.exe");
+        try
+        {
+            backend = Process.Start(new ProcessStartInfo(exe, $"--config \"{ConfigPath()}\" --port {port} --auth-token {token}") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = installRoot, Environment = { ["PLUGSCRIBE_DESKTOP_EXE"] = Application.ExecutablePath } });
+            if (backend is null) throw new InvalidOperationException("后端进程未启动");
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show($"无法启动 PlugScribe 后端：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            closing = true; tray.Visible = false; BeginInvoke((Action)Close); return;
+        }
+        http.DefaultRequestHeaders.Add("X-PlugScribe-Token", token);
+        var ready = false;
+        for (var i = 0; i < 300; i++)
+        {
+            try { if ((await http.GetAsync(BaseUrl + "/api/runtime")).IsSuccessStatusCode) { ready = true; break; } }
+            catch { }
+            if (backend?.HasExited == true) break;
+            await Task.Delay(100);
+        }
+        if (!ready)
+        {
+            MessageBox.Show("PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            closing = true; tray.Visible = false;
+            try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
+            BeginInvoke((Action)Close); return;
+        }
+        try { await web.EnsureCoreWebView2Async(); web.Source = new Uri(BaseUrl + "/"); }
+        catch (Exception error)
+        {
+            MessageBox.Show($"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            closing = true; tray.Visible = false;
+            try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
+            BeginInvoke((Action)Close);
+        }
+    }
+    void OnClosing(object? sender, FormClosingEventArgs e) { if (closing) return; e.Cancel = true; Hide(); }
+    async Task ExitAsync()
+    {
+        if (closing) return;
+        try
+        {
+            using var first = await http.PostAsJsonAsync(BaseUrl + "/api/lifecycle/exit", new { confirm = false });
+            if ((int)first.StatusCode == 409)
+            {
+                var choice = MessageBox.Show("仍有任务活动。是否停止任务并退出？\n选择“否”将继续后台运行。", "PlugScribe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (choice == DialogResult.Cancel) return;
+                if (choice == DialogResult.No) { Hide(); return; }
+                using var confirmed = await http.PostAsJsonAsync(BaseUrl + "/api/lifecycle/exit", new { confirm = true });
+                if (!confirmed.IsSuccessStatusCode) return;
+            }
+        }
+        catch { }
+        closing = true; tray.Visible = false;
+        if (backend is { HasExited: false }) { if (!backend.WaitForExit(8000)) { try { backend.Kill(entireProcessTree: true); } catch { } } }
+        Close();
+    }
+    protected override void Dispose(bool disposing) { if (disposing) { closing = true; tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }
+}

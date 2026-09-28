@@ -9,3 +9,6 @@ frontend/node_modules/
 build/macos/
 release/
 build/
+artifacts/windows/
+third_party/
+.ci-venv/

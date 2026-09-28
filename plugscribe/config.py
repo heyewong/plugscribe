@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import platform_support
+
 
 SUPPORTED_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
-SUPPORTED_TRANSCRIPTION_PROVIDERS = frozenset({"local", "minimax"})
+SUPPORTED_TRANSCRIPTION_PROVIDERS = frozenset({"local", "minimax", "stt-hub"})
 SUPPORTED_OUTPUT_FORMATS = frozenset({"markdown", "txt", "srt"})
 SUPPORTED_MINIMAX_CHUNKING = frozenset({"fixed", "silence"})
 SUPPORTED_MINIMAX_ENDPOINT_PROFILES = frozenset({"minimax", "stt-hub"})
@@ -121,7 +123,7 @@ class Config:
 
     def to_dict(self) -> dict[str, Any]:
         """Return the persisted, non-secret application settings."""
-        return {
+        values = {
             "config_version": 2,
             "source_dir": str(self.source_dir),
             "sources": [str(item) for item in self.sources],
@@ -137,8 +139,6 @@ class Config:
             "threads": self.threads,
             "extensions": sorted(self.extensions),
             "transcription_provider": self.transcription_provider,
-            "minimax_api_key_file": str(self.minimax_api_key_file) if self.minimax_api_key_file else "",
-            "stt_hub_api_key_file": str(self.stt_hub_api_key_file) if self.stt_hub_api_key_file else "",
             "minimax_model": self.minimax_model,
             "minimax_endpoint": self.minimax_endpoint,
             "minimax_endpoint_profile": self.minimax_endpoint_profile,
@@ -159,6 +159,16 @@ class Config:
             "title_provider": self.title_provider,
             "title_model": self.title_model,
         }
+        # Windows beta.3 stores both remote credentials in Credential Manager.
+        # Do not even persist legacy token-file paths in a Windows config;
+        # older macOS installations still round-trip these compatibility
+        # fields until they migrate to Keychain.
+        if not platform_support.is_windows():
+            values.update({
+                "minimax_api_key_file": str(self.minimax_api_key_file) if self.minimax_api_key_file else "",
+                "stt_hub_api_key_file": str(self.stt_hub_api_key_file) if self.stt_hub_api_key_file else "",
+            })
+        return values
 
     @classmethod
     def from_dict(cls, values: dict[str, Any], base_dir: Path | None = None) -> "Config":
@@ -187,8 +197,8 @@ class Config:
                 return expand_path(raw)
             return expand_path(base_dir / raw)
 
-        app_data_dir = optional_path("app_data_dir", "~/Library/Application Support/PlugScribe")
-        model_path = optional_path("model_path", "~/Models/ggml-base.bin")
+        app_data_dir = optional_path("app_data_dir", str(platform_support.default_app_data_dir()))
+        model_path = optional_path("model_path", str(platform_support.default_model_path()))
 
         def optional_file(name: str) -> Path | None:
             raw_value = values.get(name)
@@ -205,9 +215,18 @@ class Config:
         if unsupported:
             raise ValueError(f"不支持的音频扩展名: {', '.join(sorted(unsupported))}")
 
-        provider = str(values.get("transcription_provider", values.get("provider", "local"))).strip().lower()
+        default_provider = platform_support.default_provider()
+        raw_provider = str(values.get("transcription_provider", values.get("provider", default_provider))).strip().lower()
+        if raw_provider not in SUPPORTED_TRANSCRIPTION_PROVIDERS:
+            raise ValueError(f"不支持的转录工具: {raw_provider}")
+        # The remote adapters share one implementation.  Accepting the
+        # explicit user-facing ``stt-hub`` id here keeps API callers from
+        # needing to know about the legacy endpoint-profile representation.
+        provider = "minimax" if raw_provider == "stt-hub" else raw_provider
         if provider not in SUPPORTED_TRANSCRIPTION_PROVIDERS:
             raise ValueError(f"不支持的转录工具: {provider}")
+        if not platform_support.supported_transcription_provider(raw_provider):
+            raise ValueError("Windows 版只支持 MiniMax 与 stt-hub 远程转录")
         output_formats = frozenset(str(item).strip().lower() for item in values.get(
             "output_formats", sorted(SUPPORTED_OUTPUT_FORMATS)
         ) if str(item).strip())
@@ -219,8 +238,15 @@ class Config:
         title_provider = str(values.get("title_provider", "deepseek")).strip().lower() or "deepseek"
         if title_provider not in {"deepseek"}:
             raise ValueError(f"不支持的标题服务: {title_provider}")
-        endpoint_profile = str(values.get("minimax_endpoint_profile", "minimax")).strip().lower()
-        endpoint = str(values.get("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text")).strip()
+        endpoint_profile = str(values.get(
+            "minimax_endpoint_profile", "stt-hub" if raw_provider == "stt-hub" else "minimax"
+        )).strip().lower()
+        default_endpoint = (
+            "http://localhost:8188/v1/speech_to_text"
+            if endpoint_profile == "stt-hub"
+            else "https://api.minimaxi.com/v1/speech_to_text"
+        )
+        endpoint = str(values.get("minimax_endpoint", default_endpoint)).strip()
         validate_minimax_endpoint(endpoint, endpoint_profile)
         # Before provider-specific settings existed, the ``minimax_*`` keys
         # represented whichever remote profile was active.  Keep those
@@ -382,13 +408,14 @@ def load_optional(path: str | Path) -> tuple[Config | None, str | None]:
 def write_example(path: str | Path) -> Path:
     target = expand_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    source_default = Path.home() / "Music" / "PlugScribe-inbox"
     example = {
         "config_version": 2,
-        "source_dir": str(expand_path("~/Music/PlugScribe-inbox")),
-        "sources": [str(expand_path("~/Music/PlugScribe-inbox"))],
-        "output_dir": str(expand_path("~/Documents/PlugScribe")),
-        "app_data_dir": str(expand_path("~/Library/Application Support/PlugScribe")),
-        "model_path": str(expand_path("~/Models/ggml-base.bin")),
+        "source_dir": str(expand_path(source_default)),
+        "sources": [str(expand_path(source_default))],
+        "output_dir": str(expand_path(platform_support.default_library_dir())),
+        "app_data_dir": str(expand_path(platform_support.default_app_data_dir())),
+        "model_path": str(expand_path(platform_support.default_model_path())),
         "language": "zh",
         "whisper_cli": "whisper-cli",
         "ffmpeg": "ffmpeg",
@@ -396,7 +423,7 @@ def write_example(path: str | Path) -> Path:
         "stable_window_seconds": 5,
         "retry_backoff_seconds": 5,
         "threads": 4,
-        "transcription_provider": "local",
+        "transcription_provider": "minimax" if platform_support.is_windows() else "local",
         "minimax_api_key_file": "",
         "stt_hub_api_key_file": "",
         "minimax_model": "asr-1.0",

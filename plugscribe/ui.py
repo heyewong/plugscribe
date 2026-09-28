@@ -633,7 +633,7 @@ def make_handler(service: Any):
                 return
             if path in {"/", "/settings"}:
                 built_index = STATIC_DIR / "index.html"
-                if service.configured and built_index.is_file():
+                if built_index.is_file():
                     template = built_index.read_text(encoding="utf-8")
                 else:
                     template = PAGE if service.configured else SETUP_PAGE
@@ -741,6 +741,9 @@ def make_handler(service: Any):
                 elif path == "/api/settings/minimax-credentials":
                     result = service.save_minimax_credentials(values)
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
+                elif path == "/api/settings/stt-hub-credentials":
+                    result = service.save_stt_hub_credentials(values)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/settings/minimax-credentials/check":
                     self._json(service.check_minimax_credentials(values))
                 elif path == "/api/local-runtime/install":
@@ -787,9 +790,17 @@ def make_handler(service: Any):
     return Handler
 
 
-def create_server(service: Any, *, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+def create_server(service: Any, *, host: str = "127.0.0.1", port: int = 8765,
+                  token: str | None = None) -> ThreadingHTTPServer:
+    """Create the loopback API server.
+
+    Native shells provide the token out-of-band so a second process cannot
+    accidentally create a server with a different write credential.
+    """
     server = ThreadingHTTPServer((host, port), make_handler(service))
-    server.plugscribe_token = secrets.token_urlsafe(24)
+    if token is not None and (not isinstance(token, str) or len(token) < 24):
+        raise ValueError("显式 PlugScribe 令牌必须至少 24 个字符")
+    server.plugscribe_token = token or secrets.token_urlsafe(24)
     return server
 
 

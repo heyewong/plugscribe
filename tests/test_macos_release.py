@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,38 @@ class MacOSReleaseTests(unittest.TestCase):
             path.write_bytes(b"plugscribe-release")
             expected = hashlib.sha256(path.read_bytes()).hexdigest()
             self.assertEqual(RELEASE.sha256_file(path), expected)
+
+    def test_woodpecker_macos_pipeline_is_private_and_fail_closed(self):
+        root = Path(__file__).parents[1]
+        workflow = (root / ".woodpecker/macos.yml").read_text(encoding="utf-8")
+        script = (root / "packaging/macos/ci.sh").read_text(encoding="utf-8")
+        preparation = (root / "packaging/macos/prepare_dependencies.py").read_text(encoding="utf-8")
+        manifest = json.loads((root / "packaging/macos/dependency_manifest.json").read_text(encoding="utf-8"))
+
+        self.assertIn("platform: darwin/arm64", workflow)
+        self.assertIn("plugin-git", workflow)
+        self.assertIn("partial: false", workflow)
+        self.assertIn("tags: true", workflow)
+        self.assertIn("lfs: false", workflow)
+        self.assertIn("packaging/macos/ci.sh", workflow)
+        self.assertNotIn("gitea_token", workflow.lower())
+        self.assertNotIn("upload", workflow.lower())
+        self.assertIn("set -euo pipefail", script)
+        self.assertIn("CI_COMMIT_SHA", script)
+        self.assertIn("CI_PIPELINE_NUMBER", script)
+        self.assertIn("npm --prefix frontend run lint", script)
+        self.assertIn("unittest discover", script)
+        self.assertIn("audit_release.py", script)
+        self.assertIn("publishing is disabled", script)
+        self.assertIn("RELEASE-CANDIDATE.json", script)
+        self.assertIn("plugscribe-ci-artifacts/macos", script)
+        self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
+        self.assertIn("SHA256 mismatch", preparation)
+        self.assertEqual(
+            set(manifest["files"]),
+            {"ffmpeg", "ffprobe", "whisper-cli", "LICENSES.txt", "RUNTIME_NOTICE.txt"},
+        )
+        self.assertTrue(all(len(value) == 64 for value in manifest["files"].values()))
 
 
 if __name__ == "__main__":

@@ -29,6 +29,10 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
   const settingsActive = location.pathname.startsWith("/settings")
 
   useEffect(() => {
+    if (!snapshot.configured && !settingsActive) navigate("/settings", { replace: true })
+  }, [navigate, settingsActive, snapshot.configured])
+
+  useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key === "," && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()

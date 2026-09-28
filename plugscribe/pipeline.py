@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from .config import Config
 from .db import Database
-from .device import device_info
+from .device import device_info, volume_root_for
 from .export import Exporter
 from .transcription import build_transcriber
 from .credentials import CredentialStore
@@ -24,6 +24,8 @@ from .util import (
     short_error,
     source_metadata,
 )
+from . import platform_support
+from .windows_volumes import removable_drive_roots
 
 
 class Pipeline:
@@ -53,6 +55,21 @@ class Pipeline:
         self.title_service = title_service
         self.clock = clock
         self.interruption_event = interruption_event
+
+    def scan_roots(self) -> tuple[Path, ...]:
+        """Configured roots plus safe removable-recorder roots on Windows."""
+        roots = list(self.config.source_dirs)
+        if platform_support.is_windows():
+            roots.extend(removable_drive_roots())
+        result: list[Path] = []
+        seen: set[str] = set()
+        for root in roots:
+            path = Path(root)
+            key = str(path).casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(path)
+        return tuple(result)
 
     def _is_stable(self, path: Path) -> bool:
         size, mtime_ns = metadata_signature(path)
@@ -125,8 +142,7 @@ class Pipeline:
         """
         root = root.resolve()
         now = now_iso()
-        parts = root.parts
-        volume_root = Path(*parts[:3]) if len(parts) >= 3 and parts[1] == "Volumes" else root
+        volume_root = volume_root_for(root)
         stable_key = f"filesystem-volume:{volume_root}"
         identity = device_info(root)
         device_id = "device-" + hashlib.sha256(stable_key.encode()).hexdigest()[:24]
@@ -415,7 +431,7 @@ class Pipeline:
         process: bool = True,
         source_root: Path | None = None,
     ) -> dict[str, Any]:
-        roots = (source_root.resolve(),) if source_root is not None else self.config.source_dirs
+        roots = (source_root.resolve(),) if source_root is not None else self.scan_roots()
         if only_file is not None:
             path = only_file.resolve()
             matching = [root for root in roots if path == root.resolve() or root.resolve() in path.parents]

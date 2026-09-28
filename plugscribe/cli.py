@@ -56,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     app.add_argument("--port", default=8765, type=int)
     app.add_argument("--open", action="store_true", help="启动后尝试打开浏览器")
 
+    windows_backend = subparsers.add_parser("windows-backend", help=argparse.SUPPRESS)
+    windows_backend.add_argument("--config", required=True, type=Path)
+    windows_backend.add_argument("--host", default="127.0.0.1")
+    windows_backend.add_argument("--port", default=0, type=int)
+    windows_backend.add_argument("--auth-token", required=True)
+
     benchmark = subparsers.add_parser("benchmark", help="用 TXT/SRT 基准分析转录文字与分段")
     benchmark.add_argument("--audio", required=True, type=Path)
     benchmark.add_argument("--hypothesis", required=True, type=Path, help="PlugScribe transcript.json")
@@ -85,6 +91,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"错误：{error}", file=sys.stderr)
             return 1
         return 0
+    if args.command == "windows-backend":
+        from .windows_backend import main as windows_backend_main
+        return windows_backend_main([
+            "--config", str(args.config), "--host", args.host,
+            "--port", str(args.port), "--auth-token", args.auth_token,
+        ])
     if args.command == "benchmark":
         try:
             report = run_benchmark(args.audio, args.hypothesis, args.reference_txt, args.reference_srt)

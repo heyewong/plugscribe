@@ -4,7 +4,7 @@
 
 PlugScribe 是一个面向普通录音设备的 AI 后处理工具。
 
-当前以 macOS 自用发行版为基线，下一阶段面向受邀用户内测；SwiftUI 改写暂停，Windows 和 NAS 上的 PlugScribe Hub 保留为后续方向。当前文档见 [`docs/product/README.md`](docs/product/README.md)，M1–M5 研发记录已归档。
+当前以 macOS beta.2 为基线推进 Windows beta.3。Windows 首版只提供 MiniMax 与私有 STT Hub 两种远程转录服务，不实现或打包本地 Whisper/CUDA；SwiftUI 改写继续暂停，NAS 上的 PlugScribe Hub 保留为远期方向。当前文档见 [`docs/product/README.md`](docs/product/README.md)，M1–M5 研发记录已归档。
 
 它不要求用户购买新的 AI 录音笔，也不修改原有硬件。只要录音笔能够通过 USB、手机 OTG、蓝牙、Wi-Fi 或文件导出提供录音文件，PlugScribe 就负责把后面的流程自动完成：可靠导入、去重、转录、整理和输出，并证明哪些录音已经安全进入本地录音库。
 

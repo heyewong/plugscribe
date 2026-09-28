@@ -11,6 +11,12 @@ from .util import atomic_write_bytes
 
 
 LABEL = "com.plugscribe.app"
+WINDOWS_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def _windows_shell_exe() -> str | None:
+    value = os.environ.get("PLUGSCRIBE_DESKTOP_EXE", "").strip()
+    return value or None
 
 
 def plist_path() -> Path:
@@ -28,6 +34,14 @@ def _own_plist(path: Path) -> bool:
 
 
 def enabled() -> bool:
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_RUN_KEY) as key:
+                winreg.QueryValueEx(key, "PlugScribe")
+                return True
+        except (OSError, ImportError):
+            return False
     return _own_plist(plist_path())
 
 
@@ -47,6 +61,27 @@ def shutil_which(value: str) -> str | None:
 
 
 def set_enabled(value: bool, *, config_path: Path, app_data_dir: Path | None = None) -> dict[str, Any]:
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                if not value:
+                    try:
+                        winreg.DeleteValue(key, "PlugScribe")
+                    except FileNotFoundError:
+                        pass
+                else:
+                    exe = _windows_shell_exe()
+                    if not exe:
+                        return {"accepted": False, "enabled": False, "action_id": None, "task_id": None,
+                                "message": "无法启用登录时启动：未配置桌面 Shell", "error": "请设置 PLUGSCRIBE_DESKTOP_EXE"}
+                    command = f'"{exe}" --config "{config_path.resolve()}"'
+                    winreg.SetValueEx(key, "PlugScribe", 0, winreg.REG_SZ, command)
+            return {"accepted": True, "enabled": value, "action_id": None, "task_id": None,
+                    "message": "已开启登录时启动" if value else "已关闭登录时启动", "error": None}
+        except (OSError, ImportError) as error:
+            return {"accepted": False, "enabled": enabled(), "action_id": None, "task_id": None,
+                    "message": "登录时启动设置失败", "error": str(error)}
     target = plist_path()
     if value:
         target.parent.mkdir(parents=True, exist_ok=True)

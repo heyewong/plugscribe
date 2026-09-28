@@ -451,18 +451,21 @@ class MiniMaxTranscriber:
         # Official MiniMax credentials are kept in PlugScribe's Keychain. The
         # file path remains a compatibility boundary for private stt-hub and
         # older installations; it is never copied into the Keychain.
-        if self.endpoint_profile == "minimax" and self.credential_store is not None:
+        if self.credential_store is not None and self.endpoint_profile in {"minimax", "stt-hub"}:
+            credential_name = "minimax" if self.endpoint_profile == "minimax" else "stt-hub"
             try:
-                key = self.credential_store.get("minimax")
+                key = self.credential_store.get(credential_name)
             except (OSError, PermissionError, ValueError) as error:
-                raise TranscriptionError("无法读取 PlugScribe 的 MiniMax 凭据，请在设置中重新保存") from error
+                label = "MiniMax 凭据" if self.endpoint_profile == "minimax" else "stt-hub 凭据"
+                raise TranscriptionError(f"无法读取 PlugScribe 的 {label}，请在设置中重新保存") from error
             if key:
                 return key.strip()
             # Controlled compatibility for beta.1 configs: do not delete or
             # migrate the old file implicitly; use it until the user saves a
             # Keychain value through Settings.
             if self.api_key_file is None:
-                raise TranscriptionError("尚未配置 MiniMax API Key，请在设置中输入并保存")
+                label = "MiniMax API Key" if self.endpoint_profile == "minimax" else "stt-hub Token"
+                raise TranscriptionError(f"尚未配置 {label}，请在设置中输入并保存")
         if self.api_key_file is None:
             raise TranscriptionError("未配置访问令牌，请在设置中完成配置")
         try:

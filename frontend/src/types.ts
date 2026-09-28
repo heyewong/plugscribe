@@ -96,7 +96,18 @@ export interface Snapshot {
     supports_speakers?: boolean
   }
   output_dir?: string
-  runtime?: { dashboard_healthy?: boolean; worker_status?: string }
+  runtime?: {
+    dashboard_healthy?: boolean
+    worker_status?: string
+    platform?: {
+      name?: string
+      windows?: boolean
+      macos?: boolean
+      supports_local_transcription?: boolean
+      provider_ids?: string[]
+      default_provider?: string
+    }
+  }
   scan?: { last_at?: string | null; last_message?: string | null }
   batch?: BatchState | null
   current_task?: Recording | null

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "files": {
+    "ffmpeg": "bc2ee064cbdf5ad3817ec63532083da0f8cfdc0d12e244224dac517bfaa2f665",
+    "ffprobe": "2bb8e3bc466a5a688c566c144be9fbd9f8858832614a726c08e88a9e259e5769",
+    "whisper-cli": "3e263bfb9aecca336e18da7b916eee68ac2dfe146687f154e3f914c26541ad0c",
+    "LICENSES.txt": "c474703612b0ea6b338366068d8934f497be72f0abbd5dcd187ad0cbec632b39",
+    "RUNTIME_NOTICE.txt": "6c02d7daaaeeee38ae41a99e706022eb0c47b9fb427dd413004af1d47bd10efe"
+  }
+}

@@ -119,7 +119,14 @@ def run_preflight(values: dict[str, Any], config_path: Path, *, credential_store
     ))
 
     if config.transcription_provider == "minimax":
-        ffprobe_executable = shutil.which("ffprobe")
+        ffprobe_executable = None
+        ffmpeg_path = _executable(config.ffmpeg)
+        if ffmpeg_path:
+            sibling = ffmpeg_path.with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+            if sibling.is_file() and os.access(sibling, os.X_OK):
+                ffprobe_executable = str(sibling.resolve())
+        if not ffprobe_executable:
+            ffprobe_executable = shutil.which("ffprobe")
         items.append(Check(
             "ffprobe", "音频时长检测", "ok" if ffprobe_executable else "error",
             f"已找到 ffprobe：{ffprobe_executable}" if ffprobe_executable else "找不到 ffprobe，无法计算长录音切片窗口",
@@ -136,17 +143,20 @@ def run_preflight(values: dict[str, Any], config_path: Path, *, credential_store
     else:
         is_stt_hub = config.minimax_endpoint_profile == "stt-hub"
         key_file = config.stt_hub_api_key_file if is_stt_hub else config.minimax_api_key_file
-        key_ok = bool(key_file and key_file.is_file() and os.access(key_file, os.R_OK) and key_file.stat().st_size > 0)
-        if not is_stt_hub and credential_store is not None:
+        stored_key = False
+        if credential_store is not None:
             try:
-                key_ok = bool(credential_store.get("minimax")) or key_ok
+                stored_key = bool(credential_store.get("stt-hub" if is_stt_hub else "minimax"))
             except (OSError, PermissionError, ValueError):
                 pass
+        key_ok = stored_key
+        if not key_ok:
+            key_ok = bool(key_file and key_file.is_file() and os.access(key_file, os.R_OK) and key_file.stat().st_size > 0)
         key_label = "stt-hub Token" if is_stt_hub else "MiniMax API Key"
         items.append(Check(
             "stt_hub_api_key" if is_stt_hub else "minimax_api_key", key_label, "ok" if key_ok else "error",
-            f"{key_label} 已安全配置" if (not is_stt_hub and credential_store is not None and not key_file) else (f"{key_label} 文件可读取且未写入配置" if key_ok else f"{key_label} 文件不存在、为空或不可读"),
-            f"请在设置中输入并保存 {key_label}" if not key_ok and not is_stt_hub else (f"请选择保存 {key_label} 的本地文件；密钥不会写入 config.json" if not key_ok else ""),
+            f"{key_label} 已安全配置" if stored_key else (f"{key_label} 文件可读取且未写入配置" if key_ok else f"{key_label} 文件不存在、为空或不可读"),
+            f"请在设置中输入并保存 {key_label}" if not key_ok else "",
         ))
         model_label = "stt-hub 模型" if is_stt_hub else "MiniMax 模型"
         items.append(Check("minimax_model", model_label, "ok", f"使用 {config.minimax_model}"))

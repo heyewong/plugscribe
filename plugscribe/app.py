@@ -39,6 +39,23 @@ class MacNotifier:
         )
 
 
+class WindowsNotifier:
+    """Notifications are optional on Windows; keep backend side-effect free."""
+    def __call__(self, title: str, body: str, action_url: str | None = None) -> None:
+        return None
+
+
+def default_notifier():
+    return WindowsNotifier() if os.name == "nt" else MacNotifier()
+
+
+def default_opener(path: Path) -> None:
+    if os.name == "nt":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open", str(path)])
+
+
 class AppService:
     """The single application boundary shared by the worker and local UI."""
 
@@ -55,12 +72,12 @@ class AppService:
     ):
         self.config_path = expand_path(config_path)
         self._pipeline_factory = pipeline_factory
-        self._notifier = notifier or MacNotifier()
-        self._opener = opener or (lambda path: subprocess.Popen(["open", str(path)]))
+        self._notifier = notifier or default_notifier()
+        self._opener = opener or default_opener
         self._clock = clock
         if credential_store is None:
-            from .credentials import KeychainCredentialStore, development_credential_store
-            credential_store = development_credential_store() or KeychainCredentialStore()
+            from .credentials import default_credential_store, development_credential_store
+            credential_store = development_credential_store() or default_credential_store()
         self._credential_store = credential_store
         if self._pipeline_factory is None:
             self._pipeline_factory = lambda config: Pipeline(config, credential_store=self._credential_store)
@@ -211,21 +228,26 @@ class AppService:
     def request_exit(self, *, confirm: bool = False) -> dict[str, Any]:
         """Request a local, explicit application shutdown.
 
-        A running worker is never interrupted silently.  The HTTP layer asks
-        for confirmation first, then polls ``stop`` in a background thread so
-        the current request can return without holding the server thread while
-        a transcription subprocess finishes releasing its files.
+        The worker normally stays alive while PlugScribe is idle, so its thread
+        is not evidence that work would be interrupted.  Confirmation is only
+        required while a recording is actually being imported, transcribed, or
+        exported.
         """
         with self._lock:
-            thread = self._worker_thread
             status = self._worker_status
-        running = bool(thread and thread.is_alive()) or status in {"starting", "running", "stopping"}
-        if running and not confirm:
+        database = self.database
+        active_task = None
+        if database:
+            for task in database.list_tasks(limit=200):
+                if task["status"] == "running" or task["stage"] in {"importing", "transcribing", "exporting"}:
+                    active_task = task
+                    break
+        if active_task is not None and not confirm:
             return {
                 "accepted": False,
                 "requires_confirmation": True,
                 "worker_status": status,
-                "message": "后台仍在处理录音；确认后才会退出",
+                "message": "正在处理录音；确认后才会停止并退出",
                 "error": "需要确认中断当前处理",
             }
         # Do not wait in the request thread.  The server handler will keep
@@ -306,15 +328,27 @@ class AppService:
             "minimax_api_key_file": "选择 MiniMax API Key 文件",
             "stt_hub_api_key_file": "选择 stt-hub Token 文件",
         }[kind]
-        script_prompt = prompt.replace('"', '\\"')
-        chooser = "choose file" if is_file else "choose folder"
-        try:
-            result = subprocess.run(
-                ["osascript", "-e", f'POSIX path of ({chooser} with prompt "{script_prompt}")'],
-                capture_output=True, text=True, check=False,
-            )
-        except OSError as error:
-            return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
+        if os.name == "nt":
+            # PowerShell's WinForms picker is native and works without a browser.
+            ps = ("Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; "
+                  if is_file else "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; ")
+            selected_property = "FileName" if is_file else "SelectedPath"
+            prompt_property = "Title" if is_file else "Description"
+            ps += f'$d.{prompt_property}="{prompt.replace(chr(34), chr(39))}"; if($d.ShowDialog() -eq "OK"){{ $d.{selected_property} }}'
+            try:
+                result = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, check=False)
+            except OSError as error:
+                return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
+        else:
+            script_prompt = prompt.replace('"', '\\"')
+            chooser = "choose file" if is_file else "choose folder"
+            try:
+                result = subprocess.run(
+                    ["osascript", "-e", f'POSIX path of ({chooser} with prompt "{script_prompt}")'],
+                    capture_output=True, text=True, check=False,
+                )
+            except OSError as error:
+                return {"accepted": False, "action_id": None, "task_id": None, "message": "无法打开目录选择器", "error": short_error(error)}
         if result.returncode != 0 or not result.stdout.strip():
             return {"accepted": False, "action_id": None, "task_id": None, "message": f"已取消选择{'文件' if is_file else '目录'}", "error": f"未选择{'文件' if is_file else '目录'}"}
         selected = str(Path(result.stdout.strip()).expanduser().resolve())
@@ -461,7 +495,30 @@ class AppService:
         """Return only UI settings; credentials remain write-only."""
         config = self.config
         if config is None:
-            return {"configured": False, "title_credentials_configured": False}
+            from . import platform_support
+            try:
+                minimax_configured = bool(self._credential_store.get("minimax"))
+                stt_hub_configured = bool(self._credential_store.get("stt-hub"))
+            except (OSError, PermissionError, ValueError):
+                minimax_configured = stt_hub_configured = False
+            source_dir = platform_support.default_source_dir()
+            return {
+                "configured": False,
+                "source_dir": str(source_dir),
+                "sources": [str(source_dir)],
+                "output_dir": str(platform_support.default_library_dir()),
+                "model_path": str(platform_support.default_model_path()),
+                "language": "zh",
+                "transcription_provider": platform_support.default_provider(),
+                "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
+                "minimax_endpoint_profile": "minimax",
+                "minimax_model": "asr-1.0",
+                "minimax_api_key_configured": minimax_configured,
+                "minimax_credential_source": "keychain" if minimax_configured else "none",
+                "stt_hub_api_key_configured": stt_hub_configured,
+                "title_credentials_configured": self._title_credentials_configured,
+                "login_start": login_start_enabled(),
+            }
         values = config.to_dict()
         allowed = {
             "source_dir", "sources", "output_dir", "model_path", "language",
@@ -488,7 +545,11 @@ class AppService:
             result["minimax_api_key_configured"] = config.minimax_api_key_file.is_file()
             if result["minimax_api_key_configured"]:
                 result["minimax_credential_source"] = "legacy-file"
-        result["stt_hub_api_key_configured"] = bool(config.stt_hub_api_key_file and config.stt_hub_api_key_file.is_file())
+        try:
+            stt_hub_configured = bool(self._credential_store.get("stt-hub"))
+        except (OSError, PermissionError, ValueError):
+            stt_hub_configured = False
+        result["stt_hub_api_key_configured"] = stt_hub_configured or bool(config.stt_hub_api_key_file and config.stt_hub_api_key_file.is_file())
         result["title_credentials_configured"] = self._title_credentials_configured
         return result
 
@@ -513,6 +574,24 @@ class AppService:
             raise ValueError("MiniMax API Key 不能为空")
         self._credential_store.set("minimax", api_key.strip())
         return {"accepted": True, "configured": True, "message": "MiniMax API Key 已安全保存", "error": None}
+
+    def save_stt_hub_credentials(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Save or clear the private stt-hub token without touching its file."""
+        if values.get("action", "set") == "clear":
+            self._credential_store.delete("stt-hub")
+            config = self.config
+            if config is not None and config.stt_hub_api_key_file is not None:
+                settings = config.to_dict()
+                settings["stt_hub_api_key_file"] = ""
+                replacement = Config.from_dict(settings, base_dir=self.config_path.parent)
+                atomic_write_json(self.config_path, replacement.to_dict())
+                self._activate(replacement)
+            return {"accepted": True, "configured": False, "message": "stt-hub Token 已清除", "error": None}
+        token = values.get("api_key", values.get("token"))
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError("stt-hub Token 不能为空")
+        self._credential_store.set("stt-hub", token.strip())
+        return {"accepted": True, "configured": True, "message": "stt-hub Token 已安全保存", "error": None}
 
     def check_minimax_credentials(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
         """Run a tiny synthetic ASR probe, never reading a user's recording."""
@@ -592,6 +671,15 @@ class AppService:
             return {"available": False, "configured": True, "message": "无法连接 MiniMax 服务"}
 
     def local_runtime_status(self) -> dict[str, Any]:
+        from . import platform_support
+        if not platform_support.supports_local_transcription():
+            return {
+                "configured": self.config is not None,
+                "supported": False,
+                "model_ready": False,
+                "bundled_tools_ready": False,
+                "required_bytes": 0,
+            }
         config = self.config
         from .local_runtime import status
         # In a bundled .app Python runs from Contents/Resources/app while the
@@ -607,6 +695,9 @@ class AppService:
                 "required_bytes": value.required_bytes}
 
     def install_local_model(self, requested_path: str | None = None) -> dict[str, Any]:
+        from . import platform_support
+        if not platform_support.supports_local_transcription():
+            raise ValueError("Windows 版不提供本机转录")
         config = self.config
         from .local_runtime import install_model, status
         model_path = config.model_path if config is not None else expand_path("~/Models/ggml-base.bin")
@@ -626,6 +717,7 @@ class AppService:
                 "bundled_tools_ready": value.bundled_tools_ready, "required_bytes": value.required_bytes}
 
     def runtime(self) -> dict[str, Any]:
+        from . import platform_support
         database = self.database
         config = self.config
         latest = dict(database.latest_batch()) if database and database.latest_batch() else None
@@ -642,6 +734,7 @@ class AppService:
         worker["active_task"] = active_task
         return {
             "configured": self.configured,
+            "platform": platform_support.platform_info(),
             "worker": worker,
             "devices": self.devices(),
             "batch": ({**latest, **security} if latest and security else latest),
@@ -651,8 +744,12 @@ class AppService:
             },
             "output_dir": str(config.output_dir) if config else None,
             "transcription": {
-                "provider": config.transcription_provider if config else "local",
-                "label": ("本机 Whisper" if not config or config.transcription_provider == "local" else ("私有 stt-hub（WhisperX）" if config.minimax_endpoint_profile == "stt-hub" else "MiniMax 官方 API")),
+                "provider": config.transcription_provider if config else platform_support.default_provider(),
+                "label": (
+                    "本机 Whisper"
+                    if config and config.transcription_provider == "local"
+                    else ("STT Hub" if config and config.minimax_endpoint_profile == "stt-hub" else "MiniMax")
+                ),
                 "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
                 "supports_speakers": bool(config and config.transcription_provider == "minimax"),
             },
@@ -729,7 +826,7 @@ class AppService:
         database = pipeline.db
         aggregate: dict[str, Any] = {"source_available": False, "files_seen": 0, "actions": [], "batches": []}
         imported_task_ids: list[str] = []
-        for root in pipeline.config.source_dirs:
+        for root in pipeline.scan_roots():
             batch_id = uuid.uuid4().hex
             started_at = now_iso()
             database.create_batch(batch_id, started_at)
@@ -780,7 +877,8 @@ class AppService:
         pipeline = self._pipeline
         if pipeline is None:
             return {"source_available": False, "files_seen": 0, "actions": [], "message": "请先完成设置"}
-        if len(pipeline.config.source_dirs) > 1:
+        scan_roots = pipeline.scan_roots()
+        if len(scan_roots) > 1:
             return self._run_multi_source_scan(pipeline)
         database = pipeline.db
         batch_id = uuid.uuid4().hex
@@ -800,7 +898,8 @@ class AppService:
         imported = sum(1 for action in actions if action.get("action") in {"processed", "retried"})
         import_failed = sum(1 for action in actions if action.get("action") == "failed")
         finished_at = now_iso()
-        source_row = database.source_by_root(str(pipeline.config.source_dir.resolve()))
+        source_root = scan_roots[0] if scan_roots else pipeline.config.source_dir
+        source_row = database.source_by_root(str(source_root.resolve()))
         database.finish_batch(
             batch_id,
             source_id=str(source_row["id"]) if source_row else None,
@@ -1004,13 +1103,14 @@ class AppService:
         self._set_worker_status("stopped")
 
 
-def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = False) -> None:
+def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 8765,
+            open_browser: bool = False, auth_token: str | None = None) -> None:
     from .ui import create_server
     import webbrowser
     import signal
 
     service = AppService(config_path)
-    server = create_server(service, host=host, port=port)
+    server = create_server(service, host=host, port=port, token=auth_token)
     service.set_dashboard_url(f"http://{host}:{server.server_port}/")
     service.start()
     url = f"http://{host}:{server.server_port}/"

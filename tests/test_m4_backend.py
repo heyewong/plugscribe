@@ -226,6 +226,26 @@ class M4BackendTests(unittest.TestCase):
         self.assertTrue(service.save_minimax_credentials({"action": "clear"})["accepted"])
         self.assertIsNone(store.get("minimax"))
 
+    def test_stt_hub_credentials_use_store_and_clear_legacy_reference(self):
+        root = Path(self.tmp.name)
+        source = root / "source"; source.mkdir()
+        key_file = root / "hub-token"; key_file.write_text("legacy-token", encoding="utf-8")
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
+                        model_path=root / "model.bin", stt_hub_api_key_file=key_file,
+                        minimax_endpoint_profile="stt-hub",
+                        minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text")
+        store = MemoryCredentialStore()
+        service = AppService(root / "config.json", initial_config=config, credential_store=store,
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()))
+        self.assertTrue(service.public_settings()["stt_hub_api_key_configured"])
+        self.assertTrue(service.save_stt_hub_credentials({"token": "store-token"})["configured"])
+        self.assertTrue(service.public_settings()["stt_hub_api_key_configured"])
+        self.assertTrue(service.save_stt_hub_credentials({"action": "clear"})["accepted"])
+        self.assertIsNone(store.get("stt-hub"))
+        self.assertTrue(key_file.exists())
+        self.assertIsNone(service.config.stt_hub_api_key_file)
+        self.assertFalse(service.public_settings()["stt_hub_api_key_configured"])
+
     def test_minimax_public_settings_report_non_secret_credential_source(self):
         root = Path(self.tmp.name)
         source = root / "source"
@@ -327,7 +347,7 @@ class M4BackendTests(unittest.TestCase):
         self.assertTrue(legacy.is_file())
         self.assertIsNone(service.config.minimax_api_key_file)
 
-    def test_exit_requires_confirmation_while_worker_is_alive(self):
+    def test_exit_idle_worker_is_accepted_without_confirmation(self):
         root = Path(self.tmp.name)
         source = root / "source"
         source.mkdir()
@@ -340,14 +360,36 @@ class M4BackendTests(unittest.TestCase):
             def is_alive(self):
                 return True
 
+            def join(self, timeout=None):
+                return None
+
         service._worker_thread = LiveThread()
         service._worker_status = "running"
+        result = service.request_exit()
+        self.assertTrue(result["accepted"])
+        self.assertFalse(result["requires_confirmation"])
+        service._worker_thread = None
+        service._worker_status = "stopped"
+
+    def test_exit_requires_confirmation_during_active_transcription(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data", model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config,
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()),
+                             credential_store=MemoryCredentialStore())
+        service.database.create_task({
+            "id": "active-task", "content_hash": "active-hash", "original_filename": "recording.mp3",
+            "source_path": str(source / "recording.mp3"), "source_size": 1, "source_mtime_ns": 1,
+            "source_mtime": self.now, "discovered_at": self.now, "imported_at": self.now,
+            "imported_path": str(root / "copy.mp3"), "stage": "transcribing", "status": "running",
+            "created_at": self.now, "updated_at": self.now,
+        })
         rejected = service.request_exit()
         self.assertFalse(rejected["accepted"])
         self.assertTrue(rejected["requires_confirmation"])
-        self.assertEqual(service.worker_status, "running")
-        service._worker_thread = None
-        service._worker_status = "stopped"
+        self.assertEqual(service.worker_status, "stopped")
 
     def test_exit_without_worker_is_idempotently_accepted(self):
         root = Path(self.tmp.name)

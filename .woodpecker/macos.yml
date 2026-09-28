@@ -1,0 +1,24 @@
+when:
+  - event: [push, manual, tag]
+
+labels:
+  platform: darwin/arm64
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    settings:
+      partial: false
+      tags: true
+      lfs: false
+
+steps:
+  macos-test-and-package:
+    image: bash
+    commands:
+      - bash packaging/macos/ci.sh
+    environment:
+      UV_LINK_MODE: copy
+      HTTP_PROXY: http://127.0.0.1:7897
+      HTTPS_PROXY: http://127.0.0.1:7897
+      NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16

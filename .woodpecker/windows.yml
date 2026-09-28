@@ -1,0 +1,33 @@
+when:
+  - event: [push, manual, tag]
+labels:
+  platform: windows/amd64
+  host: win10vm
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    settings:
+      partial: false
+      tags: true
+      lfs: false
+steps:
+  windows-test-and-package:
+    image: powershell
+    commands:
+      - '$ErrorActionPreference = "Stop"'
+      - '& powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/ci.ps1'
+      - '$Installer = Get-ChildItem build/windows-beta3/installer/PlugScribe-v*-windows-x64.exe | Select-Object -First 1'
+      - 'if (-not $Installer) { throw "candidate installer missing" }'
+      - '$Commit = $env:CI_COMMIT_SHA; $Pipeline = $env:CI_PIPELINE_NUMBER'
+      - 'if ($Commit -notmatch "^[0-9a-fA-F]{40}$") { throw "CI_COMMIT_SHA must be 40 hex characters" }'
+      - 'if ($Pipeline -notmatch "^[0-9]+$") { throw "CI_PIPELINE_NUMBER must be numeric" }'
+      - '$Hash = (Get-FileHash $Installer -Algorithm SHA256).Hash.ToLowerInvariant()'
+      - '$ArtifactDir = Join-Path $env:USERPROFILE ("plugscribe-ci-artifacts/{0}-{1}" -f $Pipeline, $Commit.ToLowerInvariant())'
+      - 'New-Item -ItemType Directory -Force $ArtifactDir | Out-Null; Copy-Item $Installer.FullName (Join-Path $ArtifactDir $Installer.Name) -Force'
+      - 'Set-Content (Join-Path $ArtifactDir ($Installer.Name + ".sha256")) ("{0}  {1}" -f $Hash, $Installer.Name) -Encoding ASCII'
+      - '$Report = @{ artifact = $Installer.Name; sha256 = $Hash; bytes = $Installer.Length; audit = "passed"; commit = $Commit; pipeline = $Pipeline; event = $env:CI_PIPELINE_EVENT; tag = $env:CI_COMMIT_TAG } | ConvertTo-Json'
+      - 'Set-Content (Join-Path $ArtifactDir "RELEASE-CANDIDATE.json") $Report -Encoding UTF8'
+      - 'Write-Host "Windows candidate staged at $ArtifactDir; publishing is disabled."'
+    environment:
+      UV_LINK_MODE: copy
+      UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple

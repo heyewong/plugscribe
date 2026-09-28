@@ -47,7 +47,7 @@ interface FormValues {
   title_credentials_configured: boolean
   minimax_api_key_file: string
   minimax_api_key: string
-  stt_hub_api_key_file: string
+  stt_hub_api_key: string
   minimax_api_key_configured: boolean
   minimax_credential_source: string
   stt_hub_api_key_configured: boolean
@@ -76,10 +76,12 @@ function settingsFrom(snapshot: Snapshot): FormValues {
   const formats = Array.isArray(value.output_formats) ? value.output_formats.filter((item): item is string => typeof item === "string") : ["markdown", "txt", "srt"]
   const sources = Array.isArray(value.sources) ? value.sources.filter((item): item is string => typeof item === "string") : []
   const sourceDir = string("source_dir", snapshot.device.source_dir || "")
-  const provider = string("transcription_provider", snapshot.model.provider || "local")
+  const supportsLocal = snapshot.runtime?.platform?.supports_local_transcription !== false
+  const provider = string("transcription_provider", snapshot.model.provider || (supportsLocal ? "local" : "minimax"))
   const endpointProfile = string("minimax_endpoint_profile", "minimax")
+  const selectedProvider = provider === "minimax" && endpointProfile === "stt-hub" ? "stt-hub" : provider
   return {
-    transcription_provider: provider === "minimax" && endpointProfile === "stt-hub" ? "stt-hub" : provider,
+    transcription_provider: !supportsLocal && selectedProvider === "local" ? "minimax" : selectedProvider,
     language: string("language", "zh"),
     source_dir: sourceDir,
     sources: sources.length ? sources : sourceDir ? [sourceDir] : [],
@@ -97,7 +99,7 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     title_credentials_configured: boolean("title_credentials_configured", false),
     minimax_api_key_file: "",
     minimax_api_key: "",
-    stt_hub_api_key_file: "",
+    stt_hub_api_key: "",
     minimax_api_key_configured: boolean("minimax_api_key_configured", false),
     minimax_credential_source: string("minimax_credential_source", "none"),
     stt_hub_api_key_configured: boolean("stt_hub_api_key_configured", false),
@@ -129,6 +131,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const previousInitial = useRef<FormValues | null>(null)
   const allowSnapshotReset = useRef(false)
   const dirty = JSON.stringify(editableSettings(form)) !== JSON.stringify(editableSettings(initial)) || Boolean(apiKey)
+  const supportsLocal = snapshot.runtime?.platform?.supports_local_transcription !== false
 
   useEffect(() => {
     const changed = previousInitial.current !== null && JSON.stringify(previousInitial.current) !== JSON.stringify(initial)
@@ -152,7 +155,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     return () => window.removeEventListener("beforeunload", beforeUnload)
   }, [dirty])
 
-  const choosePath = async (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file" | "stt_hub_api_key_file") => {
+  const choosePath = async (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file") => {
     try {
       const result = await postAction<{ path?: string }>("/api/settings/choose", { kind })
       if (result.path) set(kind, result.path)
@@ -182,9 +185,9 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       toast.error("请先填写 MiniMax API Key")
       return
     }
-    if (form.transcription_provider === "stt-hub" && !form.stt_hub_api_key_configured && !form.stt_hub_api_key_file) {
+    if (form.transcription_provider === "stt-hub" && !form.stt_hub_api_key_configured && !form.stt_hub_api_key) {
       setPane("transcription")
-      toast.error("请先选择私有服务的访问令牌文件")
+      toast.error("请先填写 STT Hub Token")
       return
     }
     if (form.title_enabled && !form.title_credentials_configured && !apiKey) {
@@ -201,14 +204,19 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       delete settings.minimax_credential_source
       delete settings.stt_hub_api_key_configured
       delete settings.minimax_api_key
+      delete settings.stt_hub_api_key
       const service = form.transcription_provider
       settings.transcription_provider = service === "local" ? "local" : "minimax"
       settings.minimax_endpoint_profile = service === "stt-hub" ? "stt-hub" : "minimax"
       if (!form.minimax_api_key_file) delete settings.minimax_api_key_file
-      if (!form.stt_hub_api_key_file) delete settings.stt_hub_api_key_file
+      delete settings.stt_hub_api_key_file
       if (form.transcription_provider === "minimax" && form.minimax_api_key) {
         await postAction("/api/settings/minimax-credentials", { api_key: form.minimax_api_key })
         set("minimax_api_key", "")
+      }
+      if (form.transcription_provider === "stt-hub" && form.stt_hub_api_key) {
+        await postAction("/api/settings/stt-hub-credentials", { api_key: form.stt_hub_api_key })
+        set("stt_hub_api_key", "")
       }
       await postAction("/api/settings/save", settings)
       if (form.login_start !== initial.login_start) await postAction("/api/settings/login-start", { enabled: form.login_start })
@@ -276,6 +284,17 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     }
   }
 
+  const clearSttHubKey = async () => {
+    try {
+      await postAction("/api/settings/stt-hub-credentials", { action: "clear" })
+      setForm((current) => ({ ...current, stt_hub_api_key: "", stt_hub_api_key_configured: false }))
+      toast.success("STT Hub Token 已清除")
+      onSaved()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "清除失败")
+    }
+  }
+
   const installLocalModel = async () => {
     setInstallingModel(true)
     try {
@@ -323,7 +342,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
             </select>
           </div>
           <main className="mx-auto w-full max-w-[680px] px-5 py-8 lg:py-10">
-            {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} onClearMiniMax={clearMiniMaxKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
+            {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} supportsLocal={supportsLocal} onClearMiniMax={clearMiniMaxKey} onClearSttHub={clearSttHubKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
             {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} />}
             {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} />}
@@ -348,22 +367,27 @@ function PathField({ value, onChange, onChoose, file = false }: { value: string;
   return <div className="flex gap-2"><Input value={value} readOnly onChange={(event) => onChange(event.target.value)} className="min-w-0 flex-1 font-mono text-xs" /><Button variant="outline" size="icon" onClick={onChoose} aria-label={file ? "选择文件" : "选择目录"}><FolderOpen /></Button></div>
 }
 
-function TranscriptionPane({ form, set, choose, onClearMiniMax, onCheckMiniMax, onChangeMiniMaxKey, minimaxChecking, onInstallModel, installingModel }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file" | "stt_hub_api_key_file") => void; onClearMiniMax: () => void; onCheckMiniMax: () => void; onChangeMiniMaxKey: (value: string) => void; minimaxChecking: boolean; onInstallModel: () => void; installingModel: boolean }) {
+function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, onClearSttHub, onCheckMiniMax, onChangeMiniMaxKey, minimaxChecking, onInstallModel, installingModel }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file") => void; supportsLocal: boolean; onClearMiniMax: () => void; onClearSttHub: () => void; onCheckMiniMax: () => void; onChangeMiniMaxKey: (value: string) => void; minimaxChecking: boolean; onInstallModel: () => void; installingModel: boolean }) {
   const remote = form.transcription_provider !== "local"
   const hub = form.transcription_provider === "stt-hub"
   return <>
     <PaneTitle title="转录" />
     <section className="rounded-xl border bg-card px-5">
       <SettingRow label="转录服务">
-        <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={form.transcription_provider} onChange={(event) => set("transcription_provider", event.target.value)}>
-          <option value="local">本机 Whisper</option><option value="minimax">MiniMax 官方 API</option><option value="stt-hub">私有 stt-hub</option>
+        <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={form.transcription_provider} onChange={(event) => {
+          const provider = event.target.value
+          set("transcription_provider", provider)
+          if (provider === "stt-hub" && form.minimax_endpoint === "https://api.minimaxi.com/v1/speech_to_text") set("minimax_endpoint", "http://localhost:8188/v1/speech_to_text")
+          if (provider === "minimax" && form.minimax_endpoint === "http://localhost:8188/v1/speech_to_text") set("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text")
+        }}>
+          {supportsLocal && <option value="local">本机 Whisper</option>}<option value="minimax">MiniMax</option><option value="stt-hub">STT Hub</option>
         </select>
       </SettingRow>
       <Separator />
       <SettingRow label="语言"><Input className="w-48" value={form.language} onChange={(event) => set("language", event.target.value)} /></SettingRow>
-      {form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">模型</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /><div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>首次下载约 142 MiB，来源和校验固定；需要网络和约 284 MiB 可用空间。</span><Button variant="outline" size="sm" disabled={installingModel} onClick={onInstallModel}>{installingModel && <Loader2 className="animate-spin" />}安装模型</Button></div></div></>}
+      {supportsLocal && form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">模型</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /><div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>首次下载约 142 MiB，来源和校验固定；需要网络和约 284 MiB 可用空间。</span><Button variant="outline" size="sm" disabled={installingModel} onClick={onInstallModel}>{installingModel && <Loader2 className="animate-spin" />}安装模型</Button></div></div></>}
       {form.transcription_provider === "minimax" && <><Separator /><MiniMaxCredential configured={form.minimax_api_key_configured} apiKey={form.minimax_api_key} onChange={onChangeMiniMaxKey} onClear={onClearMiniMax} onCheck={onCheckMiniMax} checking={minimaxChecking} /></>}
-      {hub && <><Separator /><CredentialFile label="访问令牌文件" configured={form.stt_hub_api_key_configured} selected={form.stt_hub_api_key_file} onChoose={() => choose("stt_hub_api_key_file")} /><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">服务地址</div><Input value={form.minimax_endpoint} onChange={(event) => set("minimax_endpoint", event.target.value)} /></div></>}
+      {hub && <><Separator /><SecretCredential label="STT Hub Token" configured={form.stt_hub_api_key_configured} value={form.stt_hub_api_key} onChange={(value) => set("stt_hub_api_key", value)} onClear={onClearSttHub} /><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">服务地址</div><Input value={form.minimax_endpoint} onChange={(event) => set("minimax_endpoint", event.target.value)} /></div></>}
       {remote && <><Separator /><SettingRow label="模型"><Input className="w-52" value={form.minimax_model} onChange={(event) => set("minimax_model", event.target.value)} /></SettingRow></>}
     </section>
     <section className="mt-6 rounded-xl border bg-card px-5">
@@ -394,8 +418,8 @@ function MiniMaxCredential({ configured, apiKey, onChange, onClear, onCheck, che
   </div>
 }
 
-function CredentialFile({ label, configured, selected, onChoose }: { label: string; configured: boolean; selected: string; onChoose: () => void }) {
-  return <div className="flex items-center gap-4 py-4"><div className="min-w-0 flex-1"><div className="text-sm font-medium">{label}</div><div className="mt-1 truncate text-xs text-muted-foreground">{selected || (configured ? "已配置" : "未配置")}</div></div><Button variant="outline" size="sm" onClick={onChoose}><FolderOpen />选择</Button></div>
+function SecretCredential({ label, configured, value, onChange, onClear }: { label: string; configured: boolean; value: string; onChange: (value: string) => void; onClear: () => void }) {
+  return <div className="py-4"><div className="text-sm font-medium">{label}</div><div className="mt-3 flex gap-2"><Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "已保存，输入新 Token 可更换" : "粘贴 Token"} />{configured && <Button variant="ghost" size="sm" onClick={onClear}>清除</Button>}</div></div>
 }
 
 function NumberWithUnit({ value, unit, onChange }: { value: number; unit: string; onChange: (value: number) => void }) {
