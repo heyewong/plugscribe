@@ -22,7 +22,10 @@ class FakeAPI:
 class WindowsVolumeDiscoveryTests(unittest.TestCase):
     def test_two_removable_volumes_and_fixed_drive_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
-            a, b = Path(tmp) / "A:", Path(tmp) / "B:"
+            # A colon is a drive separator on Windows and cannot be used in a
+            # temporary directory component.  The patched Path constructor
+            # maps the API's A:/ and B:/ probes to portable fixture folders.
+            a, b = Path(tmp) / "drive-a", Path(tmp) / "drive-b"
             (a / "RECORD").mkdir(parents=True); (a / "RECORD" / "x.WAV").touch()
             (b / "VOICE").mkdir(parents=True); (b / "VOICE" / "y.mp3").touch()
             mapping = {"A": DRIVE_REMOVABLE, "B": DRIVE_REMOVABLE, "C": 3}

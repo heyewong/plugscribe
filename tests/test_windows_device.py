@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
@@ -19,6 +20,7 @@ class WindowsDeviceIdentityTests(unittest.TestCase):
         source = PureWindowsPath(r"E:\PRIVATE\SONY\REC_FILE")
         self.assertEqual(volume_name(source, platform="win32", resolver=lambda root: "PX470"), "PX470")
 
+    @unittest.skipUnless(os.name != "nt", "macOS volume paths are not Windows semantics")
     def test_macos_volume_and_capability_xml(self):
         with tempfile.TemporaryDirectory() as temp:
             capability = Path(temp) / "capability_02.xml"

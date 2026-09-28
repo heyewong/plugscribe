@@ -4,6 +4,15 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 
+if [[ -n "${PLUGSCRIBE_NODE_BIN_DIR:-}" ]]; then
+  export PATH="$PLUGSCRIBE_NODE_BIN_DIR:$PATH"
+fi
+NODE_SUPPORTED=$(node -p "const [major, minor] = process.versions.node.split('.').map(Number); Number(major > 20 || (major === 20 && minor >= 19))")
+if [[ "$NODE_SUPPORTED" != "1" ]]; then
+  echo "Node.js 20.19 or newer is required" >&2
+  exit 1
+fi
+
 COMMIT=${CI_COMMIT_SHA:-}
 PIPELINE=${CI_PIPELINE_NUMBER:-}
 if [[ ! "$COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then

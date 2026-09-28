@@ -71,7 +71,10 @@ class WindowsCredentialStoreTests(unittest.TestCase):
             store.set("large", "x" * 1281)  # 2562 UTF-16LE bytes
 
     def test_default_store(self):
-        with patch.object(credentials.os, "name", "posix"):
+        # ``default_credential_store`` dispatches through the platform
+        # adapter, not ``os.name``.  Patch the actual decision point so this
+        # contract remains meaningful on a Windows CI runner too.
+        with patch.object(credentials.platform_support, "is_windows", return_value=False):
             self.assertIsInstance(credentials.default_credential_store(), credentials.KeychainCredentialStore)
 
     def test_default_windows_store_uses_factory(self):

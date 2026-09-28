@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import stat
 import tempfile
 import unittest
@@ -43,7 +44,8 @@ class MacOSConfigImportTests(unittest.TestCase):
             self.assertEqual(imported["app_data_dir"], str(root / "existing-assets"))
             self.assertEqual(imported["minimax_api_key_file"], "")
             self.assertEqual(imported["nested"]["deepseek_api_key"], "")
-            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
             self.assertFalse((root / "existing-assets").exists())
 
     def test_existing_target_is_never_overwritten_without_force(self):

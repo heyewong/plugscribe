@@ -21,7 +21,10 @@ class MacOSReleaseGateTests(unittest.TestCase):
             (app / "Contents/Resources/app/config.json").write_text("{}", encoding="utf-8")
             (app / "Contents/Resources/app/recording.wav").write_bytes(b"audio")
             matches = AUDIT.forbidden_bundle_files(app)
-            self.assertEqual(matches, ["Contents/Resources/app/config.json", "Contents/Resources/app/recording.wav"])
+            self.assertEqual(matches, [
+                str(Path("Contents") / "Resources" / "app" / "config.json"),
+                str(Path("Contents") / "Resources" / "app" / "recording.wav"),
+            ])
 
     def test_clean_bundle_has_no_forbidden_user_assets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -36,7 +39,10 @@ class MacOSReleaseGateTests(unittest.TestCase):
             source = app / "Contents/Resources/app/plugscribe"
             source.mkdir(parents=True)
             (source / "app.py").write_text("print('source')", encoding="utf-8")
-            self.assertEqual(AUDIT.application_source_files(app), ["Contents/Resources/app/plugscribe/app.py"])
+            self.assertEqual(
+                AUDIT.application_source_files(app),
+                [str(Path("Contents") / "Resources" / "app" / "plugscribe" / "app.py")],
+            )
 
 
 if __name__ == "__main__":

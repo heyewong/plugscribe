@@ -83,6 +83,8 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("packaging/windows/ci.ps1", workflow)
         ci = (root / "packaging/windows/ci.ps1").read_text()
         self.assertIn("uv venv --clear", ci)
+        self.assertIn("unittest discover -s tests -p 'test_windows*.py' -v", ci)
+        self.assertNotIn("unittest discover -v", ci)
         self.assertIn("Run-Checked", ci)
         build_text = (root / "packaging/windows/build.ps1").read_text()
         for marker in ("npm ci failed", "npm lint failed", "PyInstaller failed", "dotnet publish failed", "Inno Setup failed", "package audit failed"):

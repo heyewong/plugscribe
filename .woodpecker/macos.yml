@@ -24,3 +24,4 @@ steps:
       NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16
       PLUGSCRIBE_MACOS_BUILD_DEPS: /Users/huanghe/plugscribe-build-deps/macos-runtime
       PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
+      PLUGSCRIBE_NODE_BIN_DIR: /Users/huanghe/.local/bin

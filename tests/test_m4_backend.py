@@ -13,6 +13,7 @@ from plugscribe.app import AppService
 from plugscribe.config import Config
 from plugscribe.credentials import DevelopmentFileCredentialStore, MemoryCredentialStore
 from plugscribe.db import Database
+from plugscribe.device import volume_root_for
 from plugscribe.pipeline import Pipeline
 from plugscribe.recordings import RecordingService
 from plugscribe.titles import DeepSeekTitleGenerator, TitleResult, TitleService, normalize_title, parse_title_json
@@ -82,7 +83,10 @@ class M4BackendTests(unittest.TestCase):
         database.upsert_device({"stable_key": "filesystem-device:0", "model": "ghost"})
         service._pipeline._source_for_root(source, connected=True)
         self.assertEqual(len(service.devices()), 1)
-        self.assertEqual(service.devices()[0]["stable_key"], f"filesystem-volume:{source.resolve()}")
+        # A Windows source resolves to its drive root (C:\), while a normal
+        # POSIX fixture resolves to the fixture directory itself.  Assert the
+        # platform's volume identity rather than assuming POSIX path shape.
+        self.assertEqual(service.devices()[0]["stable_key"], f"filesystem-volume:{volume_root_for(source.resolve())}")
 
     def test_device_metadata_uses_recorder_model_not_recording_folder(self):
         root = Path(self.tmp.name)

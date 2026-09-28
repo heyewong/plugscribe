@@ -59,9 +59,18 @@ class WindowsRuntimeTests(unittest.TestCase):
     def test_ffprobe_sibling(self):
         import plugscribe.preflight as pre
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td); ff = root / "ffmpeg"; probe = root / "ffprobe"
+            # Windows distributes the pair as ffmpeg.exe/ffprobe.exe.  Patch
+            # the platform branch explicitly so this contract can run on the
+            # Linux/macOS developer machines as well.
+            root = Path(td); ff = root / "ffmpeg.exe"; probe = root / "ffprobe.exe"
             ff.write_bytes(b""); probe.write_bytes(b""); ff.chmod(0o755); probe.chmod(0o755)
-            with patch.object(pre, "_executable", return_value=ff), patch.object(pre.shutil, "which", return_value=None):
+            windows_os = types.SimpleNamespace(
+                name="nt", path=os.path, access=os.access,
+                R_OK=os.R_OK, W_OK=os.W_OK, X_OK=os.X_OK,
+            )
+            with patch.object(pre, "os", windows_os), \
+                    patch.object(pre, "_executable", return_value=ff), \
+                    patch.object(pre.shutil, "which", return_value=None):
                 values = {"ffmpeg": str(ff), "transcription_provider": "minimax", "source_dir": str(root / "src"), "output_dir": str(root / "out"), "app_data_dir": str(root / "data"), "minimax_api_key_file": str(root / "key")}
                 (root / "key").write_text("x")
                 self.assertTrue(any(i["key"] == "ffprobe" and i["status"] == "ok" for i in pre.run_preflight(values, root / "c.json")["items"]))
