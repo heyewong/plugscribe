@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import ctypes
+import json
+import re
+import subprocess
 import sys
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Callable
@@ -55,13 +58,50 @@ def _read_capability(capability_path: Path) -> tuple[str | None, str | None]:
     return model, manufacturer
 
 
+def _windows_disk_model(root: PurePath) -> str | None:
+    """Return the read-only USB disk model associated with a Windows volume."""
+    drive = PureWindowsPath(root).drive
+    if not re.fullmatch(r"[A-Za-z]:", drive or ""):
+        return None
+    script = (
+        f"$drive='{drive}';"
+        "$logical=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='$drive'\";"
+        "$partition=Get-CimAssociatedInstance -InputObject $logical -Association Win32_LogicalDiskToPartition | Select-Object -First 1;"
+        "$disk=if($partition){Get-CimAssociatedInstance -InputObject $partition -Association Win32_DiskDriveToDiskPartition | Select-Object -First 1};"
+        "if($disk){[pscustomobject]@{model=$disk.Model}|ConvertTo-Json -Compress}"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        payload = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    model = payload.get("model") if isinstance(payload, dict) else None
+    return str(model).strip() or None if model else None
+
+
+def _capability_paths(root: PurePath, *, platform: str) -> tuple[Path, ...]:
+    root_path = Path(root)
+    if platform.startswith("win"):
+        # Sony stores this metadata beside REC_FILE rather than necessarily at
+        # the volume root. These are known locations; never walk removable media.
+        return (root_path / "capability_02.xml", root_path / "PRIVATE" / "SONY" / "capability_02.xml")
+    return (root_path / "capability_02.xml",)
 def device_info(source_dir: Path, *, platform: str | None = None, resolver: Callable[[PurePath], str | None] | None = None) -> dict[str, Any]:
     platform = platform or sys.platform
     root = volume_root_for(source_dir, platform=platform)
     name = volume_name(source_dir, platform=platform, resolver=resolver)
-    capability_path = root / "capability_02.xml"
-    model, manufacturer = _read_capability(Path(capability_path))
     connected = Path(source_dir).is_dir()
+    capability_paths = _capability_paths(root, platform=platform)
+    capability_path = next((path for path in capability_paths if path.is_file()), capability_paths[0])
+    model, manufacturer = _read_capability(capability_path)
+    if platform.startswith("win") and connected and not model:
+        model = _windows_disk_model(root)
     return {
         "connected": connected,
         "status": "已连接" if connected else "等待设备",
