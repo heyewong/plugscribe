@@ -75,8 +75,7 @@ then
 fi
 
 request --request POST \
-  --header 'Content-Type: application/octet-stream' \
-  --data-binary "@$ASSET" \
+  --form "attachment=@${ASSET};type=application/x-apple-diskimage" \
   "$API_ROOT/repos/$REPOSITORY/releases/$release_id/assets?name=$asset_name" >/dev/null
 
 verified=$(request "$API_ROOT/repos/$REPOSITORY/releases/$release_id")
