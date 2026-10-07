@@ -25,3 +25,14 @@ steps:
       PLUGSCRIBE_MACOS_BUILD_DEPS: /Users/huanghe/plugscribe-build-deps/macos-runtime
       PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
       PLUGSCRIBE_NODE_BIN_DIR: /Users/huanghe/.local/bin
+  publish-macos-release:
+    image: bash
+    depends_on:
+      - macos-test-and-package
+    commands:
+      - bash packaging/macos/publish_forgejo_release.sh
+    environment:
+      FORGEJO_RELEASE_TOKEN:
+        from_secret: forgejo_release_token
+    when:
+      - event: [tag, manual]
