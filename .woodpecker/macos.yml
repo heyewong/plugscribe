@@ -17,7 +17,6 @@ steps:
     image: bash
     commands:
       - bash packaging/macos/ci.sh
-      - if [[ -n ${CI_COMMIT_TAG:-}` ]]; then PLUGSCRIBE_RELEASE_ASSET=release/PlugScribe-v0.1.0-beta.3-macos-arm64/PlugScribe-unsigned-arm64.dmg bash packaging/macos/publish_forgejo_release.sh; fi
     environment:
       UV_LINK_MODE: copy
       HTTP_PROXY: http://127.0.0.1:7897

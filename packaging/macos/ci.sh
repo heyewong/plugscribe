@@ -94,4 +94,8 @@ target = Path(os.environ["ARTIFACT_DIR"]) / "RELEASE-CANDIDATE.json"
 target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
 
-echo "macOS candidate staged at $ARTIFACT_DIR; publishing is disabled."
+if [[ -n "${CI_COMMIT_TAG:-}${PLUGSCRIBE_RELEASE_TAG:-}" ]]; then
+  PLUGSCRIBE_RELEASE_ASSET="$DMG" bash packaging/macos/publish_forgejo_release.sh
+else
+  echo "macOS candidate staged at $ARTIFACT_DIR; publishing is disabled."
+fi
