@@ -16,7 +16,7 @@ fi
 COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
-ASSET="$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg"
+ASSET=${PLUGSCRIBE_RELEASE_ASSET:-"$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg"}
 [[ -f "$ASSET" ]]
 
 API_ROOT=${FORGEJO_API_ROOT:-http://192.168.0.111:3010/api/v1}
