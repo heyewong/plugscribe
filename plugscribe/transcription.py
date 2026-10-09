@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from difflib import SequenceMatcher
 import shutil
 import subprocess
@@ -13,14 +14,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .config import Config, STT_HUB_MODEL_ALIASES, validate_minimax_endpoint
-from .chunking import (
-    SilenceDetectionUnavailable,
-    detect_silences,
-    extract_chunks,
-    plan_chunks,
-    probe_duration,
-)
+from .chunking import prepare_audio_chunks
 from .credentials import CredentialStore
+from .util import atomic_write_json, file_hash
 
 
 class TranscriptionProvider(Protocol):
@@ -305,14 +301,38 @@ def transcript_from_engine_json(
 
 
 class WhisperCppTranscriber:
-    def __init__(self, whisper_cli: str, ffmpeg: str, model_path: Path, language: str, threads: int = 4):
+    def __init__(self, whisper_cli: str, ffmpeg: str, model_path: Path, language: str, threads: int = 4,
+                 *, skip_silence: bool = True, silence_skip_threshold_db: float = -35.0,
+                 silence_skip_min_seconds: float = 5.0):
         self.whisper_cli = whisper_cli
         self.ffmpeg = ffmpeg
         self.model_path = model_path
         self.language = language
         self.threads = threads
+        self.audio_options = dict(skip_silence=skip_silence,
+                                  silence_skip_threshold_db=silence_skip_threshold_db,
+                                  silence_skip_min_seconds=silence_skip_min_seconds)
 
     def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory(prefix="plugscribe-local-chunks-") as directory:
+            try:
+                chunks, statistics = prepare_audio_chunks(audio_path, Path(directory), self.ffmpeg,
+                                                          **self.audio_options)
+            except (RuntimeError, OSError) as error:
+                raise TranscriptionError(str(error)) from error
+            segments: list[Segment] = []
+            for chunk, offset in chunks:
+                transcript = self._transcribe_chunk(chunk)
+                segments.extend(Segment(segment.start + offset, segment.end + offset,
+                                        segment.text, segment.speaker) for segment in transcript.segments)
+            segments = _merge_overlap_duplicates(segments)
+            result = Transcript("\n".join(segment.text for segment in segments).strip(), tuple(segments),
+                                self.language, "whisper.cpp", str(self.model_path)).to_dict(
+                                    task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+            result["processing"].update(statistics, chunks=len(chunks))
+            return result
+
+    def _transcribe_chunk(self, audio_path: Path) -> Transcript:
         if not self.model_path.is_file():
             raise TranscriptionError(f"转录模型不存在：{self.model_path}")
         whisper_executable = shutil.which(self.whisper_cli) if not Path(self.whisper_cli).is_file() else self.whisper_cli
@@ -393,14 +413,14 @@ class WhisperCppTranscriber:
                 language=self.language,
                 engine="whisper.cpp",
                 model=str(self.model_path),
-            ).to_dict(task_id=task_id, content_hash=content_hash, source_filename=source_filename)
+            )
 
 
 class MiniMaxTranscriber:
     """MiniMax ASR adapter with local chunking for long recordings.
 
     MiniMax's speech-to-text endpoint limits one request to 500 seconds and
-    50 MB. Chunks are re-encoded as mono 16 kHz MP3 before upload, then the
+    50 MB. Chunks are re-encoded as mono 16 kHz WAV before upload, then the
     returned timestamps are shifted back onto the original timeline.
     """
 
@@ -418,6 +438,10 @@ class MiniMaxTranscriber:
         silence_threshold_db: float = -35.0,
         silence_duration: float = 0.45,
         credential_store: CredentialStore | None = None,
+        skip_silence: bool = True,
+        silence_skip_threshold_db: float = -35.0,
+        silence_skip_min_seconds: float = 5.0,
+        cache_dir: Path | None = None,
     ):
         self.api_key_file = api_key_file
         self.credential_store = credential_store
@@ -431,6 +455,12 @@ class MiniMaxTranscriber:
         self.overlap_seconds = overlap_seconds
         self.silence_threshold_db = silence_threshold_db
         self.silence_duration = silence_duration
+        self.audio_options = dict(skip_silence=skip_silence,
+                                  silence_skip_threshold_db=silence_skip_threshold_db,
+                                  silence_skip_min_seconds=silence_skip_min_seconds)
+        self.cache_dir = cache_dir
+        self.audio_statistics: dict[str, Any] = {}
+        self.cache_generation = ""
         try:
             validate_minimax_endpoint(endpoint, endpoint_profile)
         except ValueError as error:
@@ -488,33 +518,38 @@ class MiniMaxTranscriber:
         if not executable:
             raise TranscriptionError(f"找不到 FFmpeg：{self.ffmpeg}")
         try:
-            duration = probe_duration(audio_path, self.ffmpeg)
-            silences = []
-            if self.chunking == "silence":
-                try:
-                    silences = detect_silences(
-                        audio_path,
-                        self.ffmpeg,
-                        threshold_db=self.silence_threshold_db,
-                        minimum_duration=self.silence_duration,
-                    )
-                except SilenceDetectionUnavailable:
-                    # Silence-aware boundaries are only an optimization. Some
-                    # bundled FFmpeg builds omit the silencedetect filter (and
-                    # report its configure flags instead), so fall back to
-                    # deterministic fixed windows with the configured overlap.
-                    # Duration probing and extraction errors remain fatal below.
-                    silences = []
-            plans = plan_chunks(
-                duration,
-                silences,
+            chunks, self.audio_statistics = prepare_audio_chunks(
+                audio_path, temporary, self.ffmpeg,
                 target_seconds=self.chunk_seconds,
                 overlap_seconds=self.overlap_seconds,
+                chunking=self.chunking,
+                silence_threshold_db=self.silence_threshold_db,
+                silence_duration=self.silence_duration,
+                **self.audio_options,
             )
-            paths = extract_chunks(audio_path, temporary, plans, self.ffmpeg)
-            return list(zip(paths, (chunk.start for chunk in plans)))
-        except RuntimeError as error:
+            return chunks
+        except (RuntimeError, OSError) as error:
             raise TranscriptionError(str(error)) from error
+
+    def _chunk_cache_path(self, chunk: Path, offset: float) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        identity = json.dumps({"version": 1, "audio_hash": file_hash(chunk), "offset": offset,
+                               "endpoint": self.endpoint, "profile": self.endpoint_profile,
+                               "model": self.request_model, "language": self.language,
+                               "generation": self.cache_generation}, sort_keys=True)
+        return self.cache_dir / (hashlib.sha256(identity.encode()).hexdigest() + ".json")
+
+    def _generation_path(self, task_id: str) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        return self.cache_dir / (hashlib.sha256(task_id.encode()).hexdigest() + ".generation.json")
+
+    def start_new_attempt(self, task_id: str) -> None:
+        """Explicit retranscription bypasses old chunks; later retries resume it."""
+        path = self._generation_path(task_id)
+        if path is not None:
+            atomic_write_json(path, {"generation": uuid.uuid4().hex})
 
     @staticmethod
     def _multipart(fields: dict[str, str], file_path: Path) -> tuple[bytes, str]:
@@ -597,18 +632,48 @@ class MiniMaxTranscriber:
         return payload
 
     def transcribe(self, audio_path: Path, *, task_id: str, content_hash: str, source_filename: str) -> dict[str, Any]:
-        api_key = self._api_key()
         all_segments: list[Segment] = []
+        api_key: str | None = None
+        cached_chunks = 0
+        requested_chunks = 0
+        self.audio_statistics = {}
+        self.cache_generation = ""
+        generation_path = self._generation_path(task_id)
+        if generation_path is not None and generation_path.is_file():
+            try:
+                self.cache_generation = str(json.loads(generation_path.read_text())["generation"])
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise TranscriptionError("转录缓存进度无法读取，请检查本地缓存") from error
         with tempfile.TemporaryDirectory(prefix="plugscribe-minimax-") as temporary_dir:
             chunks = self._split_audio(audio_path, Path(temporary_dir))
             for chunk, offset in chunks:
-                payload = self._request_chunk(chunk, api_key)
+                cache_path = self._chunk_cache_path(chunk, offset)
+                payload = None
+                if cache_path and cache_path.is_file():
+                    try:
+                        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                        if cached.get("payload_hash") == hashlib.sha256(
+                            json.dumps(cached["payload"], sort_keys=True).encode()).hexdigest():
+                            payload = cached["payload"]
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                        pass
+                if payload is None:
+                    api_key = api_key or self._api_key()
+                    payload = self._request_chunk(chunk, api_key)
+                    requested_chunks += 1
+                else:
+                    cached_chunks += 1
                 transcript = transcript_from_engine_json(
                     payload,
                     language=self.language,
                     engine=self.provider_label,
                     model=self.request_model,
                 )
+                if cache_path is not None:
+                    atomic_write_json(cache_path, {
+                        "payload": payload,
+                        "payload_hash": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+                    })
                 chunk_segments: list[Segment] = []
                 if transcript.segments:
                     for segment in transcript.segments:
@@ -646,6 +711,9 @@ class MiniMaxTranscriber:
             "n_speakers": len(speakers) if speakers else None,
             "chunking": self.chunking,
             "overlap_seconds": self.overlap_seconds,
+            "cached_chunks": cached_chunks,
+            "requested_chunks": requested_chunks,
+            **self.audio_statistics,
         })
         if self.request_model != self.model:
             result["processing"]["requested_model"] = self.model
@@ -653,6 +721,9 @@ class MiniMaxTranscriber:
 
 
 def build_transcriber(config: Config, credential_store: CredentialStore | None = None) -> TranscriptionProvider:
+    audio_options = dict(skip_silence=config.skip_silence,
+                         silence_skip_threshold_db=config.silence_skip_threshold_db,
+                         silence_skip_min_seconds=config.silence_skip_min_seconds)
     if config.transcription_provider == "minimax":
         if config.minimax_endpoint_profile == "stt-hub":
             chunk_seconds = config.stt_hub_chunk_seconds
@@ -679,5 +750,8 @@ def build_transcriber(config: Config, credential_store: CredentialStore | None =
             overlap_seconds=overlap_seconds,
             silence_threshold_db=silence_threshold_db,
             silence_duration=silence_duration,
+            cache_dir=Path(config.app_data_dir) / "transcription-chunks",
+            **audio_options,
         )
-    return WhisperCppTranscriber(config.whisper_cli, config.ffmpeg, config.model_path, config.language, config.threads)
+    return WhisperCppTranscriber(config.whisper_cli, config.ffmpeg, config.model_path, config.language,
+                                 config.threads, **audio_options)

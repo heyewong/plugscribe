@@ -38,6 +38,8 @@ interface FormValues {
   scan_interval_seconds: number
   stable_window_seconds: number
   include_timestamps: boolean
+  skip_silence: boolean
+  silence_skip_threshold_db: number
   include_speakers: boolean
   output_formats: string[]
   login_start: boolean
@@ -90,6 +92,8 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     scan_interval_seconds: number("scan_interval_seconds", 10),
     stable_window_seconds: number("stable_window_seconds", 5),
     include_timestamps: boolean("include_timestamps", true),
+    skip_silence: boolean("skip_silence", true),
+    silence_skip_threshold_db: number("silence_skip_threshold_db", -35),
     include_speakers: boolean("include_speakers", true),
     output_formats: formats,
     login_start: boolean("login_start", false),
@@ -391,6 +395,10 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
       {remote && <><Separator /><SettingRow label="模型"><Input className="w-52" value={form.minimax_model} onChange={(event) => set("minimax_model", event.target.value)} /></SettingRow></>}
     </section>
     <section className="mt-6 rounded-xl border bg-card px-5">
+      <SettingRow label="跳过长静默"><Switch checked={form.skip_silence} onCheckedChange={(value) => set("skip_silence", value)} /></SettingRow>
+      <p className="pb-4 text-xs text-muted-foreground">所有转录服务共用。默认跳过连续 5 秒以上的低音量静默，保留语音边缘和原始时间戳。轻声录音可调低阈值或关闭跳过。</p>
+      {form.skip_silence && <SettingRow label="静默音量阈值"><div className="flex items-center gap-2"><Input type="number" min={-80} max={-30} className="w-24" value={form.silence_skip_threshold_db} onChange={(event) => set("silence_skip_threshold_db", Number(event.target.value))} /><span className="text-xs text-muted-foreground">dB</span></div></SettingRow>}
+      <Separator />
       <SettingRow label="时间戳"><Switch checked={form.include_timestamps} onCheckedChange={(value) => set("include_timestamps", value)} /></SettingRow>
       <Separator />
       <SettingRow label="说话人"><Switch checked={form.include_speakers} onCheckedChange={(value) => set("include_speakers", value)} /></SettingRow>
@@ -398,7 +406,7 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
     {remote && <details className="mt-6 rounded-xl border bg-card px-5">
       <summary className="cursor-pointer select-none py-4 text-sm font-medium">长录音</summary>
       <Separator />
-      <SettingRow label="切片方式"><select className="h-9 w-40 rounded-md border bg-background px-3 text-sm" value={hub ? form.stt_hub_chunking : form.minimax_chunking} onChange={(event) => set(hub ? "stt_hub_chunking" : "minimax_chunking", event.target.value)}><option value="silence">静默感知</option><option value="fixed">固定时长</option></select></SettingRow>
+      <SettingRow label="切片方式"><select className="h-9 w-40 rounded-md border bg-background px-3 text-sm" value={hub ? form.stt_hub_chunking : form.minimax_chunking} onChange={(event) => set(hub ? "stt_hub_chunking" : "minimax_chunking", event.target.value)}><option value="silence">在静默处切片</option><option value="fixed">固定时长</option></select></SettingRow>
       <Separator />
       <SettingRow label="单段时长"><NumberWithUnit value={hub ? form.stt_hub_chunk_seconds : form.minimax_chunk_seconds} unit="秒" onChange={(value) => set(hub ? "stt_hub_chunk_seconds" : "minimax_chunk_seconds", value)} /></SettingRow>
       <Separator />

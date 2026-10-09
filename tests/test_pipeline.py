@@ -617,7 +617,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((merged[0].start, merged[0].end), (57.0, 60.0))
         self.assertEqual(merged[0].speaker, "S1")
 
-    def test_minimax_falls_back_to_fixed_chunks_when_silence_filter_is_unavailable(self):
+    def test_minimax_uses_pcm_detection_when_silence_filter_is_unavailable(self):
         audio = self.source / "long-recording.mp3"
         audio.write_bytes(b"audio")
         temporary = self.root / "chunks"
@@ -635,15 +635,17 @@ class PipelineTests(unittest.TestCase):
             temporary / "chunk-0002.wav",
         ]
         with patch.object(transcriber, "_executable", return_value="/bundled/ffmpeg"), \
-             patch("plugscribe.transcription.probe_duration", return_value=120), \
+             patch("plugscribe.chunking.probe_duration", return_value=120), \
              patch(
-                 "plugscribe.transcription.detect_silences",
+                 "plugscribe.chunking.detect_silences",
                  side_effect=SilenceDetectionUnavailable("silencedetect unavailable"),
              ), \
-             patch("plugscribe.transcription.extract_chunks", return_value=paths) as extract:
+             patch("plugscribe.chunking.detect_pcm_silences", return_value=[]) as fallback, \
+             patch("plugscribe.chunking.extract_chunks", return_value=paths) as extract:
             result = transcriber._split_audio(audio, temporary)
 
         self.assertEqual(result, list(zip(paths, (0.0, 58.0, 116.0))))
+        fallback.assert_called_once()
         planned = extract.call_args.args[2]
         self.assertEqual([(chunk.start, chunk.end) for chunk in planned], [
             (0.0, 60.0),

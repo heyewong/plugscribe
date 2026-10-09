@@ -518,6 +518,9 @@ class Pipeline:
         while result_path.exists():
             attempt += 1
             result_path = result_root / f"attempt-{attempt}" / "transcript.json"
+        start_new_attempt = getattr(self.transcriber, "start_new_attempt", None)
+        if start_new_attempt is not None:
+            start_new_attempt(task_id)
         self.db.prepare_retranscription(task_id, str(result_path), self.clock())
         self.process_task(task_id)
         return [task_id]

@@ -79,6 +79,10 @@ class Config:
     threads: int = 4
     extensions: frozenset[str] = field(default_factory=lambda: SUPPORTED_EXTENSIONS)
     transcription_provider: str = "local"
+    # Shared preprocessing for every provider, independent of cut placement.
+    skip_silence: bool = True
+    silence_skip_threshold_db: float = -35.0
+    silence_skip_min_seconds: float = 5.0
     # Keep credentials separate even though both remote adapters share the
     # same MiniMaxTranscriber implementation internally.
     minimax_api_key_file: Path | None = None
@@ -139,6 +143,9 @@ class Config:
             "threads": self.threads,
             "extensions": sorted(self.extensions),
             "transcription_provider": self.transcription_provider,
+            "skip_silence": self.skip_silence,
+            "silence_skip_threshold_db": self.silence_skip_threshold_db,
+            "silence_skip_min_seconds": self.silence_skip_min_seconds,
             "minimax_model": self.minimax_model,
             "minimax_endpoint": self.minimax_endpoint,
             "minimax_endpoint_profile": self.minimax_endpoint_profile,
@@ -339,6 +346,9 @@ class Config:
             threads=int(values.get("threads", 4)),
             extensions=extensions,
             transcription_provider=provider,
+            skip_silence=boolean("skip_silence", True),
+            silence_skip_threshold_db=float(values.get("silence_skip_threshold_db", -35)),
+            silence_skip_min_seconds=float(values.get("silence_skip_min_seconds", 5)),
             minimax_api_key_file=minimax_api_key_file,
             stt_hub_api_key_file=stt_hub_api_key_file,
             minimax_model=str(values.get("minimax_model", "asr-1.0")).strip() or "asr-1.0",
@@ -382,6 +392,10 @@ class Config:
                 raise ValueError(f"{label}_silence_threshold_db 必须在 -60 到 -10 之间")
             if not 0.1 <= silence_duration <= 5:
                 raise ValueError(f"{label}_silence_duration 必须在 0.1 到 5 秒之间")
+        if not -80 <= config.silence_skip_threshold_db <= -30:
+            raise ValueError("silence_skip_threshold_db 必须在 -80 到 -30 之间")
+        if not 1 <= config.silence_skip_min_seconds <= 60:
+            raise ValueError("silence_skip_min_seconds 必须在 1 到 60 秒之间")
         return config
 
     @classmethod

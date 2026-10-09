@@ -527,6 +527,7 @@ class AppService:
             "title_enabled", "title_provider", "title_model",
             "minimax_endpoint", "minimax_endpoint_profile", "minimax_model",
             "minimax_chunk_seconds", "minimax_chunking", "minimax_overlap_seconds",
+            "skip_silence", "silence_skip_threshold_db", "silence_skip_min_seconds",
             "minimax_silence_threshold_db", "minimax_silence_duration",
             "stt_hub_chunk_seconds", "stt_hub_chunking", "stt_hub_overlap_seconds",
             "stt_hub_silence_threshold_db", "stt_hub_silence_duration",
