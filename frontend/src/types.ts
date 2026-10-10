@@ -97,6 +97,7 @@ export interface Snapshot {
   }
   output_dir?: string
   runtime?: {
+    release_version?: string
     dashboard_healthy?: boolean
     worker_status?: string
     platform?: {

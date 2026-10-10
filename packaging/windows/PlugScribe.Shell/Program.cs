@@ -73,7 +73,19 @@ internal sealed class ShellForm : Form
             try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
             BeginInvoke((Action)Close); return;
         }
-        try { await web.EnsureCoreWebView2Async(); web.Source = new Uri(BaseUrl + "/"); }
+        try
+        {
+            await web.EnsureCoreWebView2Async();
+            web.CoreWebView2.NavigationStarting += (_, navigation) =>
+            {
+                if (!Uri.TryCreate(navigation.Uri, UriKind.Absolute, out var destination)) { navigation.Cancel = true; return; }
+                if (destination.Scheme == "http" && destination.Host == "127.0.0.1" && destination.Port == port) return;
+                navigation.Cancel = true;
+                if (destination.Scheme is "https" or "http")
+                    Process.Start(new ProcessStartInfo(destination.AbsoluteUri) { UseShellExecute = true });
+            };
+            web.Source = new Uri(BaseUrl + "/");
+        }
         catch (Exception error)
         {
             MessageBox.Show($"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);

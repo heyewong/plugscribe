@@ -1,4 +1,6 @@
+param([string]$Version = '0.1.0-beta.4')
 $ErrorActionPreference = 'Stop'
+if ($Version -notmatch '^\d+\.\d+\.\d+(?:-beta\.\d+)?$') { throw 'Invalid release version' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $Frontend = Join-Path $Root 'frontend'
 $Build = Join-Path $Root 'build/windows-beta3'
@@ -34,6 +36,7 @@ Pop-Location
 & $Python -m PyInstaller --clean --noconfirm --distpath $PyInstallerDist --workpath $PyInstallerWork (Join-Path $PSScriptRoot 'PlugScribeBackend.spec')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 Copy-Item (Join-Path $PyInstallerDist 'backend/*') (Join-Path $Build 'backend') -Recurse -Force
+@{ version = $Version } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Build 'backend/_internal/plugscribe/release.json')
 Remove-Item $Work -Recurse -Force
 foreach ($name in @('ffmpeg.exe','ffprobe.exe','LICENSES.txt')) {
   $source = Join-Path $External $name
@@ -45,7 +48,7 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if (-not $Iscc) { $Iscc = Get-Command 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe' -ErrorAction SilentlyContinue }
 if (-not $Iscc) { throw 'Inno Setup (ISCC.exe) is required on the Windows runner' }
-& $Iscc.Source (Join-Path $PSScriptRoot 'installer.iss')
+& $Iscc.Source "/DAppVersion=$Version" (Join-Path $PSScriptRoot 'installer.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 & $Python (Join-Path $PSScriptRoot 'audit_release.py') $Build
 if ($LASTEXITCODE -ne 0) { throw 'package audit failed' }

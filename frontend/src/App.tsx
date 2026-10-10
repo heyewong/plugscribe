@@ -10,6 +10,8 @@ import { fetchSnapshot } from "@/lib/api"
 import { LibraryPage } from "@/pages/library-page"
 import type { Snapshot } from "@/types"
 
+const AboutPage = lazy(() => import("@/pages/about-page").then((module) => ({ default: module.AboutPage })))
+
 const SettingsPage = lazy(() => import("@/pages/settings-page").then((module) => ({ default: module.SettingsPage })))
 
 export default function App() {
@@ -26,11 +28,12 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
   const location = useLocation()
   const [filter, setFilter] = useState<LibraryFilter>("all")
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null)
+  const aboutActive = location.pathname === "/about"
   const settingsActive = location.pathname.startsWith("/settings")
 
   useEffect(() => {
-    if (!snapshot.configured && !settingsActive) navigate("/settings", { replace: true })
-  }, [navigate, settingsActive, snapshot.configured])
+    if (!snapshot.configured && !settingsActive && !aboutActive) navigate("/settings", { replace: true })
+  }, [navigate, settingsActive, aboutActive, snapshot.configured])
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -56,11 +59,12 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
 
   return (
     <SidebarProvider style={{ "--sidebar-width": "14.5rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}>
-      <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} />
+      <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} aboutActive={aboutActive} onAbout={() => navigate("/about")} />
       <SidebarInset className="h-svh overflow-hidden">
         <Routes>
           <Route path="/" element={<LibraryPage snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} />} />
           <Route path="/settings" element={<Suspense fallback={<Splash />}><SettingsPage snapshot={snapshot} onSaved={onRefresh} /></Suspense>} />
+          <Route path="/about" element={<Suspense fallback={<Splash />}><AboutPage snapshot={snapshot} /></Suspense>} />
           <Route path="*" element={<Outlet />} />
         </Routes>
       </SidebarInset>

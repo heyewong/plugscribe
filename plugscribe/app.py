@@ -18,6 +18,22 @@ from .startup import enabled as login_start_enabled, set_enabled as set_login_st
 from .util import atomic_write_json, now_iso, short_error
 
 
+def release_version() -> str:
+    """Read the installed build label, rather than the base package version."""
+    import json
+    import plistlib
+    from . import __version__
+    package = Path(__file__).resolve().parent
+    plist = package.parents[2] / "Info.plist"
+    if plist.is_file():
+        with plist.open("rb") as handle:
+            return str(plistlib.load(handle)["PlugScribeReleaseVersion"])
+    metadata = package / "release.json"
+    if metadata.is_file():
+        return str(json.loads(metadata.read_text(encoding="utf-8-sig"))["version"])
+    return f"{__version__}（开发版）"
+
+
 class MacNotifier:
     """Best-effort native notification delivery with no effect on task state."""
 
@@ -736,6 +752,7 @@ class AppService:
         return {
             "configured": self.configured,
             "platform": platform_support.platform_info(),
+            "release_version": release_version(),
             "worker": worker,
             "devices": self.devices(),
             "batch": ({**latest, **security} if latest and security else latest),
