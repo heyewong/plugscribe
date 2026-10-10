@@ -15,10 +15,10 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
         <section className="space-y-4">
           <div className="flex items-center gap-4">
             <div className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground"><BrandMark className="size-8" /></div>
-            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">{snapshot.runtime?.release_version || "开发版"}</p></div>
+            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">版本 {snapshot.runtime?.release_version || "未获取"}</p></div>
           </div>
-          <p className="text-base leading-7">插上录音设备，自动整理成文字。</p>
-          <p className="text-sm text-muted-foreground">录音导入 · AI 转录 · 智能标题 · Markdown / TXT / SRT 导出</p>
+          <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
+          <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
           <div className="space-y-2">
             <Button asChild><a href="https://0ma.ai/plugscribe/download"><Download />下载与更新<ArrowUpRight /></a></Button>
             <p className="text-xs text-muted-foreground">下载新版，退出后覆盖安装。录音库与设置保留。</p>

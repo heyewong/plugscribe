@@ -125,7 +125,7 @@ export const mockSnapshot: Snapshot = {
   ],
   model: { provider: "minimax", label: "私有 stt-hub（WhisperX）", available: true, supports_speakers: true },
   output_dir: "/Users/huanghe/Documents/PlugScribe",
-  runtime: { dashboard_healthy: true, worker_status: "running" },
+  runtime: { release_version: "0.1.0-beta.4（预览）", dashboard_healthy: true, worker_status: "running" },
   scan: { last_at: "2026-09-21T15:41:52+08:00", last_message: "扫描完成" },
   batch: { files_seen: 12, new_recordings: 10, duplicates: 2, waiting_stable: 0, import_failed: 0, safe_eject: true, all_supported_recordings_secured: true },
   current_task: recordings[0],
