@@ -580,6 +580,8 @@ class MiniMaxTranscriber:
                 if isinstance(nested_error, dict):
                     for key in ("code", "type", "message", "detail"):
                         if nested_error.get(key):
+                            if key in {"code", "type"} and nested_error.get("message"):
+                                return f"{nested_error[key]}：{nested_error['message']}"
                             return str(nested_error[key])
                 for key in ("code", "error_code", "message", "error", "msg"):
                     if payload.get(key):
@@ -613,7 +615,22 @@ class MiniMaxTranscriber:
             with urlopen(request, timeout=300) as response:
                 raw = response.read()
         except HTTPError as error:
-            raise TranscriptionError(f"{self.provider_label} 语音识别失败（HTTP {error.code}）：{self._response_error(error.read())}") from error
+            raw = error.read()
+            error.close()
+            if self.endpoint_profile == "minimax" and error.code == 422:
+                try:
+                    failure = json.loads(raw)
+                    detail = failure.get("error", {})
+                    message = str(detail.get("message", ""))
+                    if (detail.get("type") == "unprocessable_entity_error"
+                            and "No clear speaker was detected" in message
+                            and "(711)" in message):
+                        # A noise-only window is a completed empty chunk, not
+                        # a failure of the remaining recording. Cache it normally.
+                        return {"text": "", "segments": [], "no_speech": True}
+                except (ValueError, TypeError, AttributeError):
+                    pass
+            raise TranscriptionError(f"{self.provider_label} 语音识别失败（HTTP {error.code}）：{self._response_error(raw)}") from error
         except URLError as error:
             raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error.reason}") from error
         except OSError as error:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import array
+import io
 import json
 import shutil
 import sys
@@ -9,16 +10,46 @@ import unittest
 import wave
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from plugscribe.chunking import (
     SilenceGap, detect_pcm_silences, parse_silencedetect, plan_speech_chunks, prepare_audio_chunks,
 )
 from plugscribe.config import Config
 from plugscribe.credentials import MemoryCredentialStore
-from plugscribe.transcription import MiniMaxTranscriber, Segment, Transcript, build_transcriber
+from plugscribe.transcription import MiniMaxTranscriber, Segment, Transcript, TranscriptionError, build_transcriber
 
 
 class SilenceBudgetTests(unittest.TestCase):
+    def test_minimax_no_speaker_chunk_continues_and_is_cached(self):
+        chunks = [self.audio('noise.wav', [(1, 1000)]), self.audio('speech.wav', [(2, 2000)])]
+        adapter = MiniMaxTranscriber(None, 'ffmpeg', cache_dir=self.root / 'cache',
+                                    credential_store=MemoryCredentialStore({'minimax': 'fake-key'}))
+        failure = HTTPError(adapter.endpoint, 422, 'unprocessable', {}, io.BytesIO(json.dumps({
+            'error': {'type': 'unprocessable_entity_error',
+                      'message': 'No clear speaker was detected. Please check the audio and try again. (711)'}
+        }).encode()))
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"text":"hello","segments":[{"start":0,"end":2,"text":"hello"}]}'
+        with patch.object(adapter, '_split_audio', return_value=list(zip(chunks, [3363.2, 3396.7]))), \
+             patch('plugscribe.transcription.urlopen', side_effect=[failure, response]) as request:
+            options = dict(task_id='task', content_hash='hash', source_filename='source.wav')
+            result = adapter.transcribe(chunks[0], **options)
+            self.assertEqual(result['segments'][0]['start'], 3396.7)
+            self.assertEqual(request.call_count, 2)
+            adapter.transcribe(chunks[0], **options)
+            self.assertEqual(request.call_count, 2)
+
+    def test_other_422_errors_remain_failures_with_message(self):
+        chunk = self.audio('invalid.wav', [(1, 1000)])
+        adapter = MiniMaxTranscriber(None, 'ffmpeg')
+        failure = HTTPError(adapter.endpoint, 422, 'unprocessable', {}, io.BytesIO(json.dumps({
+            'error': {'type': 'unprocessable_entity_error', 'message': 'Invalid audio format (712)'}
+        }).encode()))
+        with patch('plugscribe.transcription.urlopen', side_effect=failure):
+            with self.assertRaisesRegex(TranscriptionError, 'Invalid audio format'):
+                adapter._request_chunk(chunk, 'fake-key')
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
