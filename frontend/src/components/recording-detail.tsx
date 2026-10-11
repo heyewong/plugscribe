@@ -14,6 +14,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
+import { TitleAction } from "@/components/title-action"
 import { StatusPill } from "@/components/status-pill"
 import { fetchRecording, patchAction, postAction } from "@/lib/api"
 import { formatDuration, formatFullDate, formatSize, recordingTitle } from "@/lib/format"
@@ -59,6 +60,7 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const [draftTitle, setDraftTitle] = useState("")
   const [savingTitle, setSavingTitle] = useState(false)
   const [confirmRegenerate, setConfirmRegenerate] = useState(false)
+  const [requestingTitle, setRequestingTitle] = useState(false)
   const detail = useQuery({
     queryKey: ["recording", id],
     queryFn: () => fetchRecording(id),
@@ -112,19 +114,28 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
     }
   }
 
+  const hasTitle = Boolean(recording.topic_title?.trim()) && ["llm", "manual"].includes(recording.title_source || "")
+  const titleBusy = requestingTitle || recording.title_status === "generating"
+  const canGenerateTitle = recording.stage === "completed"
+  const titleAction = titleBusy ? "标题生成中" : hasTitle ? "重新生成标题" : "生成标题"
+
   const regenerateTitle = async () => {
+    if (titleBusy || !canGenerateTitle) return
     if (recording.title_source === "manual" && !confirmRegenerate) {
       setConfirmRegenerate(true)
       return
     }
     setConfirmRegenerate(false)
+    setRequestingTitle(true)
     try {
-      await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/title/generate`, { replace_manual: recording.title_source === "manual" })
-      toast.success("正在生成标题")
+      await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/title/generate`, { replace_manual: hasTitle })
+      toast.success("已加入标题生成队列")
       await detail.refetch()
       onChanged()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "无法生成标题")
+    } finally {
+      setRequestingTitle(false)
     }
   }
 
@@ -150,7 +161,9 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           <Button variant="ghost" size="icon" className="-mr-2 -mt-1 size-8" onClick={onClose} aria-label="关闭详情"><X className="size-4" /></Button>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3">
-          <StatusPill recording={recording} />
+          <div className="flex items-center gap-2">
+            {canGenerateTitle && !hasTitle ? <TitleAction busy={titleBusy} onClick={regenerateTitle} /> : <StatusPill recording={recording} />}
+          </div>
           <div className="flex items-center gap-1.5">
             {recording.markdown_path && <Button size="sm" variant="outline" onClick={() => openArtifact("markdown")}><FileText />打开稿件</Button>}
             {recording.output_dir && <Button size="sm" variant="ghost" onClick={() => openArtifact("output")}><FolderOpen /></Button>}
@@ -158,7 +171,7 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
               <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" aria-label="更多操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => retry("retranscribe")}><RotateCcw />重新转录</DropdownMenuItem>
-                <DropdownMenuItem onSelect={regenerateTitle}><Sparkles />重新生成标题</DropdownMenuItem>
+                {canGenerateTitle && hasTitle && <DropdownMenuItem disabled={titleBusy} onSelect={regenerateTitle}><Sparkles />{titleAction}</DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 {recording.txt_path && <DropdownMenuItem onSelect={() => openArtifact("txt")}><ExternalLink />打开纯文本</DropdownMenuItem>}
                 {recording.srt_path && <DropdownMenuItem onSelect={() => openArtifact("srt")}><ExternalLink />打开字幕文件</DropdownMenuItem>}

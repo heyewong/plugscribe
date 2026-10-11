@@ -126,6 +126,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
                       selected={selectedId === recording.id}
                       onSelect={() => setSelectedId(recording.id)}
                       onRetry={() => action("/api/actions/retry", recording.id)}
+                      onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })}
                       onRetranscribe={() => action("/api/actions/retranscribe", recording.id)}
                     />
                   ))}

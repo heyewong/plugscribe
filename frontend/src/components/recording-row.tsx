@@ -1,3 +1,7 @@
+import { useState } from "react"
+import { toast } from "sonner"
+import { postAction } from "@/lib/api"
+import { TitleAction } from "@/components/title-action"
 import { MoreHorizontal, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -18,9 +22,24 @@ interface RecordingRowProps {
   onSelect: () => void
   onRetry: () => void
   onRetranscribe: () => void
+  onChanged: () => void
 }
 
-export function RecordingRow({ recording, selected, onSelect, onRetry, onRetranscribe }: RecordingRowProps) {
+export function RecordingRow({ recording, selected, onSelect, onRetry, onRetranscribe, onChanged }: RecordingRowProps) {
+  const [requestingTitle, setRequestingTitle] = useState(false)
+  const needsTitle = recording.stage === "completed" && !(Boolean(recording.topic_title?.trim()) && ["llm", "manual"].includes(recording.title_source || ""))
+  const generateTitle = async () => {
+    setRequestingTitle(true)
+    try {
+      await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/title/generate`, {})
+      toast.success("已加入标题生成队列")
+      onChanged()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法生成标题")
+    } finally {
+      setRequestingTitle(false)
+    }
+  }
   const failed = recording.status === "failed" || recording.stage === "failed"
   return (
     <div
@@ -29,7 +48,7 @@ export function RecordingRow({ recording, selected, onSelect, onRetry, onRetrans
       aria-selected={selected}
       onClick={onSelect}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault()
           onSelect()
         }
@@ -51,7 +70,7 @@ export function RecordingRow({ recording, selected, onSelect, onRetry, onRetrans
       <div className="flex items-center gap-3 pl-2">
         <div className="hidden min-w-[76px] text-right sm:block">
           <div className="text-xs tabular-nums text-muted-foreground">{formatTime(recordingDate(recording))}</div>
-          <div className="mt-1"><StatusPill recording={recording} /></div>
+          <div className="mt-1">{needsTitle ? <TitleAction busy={requestingTitle || recording.title_status === "generating"} onClick={generateTitle} /> : <StatusPill recording={recording} />}</div>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
