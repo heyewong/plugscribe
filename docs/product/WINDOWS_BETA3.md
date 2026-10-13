@@ -102,8 +102,8 @@ Windows 只显示：
 本次在 gen8 上的手工构建用于建立 Windows 打包基线。完成 beta.3 真机验收后，后续 Windows 安装包统一交给 Woodpecker CI/CD：
 
 - 使用 gen8 的 Windows runner（`win10vm`）执行测试、前端构建、PyInstaller、原生壳发布、Inno Setup 打包和离线审计。
-- 普通提交只生成内部构建产物；只有版本标签才进入发布流程。
-- 初期保留人工发布门：CI 产出安装包、SHA-256 和审计报告，通过真机验收后才上传 0ma-release 并更新 0ma.ai。
+- 普通提交只生成内部构建产物；版本标签还会把安装包、SHA-256 与审计结果上传到对应的 Forgejo Release。
+- 公开下载站（0ma-release / 0ma.ai）仍按发布决定人工更新，不随 CI 自动上线。
 - Release 与网站只发布 Windows 安装包，不生成或上传源码压缩包。
 - FFmpeg 与 WebView2 离线安装器从受控构建资源或缓存取得，构建前校验固定 SHA-256；不依赖临时公网下载。
 - CI 不保存或调用真实 MiniMax Key、STT Hub Token 和用户录音；服务测试使用 mock 或专用测试凭据。
