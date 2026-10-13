@@ -84,8 +84,6 @@ class Exporter:
             parts.append(f"[{format_timestamp(float(segment.get('start', 0)))}]")
         if self.include_speakers and segment.get("speaker") is not None:
             parts.append((names or {}).get(str(segment["speaker"])) or speaker_label(segment["speaker"]))
-        elif self.include_speakers and segment.get("speaker_status") in {"ambiguous", "no_speaker_evidence"}:
-            parts.append("说话人待确认")
         parts.append(str(segment.get("text", "")).strip())
         return " ".join(part for part in parts if part)
 
@@ -100,8 +98,6 @@ class Exporter:
             "## 逐字稿",
             "",
         ]
-        if transcript.get("processing", {}).get("diarization_warnings"):
-            lines.extend(["> 说话人归属存在待确认片段；匿名标签不代表已确认的真实姓名。", ""])
         segments = transcript.get("segments") or []
         if not segments or not str(transcript.get("text") or "").strip():
             lines.append("> 未识别到有效语音。")

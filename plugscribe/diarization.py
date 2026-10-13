@@ -102,7 +102,7 @@ def assign_speakers(segments: list[dict], turns: list[dict]) -> list[dict]:
                 votes[turn["speaker"]] = votes.get(turn["speaker"], 0.0) + overlap
         ranked = sorted(votes, key=votes.get, reverse=True)
         duration = max(0.0, segment["end"] - segment["start"])
-        if (ranked and duration >= 1.0 and votes[ranked[0]] / duration >= 0.5
+        if (ranked and duration > 0 and votes[ranked[0]] / duration >= 0.5
                 and votes[ranked[0]] / sum(votes.values()) >= 0.8):
             value["speaker"] = ranked[0]
             # This is temporal agreement, not a calibrated model confidence.

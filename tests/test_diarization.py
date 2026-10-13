@@ -56,9 +56,16 @@ class LocalDiarizationTests(unittest.TestCase):
         self.assertNotIn("speaker", result[0])
         self.assertEqual(result[0]["speaker_status"], "ambiguous")
 
-    def test_subsecond_interjection_is_not_confidently_assigned(self):
+    def test_subsecond_interjection_uses_unambiguous_global_turn(self):
         result = assign_speakers([{ "start": 1, "end": 1.2, "text": "嗯", "speaker": "S1"}],
                                   [{ "start": 0, "end": 2, "speaker": "S2"}])
+        self.assertEqual(result[0]["speaker"], "S2")
+        self.assertEqual(result[0]["speaker_status"], "assigned")
+
+    def test_subsecond_overlapping_voices_remain_ambiguous(self):
+        result = assign_speakers([{"start": 1, "end": 1.2, "text": "嗯"}],
+                                  [{"start": 0, "end": 2, "speaker": "S1"},
+                                   {"start": 1, "end": 2, "speaker": "S2"}])
         self.assertNotIn("speaker", result[0])
         self.assertEqual(result[0]["speaker_status"], "ambiguous")
 

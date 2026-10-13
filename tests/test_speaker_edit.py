@@ -87,6 +87,22 @@ class SpeakerEditTests(unittest.TestCase):
                 self.service.edit_recording_speaker("recording", values)
         self.assertEqual(self.result.read_bytes(), original)
 
+    def test_rename_does_not_insert_uncertainty_messages_into_exports(self):
+        unknown = {"start": 9.1, "end": 9.4, "text": "原话保留。", "speaker_status": "ambiguous"}
+        self.payload["segments"].append(unknown)
+        self.payload["processing"]["diarization_warnings"] = ["ambiguous_speaker_segments"]
+        atomic_write_json(self.result, self.payload)
+        self.service.edit_recording_speaker("recording", {"speaker": "S1", "name": "黄河"})
+        task = self.service.database.task_by_id("recording")
+        for kind in ("markdown", "txt", "srt"):
+            content = Path(task[f"{kind}_path"]).read_text()
+            self.assertIn("原话保留。", content)
+            self.assertIn("黄河", content)
+            self.assertNotIn("待确认", content)
+        stored = json.loads(self.result.read_text())
+        self.assertEqual(stored["segments"][-1], unknown)
+        self.assertIn("00:00:09,100 --> 00:00:09,400", Path(task["srt_path"]).read_text())
+
     def test_user_edited_markdown_is_preserved(self):
         old = Path(self.service.database.task_by_id("recording")["markdown_path"])
         old.write_text("用户手工修改的稿件")
