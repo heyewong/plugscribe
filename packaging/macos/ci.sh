@@ -36,7 +36,7 @@ if [[ -z "$PYTHON" ]]; then
   exit 1
 fi
 
-VERSION="0.1.0-beta.5"
+VERSION="0.1.0-beta.6"
 if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
   VERSION=${CI_COMMIT_TAG#v}
 fi

@@ -14,6 +14,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { TitleAction } from "@/components/title-action"
 import { StatusPill } from "@/components/status-pill"
 import { fetchRecording, fetchVoiceprints, patchAction, postAction } from "@/lib/api"
@@ -62,7 +63,8 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const [confirmRegenerate, setConfirmRegenerate] = useState(false)
   const [requestingTitle, setRequestingTitle] = useState(false)
   const [editingSpeaker, setEditingSpeaker] = useState<string | null>(null)
-  const [speakerTarget, setSpeakerTarget] = useState("")
+  const [editingTurn, setEditingTurn] = useState<number | null>(null)
+  const [selectedSpeakerTarget, setSelectedSpeakerTarget] = useState("")
   const [speakerDraft, setSpeakerDraft] = useState("")
   const [savingSpeaker, setSavingSpeaker] = useState(false)
   const [rememberVoice, setRememberVoice] = useState(false)
@@ -78,6 +80,7 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const turns = hasSpeakers ? speakerTurns(transcriptSegments) : []
   const speakerLabels = [...new Set(transcriptSegments.flatMap((segment) => segment.speaker ? [segment.speaker] : []))]
   const names = recording?.preview?.speaker_names || {}
+  const speakerSearch = speakerDraft.trim() === names[editingSpeaker || ""] ? "" : speakerDraft.trim()
   const nameFor = (label: string | null) => label ? names[label] || speakerName(label) : speakerName(null)
 
   useEffect(() => {
@@ -125,23 +128,26 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
     }
   }
 
-  const startSpeakerEdit = (label: string) => {
+  const startSpeakerEdit = (label: string, index: number) => {
     setEditingSpeaker(label)
-    setSpeakerTarget("")
+    setEditingTurn(index)
+    setSelectedSpeakerTarget("")
     setSpeakerDraft(names[label] || "")
     setRememberVoice(false)
   }
   const saveSpeaker = async () => {
+    const speakerTarget = selectedSpeakerTarget
+    const name = speakerTarget ? names[speakerTarget] || "" : speakerDraft.trim()
     if (!editingSpeaker || savingSpeaker) return
-    if (!speakerTarget && !speakerDraft.trim()) return toast.error("请输入说话人名字")
+    if (!speakerTarget && !name) return toast.error("请输入说话人名字")
     setSavingSpeaker(true)
     try {
       await patchAction(`/api/recordings/${encodeURIComponent(recording.id)}/speaker`, {
         speaker: editingSpeaker,
-        ...(speakerTarget ? { target: speakerTarget } : { name: speakerDraft.trim() }),
+        ...(speakerTarget ? { target: speakerTarget } : { name }),
       })
       if (rememberVoice) {
-        const canonical = speakerTarget || speakerLabels.find((label) => label !== editingSpeaker && names[label] === speakerDraft.trim()) || editingSpeaker
+        const canonical = speakerTarget || speakerLabels.find((label) => label !== editingSpeaker && names[label] === name) || editingSpeaker
         try {
           await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/voiceprint`, { speaker: canonical })
           toast.success("已记住声音，下次会尝试自动认人")
@@ -251,7 +257,20 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
                 {turns.map((turn, index) => (
                   <div key={`${turn.start}-${index}`} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-7">
                     <div className="pt-0.5">
-                      {turn.speaker && recording.stage === "completed" ? <button type="button" className="flex max-w-full items-center gap-1 text-left font-medium text-foreground/80 hover:text-primary" aria-label={`编辑${nameFor(turn.speaker)}`} onClick={() => startSpeakerEdit(turn.speaker!)}><span className="break-all">{nameFor(turn.speaker)}</span><Pencil className="size-3 shrink-0" /></button> : <div className="font-medium text-foreground/80">{nameFor(turn.speaker)}</div>}
+                      {turn.speaker && recording.stage === "completed" ? <Popover open={editingSpeaker === turn.speaker && editingTurn === index} onOpenChange={(open) => { if (open) startSpeakerEdit(turn.speaker!, index); else if (!savingSpeaker) setEditingSpeaker(null) }}>
+                        <PopoverTrigger asChild><button type="button" className="group flex max-w-full items-center gap-1 rounded px-1 -ml-1 text-left font-medium text-foreground/80 hover:bg-muted hover:text-foreground" aria-label={`编辑${nameFor(turn.speaker)}`}><span className="break-all">{nameFor(turn.speaker)}</span><Pencil className="size-3 shrink-0 opacity-40 group-hover:opacity-100" /></button></PopoverTrigger>
+                        <PopoverContent aria-label="说话人名字" onInteractOutside={(event) => { if (savingSpeaker) event.preventDefault() }} onEscapeKeyDown={(event) => { event.preventDefault(); event.stopPropagation(); if (!savingSpeaker) setEditingSpeaker(null) }}>
+                          <Input autoFocus onFocus={(event) => event.target.select()} aria-label="说话人名字" value={speakerDraft} maxLength={40} disabled={savingSpeaker} placeholder="输入名字" onChange={(event) => { setSpeakerDraft(event.target.value); setSelectedSpeakerTarget("") }} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void saveSpeaker() } }} className="h-9" />
+                          <div className="mt-1 max-h-40 overflow-y-auto">
+                            {speakerLabels.filter((label) => label !== editingSpeaker && (!speakerSearch || selectedSpeakerTarget || nameFor(label).includes(speakerSearch))).map((label) => <button type="button" key={label} disabled={savingSpeaker} onClick={() => { setSelectedSpeakerTarget(label); setSpeakerDraft(nameFor(label)) }} aria-pressed={selectedSpeakerTarget === label} className="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50"><span className="truncate">{nameFor(label)}</span>{selectedSpeakerTarget === label && <Check className="size-3.5 shrink-0" />}</button>)}
+                            {voiceprints.data?.profiles.filter((profile) => !speakerLabels.some((label) => names[label] === profile.name) && (!speakerSearch || profile.name.includes(speakerSearch))).map((profile) => <button type="button" key={profile.id} disabled={savingSpeaker} onClick={() => { setSelectedSpeakerTarget(""); setSpeakerDraft(profile.name) }} className="block w-full truncate rounded px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50">{profile.name}</button>)}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
+                            {recording.preview?.processing?.voiceprint_labels?.length ? <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"><input type="checkbox" checked={rememberVoice} disabled={savingSpeaker} onChange={(event) => setRememberVoice(event.target.checked)} />以后自动识别此人</label> : <span />}
+                            <Button size="sm" className="h-7 px-2.5 text-xs" disabled={savingSpeaker || (!selectedSpeakerTarget && !speakerDraft.trim())} onClick={() => saveSpeaker()}>{savingSpeaker ? <Loader2 className="size-3 animate-spin" /> : "确认"}</Button>
+                          </div>
+                        </PopoverContent>
+                      </Popover> : <div className="font-medium text-foreground/80">{nameFor(turn.speaker)}</div>}
                       <div className="font-mono text-[11px] leading-5 text-muted-foreground">{transcriptTime(turn.start)}</div>
                     </div>
                     <p className="min-w-0 whitespace-pre-wrap break-words text-foreground/90">{turn.text.join("\n")}</p>
@@ -279,19 +298,6 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           </details>
         </div>
       </ScrollArea>
-      <Dialog open={editingSpeaker !== null} onOpenChange={(open) => { if (!open && !savingSpeaker) setEditingSpeaker(null) }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>编辑说话人</DialogTitle><DialogDescription>修改本条录音中“{nameFor(editingSpeaker)}”的全部发言，稿件和导出文件一起更新。</DialogDescription></DialogHeader>
-          <div className="space-y-3">
-            <label className="block space-y-2 text-sm"><span>归属</span><select className="h-9 w-full rounded-md border bg-background px-3" value={speakerTarget} disabled={savingSpeaker} onChange={(event) => setSpeakerTarget(event.target.value)}><option value="">填写名字</option>{speakerLabels.filter((label) => label !== editingSpeaker).map((label) => <option key={label} value={label}>{nameFor(label)}</option>)}</select></label>
-            {!speakerTarget && <label className="block space-y-2 text-sm"><span>名字</span><Input autoFocus list="known-speaker-names" value={speakerDraft} maxLength={40} disabled={savingSpeaker} placeholder="例如：宝爷" onChange={(event) => setSpeakerDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveSpeaker() }} /><datalist id="known-speaker-names">{voiceprints.data?.profiles.map((profile) => <option key={profile.id} value={profile.name} />)}</datalist></label>}
-            {speakerTarget && <p className="text-sm text-muted-foreground">全部归到“{nameFor(speakerTarget)}”。请确认这两个标签确实是同一个人。</p>}
-            {recording.preview?.processing?.voiceprint_labels?.length ? <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={rememberVoice} disabled={savingSpeaker} onChange={(event) => setRememberVoice(event.target.checked)} /><span>记住这个人的声音，下次自动认人<span className="mt-1 block text-xs text-muted-foreground">请先确认这个标签的发言属于同一人。声纹仅保存在本机，不上传。</span></span></label> : null}
-            <p className="text-xs text-muted-foreground">名字修改作用于当前稿件；已保存的声纹可用于新录音，匹配不确定时仍显示匿名标签。</p>
-          </div>
-          <DialogFooter><Button variant="outline" disabled={savingSpeaker} onClick={() => setEditingSpeaker(null)}>取消</Button><Button disabled={savingSpeaker} onClick={saveSpeaker}>{savingSpeaker && <Loader2 className="animate-spin" />}保存</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={confirmRegenerate} onOpenChange={setConfirmRegenerate}>
         <DialogContent>
           <DialogHeader><DialogTitle>替换手工标题？</DialogTitle><DialogDescription>重新生成会替换你编辑过的标题。原始文件名不会改变。</DialogDescription></DialogHeader>
