@@ -36,6 +36,7 @@ class M2Tests(unittest.TestCase):
         credentials.start()
         self.addCleanup(credentials.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
         self.root = Path(self.temp_dir.name)
         self.source = self.root / "source"
         self.output = self.root / "output"
@@ -48,9 +49,6 @@ class M2Tests(unittest.TestCase):
         for executable in (self.ffmpeg, self.whisper):
             executable.write_text("#!/bin/sh\n", encoding="utf-8")
             executable.chmod(0o755)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
 
     def config(self) -> Config:
         return Config(
