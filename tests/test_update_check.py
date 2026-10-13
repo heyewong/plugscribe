@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
+from plugscribe.app import AppService
+from plugscribe.config import Config
+from plugscribe.credentials import MemoryCredentialStore
+from plugscribe.pipeline import Pipeline
 from plugscribe.update_check import (
     UpdateChecker,
     compare_versions,
@@ -129,6 +135,39 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(calls["count"], 2)
         checker.status()
         self.assertEqual(calls["count"], 2)
+
+
+class AppServiceWiringTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.config = Config(
+            source_dir=self.root / "source",
+            output_dir=self.root / "output",
+            app_data_dir=self.root / "app",
+            model_path=self.root / "model.bin",
+        )
+        self.service = AppService(
+            self.root / "config.json",
+            initial_config=self.config,
+            pipeline_factory=lambda value: Pipeline(value, transcriber=object()),
+            credential_store=MemoryCredentialStore(),
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_runtime_exposes_update_status(self):
+        service = self.service
+        service.update_checker = UpdateChecker(
+            lambda: "0.1.0-beta.6",
+            opener=opener(manifest_bytes()),
+            platform_key=lambda: "darwin-arm64",
+        )
+        self.assertIn("update", service.runtime())
+        status = service.update_status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["latest"], "0.1.0-beta.7")
 
 
 if __name__ == "__main__":
