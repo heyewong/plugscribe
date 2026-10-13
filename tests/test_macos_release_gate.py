@@ -14,6 +14,14 @@ SPEC.loader.exec_module(AUDIT)
 
 
 class MacOSReleaseGateTests(unittest.TestCase):
+    def test_voiceprint_profiles_cannot_ship_in_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "PlugScribe.app"
+            profile = app / "Contents/Resources/voiceprints/profiles.json"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("{}", encoding="utf-8")
+            self.assertEqual(AUDIT.forbidden_bundle_files(app), [str(profile.relative_to(app))])
+
     def test_forbidden_user_assets_are_detected(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "PlugScribe.app"

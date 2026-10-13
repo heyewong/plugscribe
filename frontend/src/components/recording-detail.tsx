@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { TitleAction } from "@/components/title-action"
 import { StatusPill } from "@/components/status-pill"
-import { fetchRecording, patchAction, postAction } from "@/lib/api"
+import { fetchRecording, fetchVoiceprints, patchAction, postAction } from "@/lib/api"
 import { formatDuration, formatFullDate, formatSize, recordingTitle } from "@/lib/format"
 import type { Recording } from "@/types"
 
@@ -65,11 +65,13 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const [speakerTarget, setSpeakerTarget] = useState("")
   const [speakerDraft, setSpeakerDraft] = useState("")
   const [savingSpeaker, setSavingSpeaker] = useState(false)
+  const [rememberVoice, setRememberVoice] = useState(false)
   const detail = useQuery({
     queryKey: ["recording", id],
     queryFn: () => fetchRecording(id),
     placeholderData: fallback,
   })
+  const voiceprints = useQuery({ queryKey: ["voiceprints"], queryFn: fetchVoiceprints, enabled: editingSpeaker !== null })
   const recording = detail.data
   const transcriptSegments = recording?.preview?.transcript_segments || []
   const hasSpeakers = transcriptSegments.some((segment) => segment.speaker)
@@ -127,6 +129,7 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
     setEditingSpeaker(label)
     setSpeakerTarget("")
     setSpeakerDraft(names[label] || "")
+    setRememberVoice(false)
   }
   const saveSpeaker = async () => {
     if (!editingSpeaker || savingSpeaker) return
@@ -137,6 +140,15 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
         speaker: editingSpeaker,
         ...(speakerTarget ? { target: speakerTarget } : { name: speakerDraft.trim() }),
       })
+      if (rememberVoice) {
+        const canonical = speakerTarget || speakerLabels.find((label) => label !== editingSpeaker && names[label] === speakerDraft.trim()) || editingSpeaker
+        try {
+          await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/voiceprint`, { speaker: canonical })
+          toast.success("已记住声音，下次会尝试自动认人")
+        } catch (error) {
+          toast.error(`名字已保存；${error instanceof Error ? error.message : "声纹保存失败"}`)
+        }
+      }
       toast.success("整份稿件的说话人已更新")
       setEditingSpeaker(null)
       await detail.refetch()
@@ -272,9 +284,10 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           <DialogHeader><DialogTitle>编辑说话人</DialogTitle><DialogDescription>修改本条录音中“{nameFor(editingSpeaker)}”的全部发言，稿件和导出文件一起更新。</DialogDescription></DialogHeader>
           <div className="space-y-3">
             <label className="block space-y-2 text-sm"><span>归属</span><select className="h-9 w-full rounded-md border bg-background px-3" value={speakerTarget} disabled={savingSpeaker} onChange={(event) => setSpeakerTarget(event.target.value)}><option value="">填写名字</option>{speakerLabels.filter((label) => label !== editingSpeaker).map((label) => <option key={label} value={label}>{nameFor(label)}</option>)}</select></label>
-            {!speakerTarget && <label className="block space-y-2 text-sm"><span>名字</span><Input autoFocus value={speakerDraft} maxLength={40} disabled={savingSpeaker} placeholder="例如：宝爷" onChange={(event) => setSpeakerDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveSpeaker() }} /></label>}
+            {!speakerTarget && <label className="block space-y-2 text-sm"><span>名字</span><Input autoFocus list="known-speaker-names" value={speakerDraft} maxLength={40} disabled={savingSpeaker} placeholder="例如：宝爷" onChange={(event) => setSpeakerDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveSpeaker() }} /><datalist id="known-speaker-names">{voiceprints.data?.profiles.map((profile) => <option key={profile.id} value={profile.name} />)}</datalist></label>}
             {speakerTarget && <p className="text-sm text-muted-foreground">全部归到“{nameFor(speakerTarget)}”。请确认这两个标签确实是同一个人。</p>}
-            <p className="text-xs text-muted-foreground">仅作用于当前稿件，不会自动识别其他录音中的同一个人。重新转录后需要重新确认。</p>
+            {recording.preview?.processing?.voiceprint_labels?.length ? <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={rememberVoice} disabled={savingSpeaker} onChange={(event) => setRememberVoice(event.target.checked)} /><span>记住这个人的声音，下次自动认人<span className="mt-1 block text-xs text-muted-foreground">请先确认这个标签的发言属于同一人。声纹仅保存在本机，不上传。</span></span></label> : null}
+            <p className="text-xs text-muted-foreground">名字修改作用于当前稿件；已保存的声纹可用于新录音，匹配不确定时仍显示匿名标签。</p>
           </div>
           <DialogFooter><Button variant="outline" disabled={savingSpeaker} onClick={() => setEditingSpeaker(null)}>取消</Button><Button disabled={savingSpeaker} onClick={saveSpeaker}>{savingSpeaker && <Loader2 className="animate-spin" />}保存</Button></DialogFooter>
         </DialogContent>

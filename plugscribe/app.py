@@ -695,6 +695,39 @@ class AppService:
             return {"supported": platform_support.is_macos(), "runtime_ready": False, "models_ready": False}
         return {"supported": True, **status(config.app_data_dir, config.ffmpeg)}
 
+    def voiceprint_status(self) -> dict[str, Any]:
+        from . import platform_support
+        from .voiceprints import Voiceprints
+        config = self.config
+        supported = bool(config and platform_support.is_macos())
+        return {"supported": supported, "profiles": Voiceprints(config.app_data_dir).list() if supported else []}
+
+    def enroll_recording_voiceprint(self, recording_id: str, speaker: str) -> dict[str, Any]:
+        import json
+        from . import platform_support
+        from .voiceprints import Voiceprints
+        with self._lock:
+            if not self.config or not self.database or not platform_support.is_macos():
+                raise ValueError("声纹建档目前支持 macOS")
+            task = self.database.task_by_id(recording_id)
+            if task is None or task["stage"] != "completed":
+                raise ValueError("请先完成录音处理")
+            payload = json.loads(Path(task["result_path"]).read_text(encoding="utf-8"))
+            if payload.get("processing", {}).get("diarization_engine") != "sherpa-onnx":
+                raise ValueError("这条录音尚未完成本机说话人分离，无法建立声纹档案")
+            try:
+                profile_id = Voiceprints(self.config.app_data_dir).enroll(payload, speaker)
+            except FileNotFoundError as error:
+                raise ValueError("没有可用声纹，请使用新版本重新处理录音") from error
+            return {"accepted": True, "profile_id": profile_id, "message": "已记住声音，新录音会尝试自动认人"}
+
+    def remove_voiceprint(self, profile_id: str) -> dict[str, Any]:
+        from .voiceprints import Voiceprints
+        if not self.config:
+            raise ValueError("请先完成设置")
+        Voiceprints(self.config.app_data_dir).remove(profile_id)
+        return {"accepted": True, "message": "声纹档案已删除"}
+
     def install_diarization_models(self) -> dict[str, Any]:
         from .diarization import install_models, runtime_executable
         from . import platform_support

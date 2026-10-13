@@ -1,5 +1,5 @@
 import { mockSnapshot } from "@/mock-data"
-import type { Recording, Snapshot } from "@/types"
+import type { Recording, Snapshot, VoiceprintProfile } from "@/types"
 
 export function isActiveRecording(recording: Recording): boolean {
   return recording.status === "running" || ["waiting", "waiting_stable", "importing", "imported", "transcribing", "exporting"].includes(recording.stage)
@@ -143,3 +143,8 @@ async function requestAction<T>(method: "POST" | "PATCH", path: string, body: Re
 }
 
 export const isDemoMode = useDemo
+
+export async function fetchVoiceprints(): Promise<{ supported: boolean; profiles: VoiceprintProfile[] }> {
+  if (useDemo) return { supported: true, profiles: [] }
+  return parseResponse(await fetch("/api/voiceprints", { cache: "no-store" }))
+}

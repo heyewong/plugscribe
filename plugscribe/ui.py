@@ -675,6 +675,9 @@ def make_handler(service: Any):
             if path == "/api/diarization":
                 self._json(service.diarization_status())
                 return
+            if path == "/api/voiceprints":
+                self._json(service.voiceprint_status())
+                return
             if path == "/api/local-runtime":
                 self._json(service.local_runtime_status())
                 return
@@ -751,6 +754,15 @@ def make_handler(service: Any):
                     self._json(service.check_minimax_credentials(values))
                 elif path == "/api/diarization/install":
                     self._json(service.install_diarization_models())
+                elif path == "/api/voiceprints/remove":
+                    if not isinstance(values.get("profile_id"), str):
+                        raise ValueError("声纹档案参数无效")
+                    self._json(service.remove_voiceprint(values["profile_id"]))
+                elif path.startswith("/api/recordings/") and path.endswith("/voiceprint"):
+                    recording_id = path.removeprefix("/api/recordings/").removesuffix("/voiceprint")
+                    if not recording_id or "/" in recording_id or not isinstance(values.get("speaker"), str):
+                        raise ValueError("说话人参数无效")
+                    self._json(service.enroll_recording_voiceprint(recording_id, values["speaker"]))
                 elif path == "/api/local-runtime/install":
                     requested_path = values.get("model_path")
                     result = service.install_local_model(requested_path if requested_path is not None else None)

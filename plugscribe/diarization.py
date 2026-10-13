@@ -141,7 +141,15 @@ class LocalDiarizer:
             if self.num_speakers:
                 command.append(f"--clustering.num-clusters={self.num_speakers}")
             output = subprocess.run(command + [str(wav)], check=True, capture_output=True, text=True)
-        turns = parse_turns(output.stdout)
+            turns = parse_turns(output.stdout)
+            from .voiceprints import Voiceprints
+            voices = Voiceprints(self.app_data)
+            voice_error = False
+            try:
+                vectors = voices.extract(wav, turns, result["content_hash"], self.ffmpeg)
+                identities = voices.identify(vectors)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                vectors, identities, voice_error = {}, {}, True
         if not turns and result["segments"]:
             raise RuntimeError("本机说话人分离没有检测到语音，请检查音频或关闭本机说话人分离后重试")
         result["segments"] = assign_speakers(result["segments"], turns)
@@ -154,4 +162,16 @@ class LocalDiarizer:
                            "speaker_identity_verified": False,
                            "diarization_warnings": ["ambiguous_speaker_segments"] if any(
                                not s.get("speaker") for s in result["segments"]) else []})
+        processing["voiceprint_labels"] = list(vectors)
+        processing["speaker_identification"] = identities
+        if voice_error:
+            processing["diarization_warnings"].append("voiceprint_identification_failed")
+        from .speakers import edit_speaker
+        for label, match in identities.items():
+            if any(s.get("speaker") == label for s in result["segments"]):
+                result = edit_speaker(result, label, name=match["name"])
+        if identities:
+            processing = result["processing"]
+            processing["speaker_name_source"] = "local_voiceprint_match"
+            processing.pop("speaker_labels_edited", None)
         return result

@@ -11,7 +11,7 @@ from pathlib import Path
 ARCHIVE_SHA256 = "636b439c75031d892636dfdd2000a0233e4a30a08b030697e91f8aa389431b83"
 ARCHIVE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"
 PREFIX = "sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts"
-FILES = ("bin/sherpa-onnx-offline-speaker-diarization", "lib/libonnxruntime.dylib")
+FILES = ("bin/sherpa-onnx-offline-speaker-diarization", "lib/libonnxruntime.dylib", "lib/libsherpa-onnx-c-api.dylib")
 
 
 def stage(archive_path: Path, runtime: Path) -> None:

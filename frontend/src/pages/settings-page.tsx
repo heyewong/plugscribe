@@ -17,9 +17,9 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
-import { postAction } from "@/lib/api"
+import { fetchVoiceprints, postAction } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import type { Snapshot } from "@/types"
+import type { Snapshot, VoiceprintProfile } from "@/types"
 
 type Pane = "transcription" | "titles" | "files" | "general"
 
@@ -423,9 +423,24 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
 function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue }) {
   const [installing, setInstalling] = useState(false)
   const [ready, setReady] = useState(false)
+  const [profiles, setProfiles] = useState<VoiceprintProfile[]>([])
+  const [removing, setRemoving] = useState<VoiceprintProfile | null>(null)
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     fetch("/api/diarization").then((response) => response.json()).then((value) => setReady(Boolean(value.models_ready))).catch(() => {})
+    fetchVoiceprints().then((value) => setProfiles(value.profiles)).catch(() => {})
   }, [])
+  const remove = async () => {
+    if (!removing) return
+    setBusy(true)
+    try {
+      await postAction("/api/voiceprints/remove", { profile_id: removing.id })
+      setProfiles((current) => current.filter((profile) => profile.id !== removing.id))
+      setRemoving(null)
+      toast.success("已删除声纹档案")
+    } catch (error) { toast.error(error instanceof Error ? error.message : "删除失败") }
+    finally { setBusy(false) }
+  }
   const install = async () => {
     setInstalling(true)
     try {
@@ -436,15 +451,17 @@ function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue })
       toast.error(error instanceof Error ? error.message : "安装失败，请重试")
     } finally { setInstalling(false) }
   }
-  return <section className="mt-6 rounded-xl border bg-card px-5">
-    <SettingRow label="本机说话人分离" hint="对整段录音统一识别声音，避免切片标签换人；不识别真实姓名。"><Switch checked={form.local_diarization} onCheckedChange={(value) => set("local_diarization", value)} /></SettingRow>
+  return <><section className="mt-6 rounded-xl border bg-card px-5">
+    <SettingRow label="本机说话人分离" hint="对整段录音统一识别声音，并尝试匹配你保存的声纹档案。"><Switch checked={form.local_diarization} onCheckedChange={(value) => set("local_diarization", value)} /></SettingRow>
     {form.local_diarization && <>
       <Separator />
       <SettingRow label="声纹模型" hint={ready ? "已安装，音频在本机处理。历史转录需重新转录后才会更新。" : "首次下载约 32 MiB，需要网络和约 96 MiB 空间。未安装时仍使用转录服务的未验证标签。"}><Button variant="outline" size="sm" disabled={installing} onClick={install}>{installing && <Loader2 className="animate-spin" />}{ready ? "重新安装" : "安装模型"}</Button></SettingRow>
       <Separator />
       <SettingRow label="说话人数" hint="0 表示自动估计。只有确定实际人数时才指定；人数正确仍不保证每句归属正确。"><Input type="number" min={0} max={20} className="w-24" value={form.diarization_num_speakers} onChange={(event) => set("diarization_num_speakers", Number(event.target.value))} /></SettingRow>
     </>}
-  </section>
+    <Separator />
+    <div className="space-y-3 py-4"><div className="text-sm font-medium">已记住的说话人</div><p className="text-xs text-muted-foreground">在录音详情确认名字并勾选“记住声音”后，新录音会尝试自动认人。匹配不确定时保留匿名标签；声纹仅保存在本机。</p>{profiles.map((profile) => <div key={profile.id} className="flex items-center justify-between gap-3 text-sm"><span>{profile.name}<span className="ml-2 text-xs text-muted-foreground">{profile.recordings} 条录音建档</span></span><Button size="sm" variant="ghost" onClick={() => setRemoving(profile)}>删除</Button></div>)}{!profiles.length && <p className="text-xs text-muted-foreground">尚未保存声纹档案</p>}</div>
+  </section><Dialog open={Boolean(removing)} onOpenChange={(open) => { if (!open && !busy) setRemoving(null) }}><DialogContent><DialogHeader><DialogTitle>删除“{removing?.name}”的声纹档案？</DialogTitle><DialogDescription>删除后，新录音不会再凭这个档案自动认人。已有稿件中的名字保持不变。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={busy} onClick={() => setRemoving(null)}>取消</Button><Button disabled={busy} onClick={remove}>{busy && <Loader2 className="animate-spin" />}删除档案</Button></DialogFooter></DialogContent></Dialog></>
 }
 
 function MiniMaxCredential({ configured, apiKey, onChange, onClear, onCheck, checking }: { configured: boolean; apiKey: string; onChange: (value: string) => void; onClear: () => void; onCheck: () => void; checking: boolean }) {

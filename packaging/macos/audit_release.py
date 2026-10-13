@@ -51,7 +51,7 @@ def forbidden_bundle_files(app: Path) -> list[str]:
     for path in app.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
-        if path.name in FORBIDDEN_NAMES or path.suffix.lower() in FORBIDDEN_SUFFIXES:
+        if path.name in FORBIDDEN_NAMES or path.suffix.lower() in FORBIDDEN_SUFFIXES or "voiceprints" in path.parts:
             matches.append(str(path.relative_to(app)))
     return sorted(matches)
 

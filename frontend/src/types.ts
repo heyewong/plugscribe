@@ -23,7 +23,15 @@ export interface TranscriptPreview {
     n_speakers?: number | null
     diarization_engine?: string
     diarization_warnings?: string[]
+    voiceprint_labels?: string[]
+    speaker_name_source?: string
   }
+}
+
+export interface VoiceprintProfile {
+  id: string
+  name: string
+  recordings: number
 }
 
 export interface Recording {
