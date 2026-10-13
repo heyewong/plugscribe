@@ -19,6 +19,11 @@ Source: "..\..\build\windows-beta3\shell\*"; DestDir: "{app}\shell"; Flags: recu
 Source: "..\..\build\windows-beta3\backend\*"; DestDir: "{app}\backend"; Flags: recursesubdirs ignoreversion
 Source: "..\..\third_party\webview2\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall ignoreversion
 Source: "PlugScribe.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+[InstallDelete]
+; Frontend assets are content-hashed and change name between builds, and an
+; upgrade only adds and overwrites files. Without this, every earlier build's
+; assets stay next to the current ones and the install directory keeps growing.
+Type: filesandordirs; Name: "{app}\backend\_internal\plugscribe\static"
 [Icons]
 Name: "{group}\PlugScribe"; Filename: "{app}\shell\PlugScribe.Shell.exe"; IconFilename: "{app}\assets\PlugScribe.ico"
 Name: "{commondesktop}\PlugScribe"; Filename: "{app}\shell\PlugScribe.Shell.exe"; IconFilename: "{app}\assets\PlugScribe.ico"; Tasks: desktopicon

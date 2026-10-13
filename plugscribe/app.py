@@ -15,7 +15,7 @@ from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .preflight import run_preflight
 from .startup import enabled as login_start_enabled, set_enabled as set_login_start_enabled
-from . import update_replace
+from . import desktop_exit, update_replace
 from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
@@ -221,8 +221,10 @@ class AppService:
                 return
             # A pending-swap marker only matters while the native shell decides
             # whether to quit; leftover markers from an interrupted update must
-            # not make a later backend exit look like an update.
+            # not make a later backend exit look like an update.  The same
+            # applies to a user-exit marker from a previous session.
             update_replace.clear_pending_marker(self._pipeline.config.app_data_dir)
+            desktop_exit.clear_marker(self._pipeline.config.app_data_dir)
             instance_lock = SingleInstanceLock(self._pipeline.config.app_data_dir / "worker.lock")
             instance_lock.__enter__()
             self._instance_lock = instance_lock
@@ -283,6 +285,14 @@ class AppService:
                 "message": "正在处理录音；确认后才会停止并退出",
                 "error": "需要确认中断当前处理",
             }
+        # Record the explicit intent before stopping so the native shell ends
+        # the whole app instead of treating this exit as a crash to restart.
+        config = self.config
+        app_data_dir = config.app_data_dir if config is not None else self.config_path.parent
+        try:
+            desktop_exit.write_marker(app_data_dir, pid=os.getpid())
+        except OSError:
+            pass  # an unwritable marker must never block an explicit exit
         # Do not wait in the request thread.  The server handler will keep
         # serving this response while a shutdown watcher waits for stop().
         self.stop(timeout=0)

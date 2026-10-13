@@ -25,7 +25,7 @@ internal sealed class ShellForm : Form
     readonly EventWaitHandle activation; readonly Mutex mutex; readonly NotifyIcon tray = new();
     readonly WebView2 web = new(); readonly HttpClient http = new();
     readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    Process? backend; bool closing; int port;
+    Process? backend; bool closing; int port; string? lastLaunchError;
     string BaseUrl => $"http://127.0.0.1:{port}";
     public ShellForm(EventWaitHandle activation, Mutex mutex)
     {
@@ -40,38 +40,79 @@ internal sealed class ShellForm : Form
     }
     void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
     static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
-    static string ConfigPath() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return Path.Combine(d, "config.json"); }
-    async Task StartAsync()
+    static string SupportDirectory() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return d; }
+    static string ConfigPath() => Path.Combine(SupportDirectory(), "config.json");
+    static string UserExitMarker() => Path.Combine(SupportDirectory(), "user-exit.json");
+    async Task<bool> LaunchBackend()
     {
         port = FreePort();
         var shellDirectory = new DirectoryInfo(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
         var installRoot = shellDirectory.Parent?.FullName ?? shellDirectory.FullName;
         var exe = Path.Combine(installRoot, "backend", "PlugScribeBackend.exe");
+        lastLaunchError = null;
         try
         {
             backend = Process.Start(new ProcessStartInfo(exe, $"--config \"{ConfigPath()}\" --port {port} --auth-token {token}") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = installRoot, Environment = { ["PLUGSCRIBE_DESKTOP_EXE"] = Application.ExecutablePath } });
-            if (backend is null) throw new InvalidOperationException("后端进程未启动");
+            if (backend is null) return false;
         }
-        catch (Exception error)
-        {
-            MessageBox.Show($"无法启动 PlugScribe 后端：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            closing = true; tray.Visible = false; BeginInvoke((Action)Close); return;
-        }
-        http.DefaultRequestHeaders.Add("X-PlugScribe-Token", token);
-        var ready = false;
+        catch (Exception error) { lastLaunchError = error.Message; return false; }
+        if (!http.DefaultRequestHeaders.Contains("X-PlugScribe-Token")) http.DefaultRequestHeaders.Add("X-PlugScribe-Token", token);
         for (var i = 0; i < 300; i++)
         {
-            try { if ((await http.GetAsync(BaseUrl + "/api/runtime")).IsSuccessStatusCode) { ready = true; break; } }
+            try { if ((await http.GetAsync(BaseUrl + "/api/runtime")).IsSuccessStatusCode) return true; }
             catch { }
-            if (backend?.HasExited == true) break;
+            if (backend?.HasExited == true) return false;
             await Task.Delay(100);
         }
-        if (!ready)
+        return false;
+    }
+    void StopBackend()
+    {
+        try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
+    }
+    void Shutdown() { if (closing) return; closing = true; tray.Visible = false; Close(); }
+    void OnUi(Action action)
+    {
+        if (closing || IsDisposed) return;
+        try { BeginInvoke(action); } catch (ObjectDisposedException) { } catch (InvalidOperationException) { }
+    }
+    // The shell owns what a backend exit means: an explicit user exit ends the
+    // app, an in-place update leaves a swap marker and ends the app, and anything
+    // else is treated as a crash the shell retries.
+    void WatchBackend()
+    {
+        var current = backend;
+        if (current is null) return;
+        current.WaitForExit();
+        if (closing) return;
+        var marker = UserExitMarker();
+        if (File.Exists(marker))
         {
-            MessageBox.Show("PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            closing = true; tray.Visible = false;
-            try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
-            BeginInvoke((Action)Close); return;
+            try { File.Delete(marker); } catch { }
+            OnUi(Shutdown);
+            return;
+        }
+        for (var attempt = 1; attempt <= 5 && !closing; attempt++)
+        {
+            Thread.Sleep(Math.Min(2000 * attempt, 10000));
+            if (closing) return;
+            if (!LaunchBackend().GetAwaiter().GetResult()) continue;
+            OnUi(() => { if (!closing) web.Source = new Uri(BaseUrl + "/"); });
+            _ = Task.Run(WatchBackend);
+            return;
+        }
+    }
+    async Task StartAsync()
+    {
+        if (!await LaunchBackend())
+        {
+            var detail = lastLaunchError is null
+                ? "PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。"
+                : $"无法启动 PlugScribe 后端：\n{lastLaunchError}";
+            StopBackend();
+            MessageBox.Show(detail, "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Shutdown();
+            return;
         }
         try
         {
@@ -89,10 +130,11 @@ internal sealed class ShellForm : Form
         catch (Exception error)
         {
             MessageBox.Show($"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            closing = true; tray.Visible = false;
-            try { if (backend is { HasExited: false }) backend.Kill(entireProcessTree: true); } catch { }
-            BeginInvoke((Action)Close);
+            StopBackend();
+            Shutdown();
+            return;
         }
+        _ = Task.Run(WatchBackend);
     }
     void OnClosing(object? sender, FormClosingEventArgs e) { if (closing) return; e.Cancel = true; Hide(); }
     async Task ExitAsync()
@@ -112,7 +154,7 @@ internal sealed class ShellForm : Form
         }
         catch { }
         closing = true; tray.Visible = false;
-        if (backend is { HasExited: false }) { if (!backend.WaitForExit(8000)) { try { backend.Kill(entireProcessTree: true); } catch { } } }
+        if (backend is { HasExited: false }) { if (!backend.WaitForExit(8000)) StopBackend(); }
         Close();
     }
     protected override void Dispose(bool disposing) { if (disposing) { closing = true; tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }

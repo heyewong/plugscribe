@@ -14,6 +14,7 @@
 @property(nonatomic,copy) NSString *logDir;
 @property(nonatomic,copy) NSString *cacheDir;
 @property(nonatomic,copy) NSString *pendingSwapMarker;
+@property(nonatomic,copy) NSString *userExitMarker;
 @property(nonatomic,strong) NSFileHandle *logHandle;
 @property(nonatomic,assign) BOOL activeWork;
 @property(nonatomic,assign) BOOL quitting;
@@ -169,10 +170,17 @@
 
 // The backend task owns only the local service. The shell decides what its exit
 // means: a requested quit ends the app, a pending in-place update ends the app so
-// the helper can swap the bundle, and anything else is a crash we retry.
+// the helper can swap the bundle, an explicit user exit ends the app too, and
+// anything else is a crash we retry.
 - (void)backendExited {
     if (self.quitting) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
     if (self.pendingSwapMarker && [[NSFileManager defaultManager] fileExistsAtPath:self.pendingSwapMarker]) {
+        self.quitApproved = YES;
+        [NSApp terminate:nil];
+        return;
+    }
+    if (self.userExitMarker && [[NSFileManager defaultManager] fileExistsAtPath:self.userExitMarker]) {
+        [[NSFileManager defaultManager] removeItemAtPath:self.userExitMarker error:nil];
         self.quitApproved = YES;
         [NSApp terminate:nil];
         return;
@@ -270,6 +278,7 @@ int main(int argc, const char **argv) {
         delegate.cacheDir = cache;
         delegate.logHandle = log;
         delegate.pendingSwapMarker = [support stringByAppendingPathComponent:@"updates/pending-swap.json"];
+        delegate.userExitMarker = [support stringByAppendingPathComponent:@"user-exit.json"];
         if (![delegate startBackend]) {
             NSAlert *alert = [[NSAlert alloc] init];
             alert.messageText = @"PlugScribe 无法启动";
