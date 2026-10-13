@@ -5,4 +5,8 @@ Run-Checked { uv pip install --python .ci-venv/Scripts/python.exe pyinstaller==6
 $env:PLUGSCRIBE_BUILD_PYTHON = (Resolve-Path .ci-venv/Scripts/python.exe).Path
 Run-Checked { powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/prepare_dependencies.ps1 } 'dependency preparation'
 Run-Checked { & $env:PLUGSCRIBE_BUILD_PYTHON -m unittest discover -s tests -p 'test_windows*.py' -v } 'unittest'
-Run-Checked { powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 } 'Windows build'
+# The release version must come from the tag; the packaging default would
+# otherwise stamp every installer with the same stale version.
+$Version = if ($env:CI_COMMIT_TAG) { $env:CI_COMMIT_TAG -replace '^v', '' } else { '0.1.0-beta.6' }
+Write-Host "building Windows installer for $Version"
+Run-Checked { powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version $Version } 'Windows build'

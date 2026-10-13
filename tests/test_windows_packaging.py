@@ -126,5 +126,13 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("releases/tags", publisher)
         self.assertIn("release asset upload could not be verified", publisher)
 
+    def test_windows_build_uses_the_tagged_version(self):
+        root = Path(__file__).parents[1]
+        ci = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")
+        build = (root / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+        self.assertIn("CI_COMMIT_TAG", ci)
+        self.assertIn("build.ps1 -Version $Version", ci)
+        self.assertIn("param([string]$Version", build)
+
 if __name__ == "__main__":
     unittest.main()
