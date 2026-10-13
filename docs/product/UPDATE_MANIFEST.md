@@ -73,14 +73,33 @@ python packaging/update/update_manifest.py validate release.json
 
 所以落地一个 beta 的步骤是：把本次 `release.json` 放进 `0ma-release` 的 `public/plugscribe/beta/v<release>/release.json`、把同内容更新到 `latest.json`，再走控制面的发布（preview → production）。**这一步不改本仓库的 CI**：Forgejo Release 仍是构建记录，公开页面只提供控制面产出的清单与安装包。
 
+## 签名与公告（可选字段）
+
+清单可携带两个可选顶层字段（控制面契约已支持）：
+
+- `signature`：`{"algorithm":"ed25519","key_id","value"}`，签的是**规范字节**——去掉 `signature` 字段、键排序、紧凑分隔符、ASCII 转义的 JSON。
+- `announcement`：`{"id","level","title","body","url"}`，发布时公告；只出现在可变的 `latest.json`，不可变 `release.json` 不带。
+
+签发（私钥由维护者保管，仓库与安装包都不含私钥）：
+
+```sh
+python packaging/update/sign_manifest.py keygen --private-key ~/…/plugscribe-release-signing.key   # 仅首次
+python packaging/update/sign_manifest.py sign --private-key ~/…/plugscribe-release-signing.key \
+  --key-id plugscribe-update-2026 --manifest release.json
+python packaging/update/sign_manifest.py verify --public-key <hex> --manifest release.json
+```
+
+公钥内置在 `plugscribe/update_signing.py::PUBLIC_KEYS`（按 `key_id` 索引，便于轮换）。客户端在清单带 `signature` 时必须验签通过才接受；**自动下载安装要求签名状态为 `verified`**，签名缺失或失败都拒绝安装。
+
 ## 客户端行为
 
 1. 读取 `https://release.0ma.ai/plugscribe/beta/latest.json`，按平台（macOS Apple Silicon / Intel、Windows x64）取条目，与本地 `release_version` 比较。
-2. 有新版时在"关于"页显示版本；点"下载并安装"后由客户端下载该平台安装包：
+2. 校验清单签名：`invalid` 直接判定更新不可用；`verified` / `absent` 继续（后者是过渡态，不满足自动安装条件）。
+3. 有新版时在"关于"页显示版本；点"下载并安装"后由客户端下载该平台安装包：
    - 只接受 `https://release.0ma.ai` 的地址与纯 `.dmg` / `.exe` 文件名；
    - 流式下载到 `.part`，按清单的 `size` 与 `sha256` 校验通过后才落盘，失败删除半包并保持当前版本可用；
    - 校验通过后交给系统默认处理程序（Windows Inno Setup 安装器、macOS 打开 DMG），不静默安装、不替换用户数据。
-3. 网络不可用、清单缺失或平台不在清单内时静默保持现状，不阻断使用，也不做任何在线校验。
+4. 清单里的 `announcement` 在应用顶部显示为可关闭横幅，按 `id` 去重（关闭状态持久保存），网络不可用或清单缺失时静默保持现状。
 
 不做的：不剥离 macOS 隔离属性、不绕过 Gatekeeper、不在应用内删除并替换 `/Applications/*.app`。原地热替换与静默安装留到有代码签名/公证之后再评估；当前一律走系统安装程序与用户的正常确认。
 

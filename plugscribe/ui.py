@@ -734,6 +734,9 @@ def make_handler(service: Any):
                 elif path == "/api/actions/update-install":
                     result = service.update_install(force=True)
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
+                elif path == "/api/actions/dismiss-announcement":
+                    result = service.dismiss_announcement(str(values.get("id") or ""))
+                    self._json(result, HTTPStatus.OK)
                 elif path == "/api/actions/retry":
                     self._json(service.enqueue("retry", task_id=values.get("task_id") or None))
                 elif path == "/api/actions/retranscribe":

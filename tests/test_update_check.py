@@ -9,6 +9,7 @@ from plugscribe.app import AppService
 from plugscribe.config import Config
 from plugscribe.credentials import MemoryCredentialStore
 from plugscribe.pipeline import Pipeline
+from plugscribe import ed25519
 from plugscribe.update_check import (
     UpdateChecker,
     compare_versions,
@@ -16,9 +17,10 @@ from plugscribe.update_check import (
     parse_version,
     platform_key,
 )
+from plugscribe.update_signing import sign_manifest
 
 
-def manifest_bytes(release: str = "0.1.0-beta.7", *, product: str = "plugscribe", desktop: dict | None = None) -> bytes:
+def manifest_bytes(release: str = "0.1.0-beta.7", *, product: str = "plugscribe", desktop: dict | None = None, signature: dict | None = None) -> bytes:
     payload = {
         "schema": 1,
         "product": product,
@@ -26,9 +28,11 @@ def manifest_bytes(release: str = "0.1.0-beta.7", *, product: str = "plugscribe"
         "release": release,
         "published_at": "2026-10-13T11:23:01Z",
         "desktop": desktop if desktop is not None else {
-            "darwin-arm64": {"filename": "a.dmg", "url": "https://release.0ma.ai/dl/plugscribe/beta/v" + release + "/a.dmg", "size": 1, "sha256": "a" * 64},
+            "darwin-arm64": {"filename": "a.dmg", "url": "https://release.0ma.ai/dl/plugscribe/beta/v" + release + "/" + "a" * 64 + "/a.dmg", "size": 1, "sha256": "a" * 64},
         },
     }
+    if signature is not None:
+        payload["signature"] = signature
     return json.dumps(payload).encode("utf-8")
 
 
@@ -78,7 +82,7 @@ class FetchTests(unittest.TestCase):
 
 
 class CheckerTests(unittest.TestCase):
-    def checker(self, current: str, *, payload: bytes | None = None, failing: bool = False, key: str | None = "darwin-arm64"):
+    def checker(self, current: str, *, payload: bytes | None = None, failing: bool = False, key: str | None = "darwin-arm64", public_keys=None):
         def _opener(request, timeout=None):  # noqa: ARG001
             if failing:
                 raise OSError("offline")
@@ -87,6 +91,7 @@ class CheckerTests(unittest.TestCase):
             lambda: current,
             opener=_opener,
             platform_key=lambda: key,
+            public_keys=public_keys,
         )
 
     def test_newer_release_reports_available(self):
@@ -136,6 +141,38 @@ class CheckerTests(unittest.TestCase):
         checker.status()
         self.assertEqual(calls["count"], 2)
 
+    def test_absent_signature_is_reported(self):
+        status = self.checker("0.1.0-beta.6").status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["signature"], "absent")
+
+    def test_valid_signature_is_verified(self):
+        seed = bytes(range(32))
+        signed = sign_manifest(json.loads(manifest_bytes()), seed, key_id="test")
+        status = self.checker(
+            "0.1.0-beta.6",
+            payload=json.dumps(signed).encode(),
+            public_keys={"test": ed25519.public_key(seed)},
+        ).status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["signature"], "verified")
+
+    def test_invalid_signature_blocks_the_update(self):
+        signed = sign_manifest(json.loads(manifest_bytes()), bytes(range(32)), key_id="test")
+        status = self.checker(
+            "0.1.0-beta.6",
+            payload=json.dumps(signed).encode(),
+            public_keys={"test": ed25519.public_key(bytes(reversed(range(32))))},
+        ).status(force=True)
+        self.assertEqual(status["state"], "unavailable")
+        self.assertEqual(status["signature"], "invalid")
+
+    def test_announcement_is_passed_through(self):
+        payload = json.loads(manifest_bytes())
+        payload["announcement"] = {"id": "a1", "level": "info", "title": "t", "body": "b", "url": None}
+        status = self.checker("0.1.0-beta.6", payload=json.dumps(payload).encode()).status(force=True)
+        self.assertEqual(status["announcement"]["id"], "a1")
+
 
 class AppServiceWiringTests(unittest.TestCase):
     def setUp(self):
@@ -168,6 +205,15 @@ class AppServiceWiringTests(unittest.TestCase):
         status = service.update_status(force=True)
         self.assertEqual(status["state"], "available")
         self.assertEqual(status["latest"], "0.1.0-beta.7")
+
+
+    def test_dismiss_announcement_is_persisted(self):
+        service = self.service
+        result = service.dismiss_announcement("2026-10-13-beta6")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(service.update_status()["dismissed_announcement"], "2026-10-13-beta6")
+        with self.assertRaises(ValueError):
+            service.dismiss_announcement("")
 
 
 if __name__ == "__main__":

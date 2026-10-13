@@ -104,6 +104,14 @@ export interface UpdateDownloadState {
   path?: string | null
 }
 
+export interface Announcement {
+  id: string
+  level: "info" | "warning" | "critical"
+  title: string
+  body: string
+  url?: string | null
+}
+
 export interface UpdateState {
   state: "unknown" | "up_to_date" | "available" | "unavailable" | "unsupported"
   current?: string
@@ -115,6 +123,9 @@ export interface UpdateState {
   published_at?: string
   checked_at?: string
   message?: string
+  signature?: "verified" | "absent" | "invalid"
+  announcement?: Announcement | null
+  dismissed_announcement?: string | null
   download?: UpdateDownloadState
 }
 

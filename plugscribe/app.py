@@ -797,7 +797,15 @@ class AppService:
     def update_status(self, *, force: bool = False) -> dict[str, Any]:
         status = dict(self.update_checker.status(force=force))
         status["download"] = self.update_download_state()
+        status["dismissed_announcement"] = self.database.get_state("dismissed_announcement") if self.database else None
         return status
+
+    def dismiss_announcement(self, announcement_id: str) -> dict[str, Any]:
+        if not isinstance(announcement_id, str) or not announcement_id.strip():
+            raise ValueError("公告参数无效")
+        if self.database is not None:
+            self.database.set_state("dismissed_announcement", announcement_id.strip())
+        return {"accepted": True, "message": "已关闭公告"}
 
     def update_download_state(self) -> dict[str, Any]:
         with self._update_lock:
@@ -811,6 +819,8 @@ class AppService:
         status = self.update_checker.status(force=force)
         if status.get("state") != "available":
             return {"accepted": False, "message": "当前没有可安装的新版本"}
+        if status.get("signature") != "verified":
+            return {"accepted": False, "message": "更新信息未通过签名校验，已拒绝自动安装"}
         with self._update_lock:
             if self._update_download["state"] in {"downloading", "launching"}:
                 return {"accepted": False, "message": "更新正在处理中"}

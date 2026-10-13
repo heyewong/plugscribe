@@ -169,21 +169,28 @@ class AppServiceInstallTests(unittest.TestCase):
         return path
 
     def install_available(self):
-        from plugscribe.update_check import UpdateChecker
+        import json
 
-        payload = {
+        from plugscribe import ed25519
+        from plugscribe.update_check import UpdateChecker
+        from plugscribe.update_signing import sign_manifest
+
+        seed = bytes(range(32))
+        payload = sign_manifest({
             "schema": 1, "product": "plugscribe", "channel": "beta",
             "release": "0.1.0-beta.7", "published_at": "2026-10-13T11:23:01Z",
             "desktop": {"darwin-arm64": {"filename": "PlugScribe-unsigned-arm64.dmg",
                                          "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.7/" + "c" * 64 + "/PlugScribe-unsigned-arm64.dmg",
                                          "size": 9, "sha256": "c" * 64}},
-        }
-        import json
+        }, seed, key_id="test")
 
         def opener(request, timeout=None):  # noqa: ARG001
             return FakeStream(json.dumps(payload).encode())
 
-        self.service.update_checker = UpdateChecker(lambda: "0.1.0-beta.6", opener=opener, platform_key=lambda: "darwin-arm64")
+        self.service.update_checker = UpdateChecker(
+            lambda: "0.1.0-beta.6", opener=opener, platform_key=lambda: "darwin-arm64",
+            public_keys={"test": ed25519.public_key(seed)},
+        )
 
     def wait_for_terminal(self) -> dict:
         deadline = time.time() + 5
@@ -210,6 +217,28 @@ class AppServiceInstallTests(unittest.TestCase):
         self.service.update_checker = UpdateChecker(lambda: "0.1.0-beta.9", opener=lambda *a, **k: FakeStream(b"{}"), platform_key=lambda: None)
         result = self.service.update_install(force=True)
         self.assertFalse(result["accepted"])
+
+    def test_unsigned_manifest_blocks_install(self):
+        import json
+
+        from plugscribe.update_check import UpdateChecker
+
+        payload = {
+            "schema": 1, "product": "plugscribe", "channel": "beta",
+            "release": "0.1.0-beta.7", "published_at": "2026-10-13T11:23:01Z",
+            "desktop": {"darwin-arm64": {"filename": "PlugScribe-unsigned-arm64.dmg",
+                                         "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.7/" + "c" * 64 + "/PlugScribe-unsigned-arm64.dmg",
+                                         "size": 9, "sha256": "c" * 64}},
+        }
+
+        def opener(request, timeout=None):  # noqa: ARG001
+            return FakeStream(json.dumps(payload).encode())
+
+        self.service.update_checker = UpdateChecker(lambda: "0.1.0-beta.6", opener=opener, platform_key=lambda: "darwin-arm64")
+        result = self.service.update_install(force=True)
+        self.assertFalse(result["accepted"])
+        self.assertEqual(self.built, [])
+        self.assertEqual(self.launched, [])
 
     def test_update_status_exposes_download_state(self):
         self.install_available()

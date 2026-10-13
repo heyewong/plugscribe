@@ -18,8 +18,10 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.request import Request, urlopen
+
+from .update_signing import verify_manifest
 
 
 MANIFEST_URL = "https://release.0ma.ai/plugscribe/beta/latest.json"
@@ -84,6 +86,7 @@ class UpdateChecker:
         opener: Callable[..., Any] = urlopen,
         clock: Callable[[], float] = time.time,
         platform_key: Callable[[], str | None] = platform_key,
+        public_keys: Mapping[Any, bytes] | None = None,
     ):
         self.current_version = current_version
         self.url = url
@@ -92,6 +95,7 @@ class UpdateChecker:
         self.opener = opener
         self.clock = clock
         self.platform_key = platform_key
+        self.public_keys = public_keys
         self._lock = threading.Lock()
         self._result: dict[str, Any] | None = None
         self._checked_at = 0.0
@@ -141,6 +145,9 @@ class UpdateChecker:
             return {**base, "state": "unavailable", "message": "暂时无法获取更新信息"}
         if manifest.get("schema") != 1 or manifest.get("product") != "plugscribe":
             return {**base, "state": "unavailable", "message": "更新信息格式无法识别"}
+        signature_state = verify_manifest(manifest, self.public_keys)
+        if signature_state == "invalid":
+            return {**base, "state": "unavailable", "signature": "invalid", "message": "更新信息签名校验失败"}
         latest = str(manifest.get("release") or "")
         desktop = manifest.get("desktop")
         entry = desktop.get(key) if isinstance(desktop, dict) else None
@@ -158,5 +165,7 @@ class UpdateChecker:
             "sha256": entry.get("sha256"),
             "size": entry.get("size"),
             "published_at": manifest.get("published_at"),
+            "signature": signature_state,
+            "announcement": manifest.get("announcement"),
         }
         return result

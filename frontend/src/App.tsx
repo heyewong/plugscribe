@@ -6,7 +6,7 @@ import { AppSidebar, type LibraryFilter } from "@/components/app-sidebar"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
-import { fetchSnapshot } from "@/lib/api"
+import { fetchSnapshot, postAction } from "@/lib/api"
 import { LibraryPage } from "@/pages/library-page"
 import type { Snapshot } from "@/types"
 
@@ -61,6 +61,7 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
     <SidebarProvider style={{ "--sidebar-width": "14.5rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}>
       <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} aboutActive={aboutActive} onAbout={() => navigate("/about")} />
       <SidebarInset className="h-svh overflow-hidden">
+        <AnnouncementBanner snapshot={snapshot} onRefresh={onRefresh} />
         <Routes>
           <Route path="/" element={<LibraryPage snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} />} />
           <Route path="/settings" element={<Suspense fallback={<Splash />}><SettingsPage snapshot={snapshot} onSaved={onRefresh} /></Suspense>} />
@@ -70,6 +71,39 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
       </SidebarInset>
       <Toaster richColors position="bottom-right" />
     </SidebarProvider>
+  )
+}
+
+function AnnouncementBanner({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => void }) {
+  const update = snapshot.runtime?.update
+  const announcement = update?.announcement
+  const [busy, setBusy] = useState(false)
+  if (!announcement || update?.dismissed_announcement === announcement.id) return null
+  const tone = announcement.level === "critical"
+    ? "border-destructive/30 bg-destructive/10"
+    : announcement.level === "warning"
+      ? "border-amber-500/30 bg-amber-500/10"
+      : "border-border bg-muted"
+  const dismiss = async () => {
+    setBusy(true)
+    try {
+      await postAction("/api/actions/dismiss-announcement", { id: announcement.id })
+      onRefresh()
+    } catch {
+      // 关闭失败不阻断使用，公告保留到下次刷新。
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`flex items-start gap-3 border-b px-5 py-3 ${tone}`} role="status">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium">{announcement.title}</div>
+        {announcement.body && <div className="mt-0.5 text-xs leading-5 opacity-80">{announcement.body}</div>}
+      </div>
+      {announcement.url && <a className="shrink-0 self-center text-xs underline" href={announcement.url} target="_blank" rel="noreferrer">了解更多</a>}
+      <Button variant="ghost" size="sm" className="shrink-0" onClick={dismiss} disabled={busy}>关闭</Button>
+    </div>
   )
 }
 
