@@ -76,8 +76,13 @@ python packaging/update/update_manifest.py validate release.json
 ## 客户端行为
 
 1. 读取 `https://release.0ma.ai/plugscribe/beta/latest.json`，按平台（macOS Apple Silicon / Intel、Windows x64）取条目，与本地 `release_version` 比较。
-2. 有新版时在"关于"页显示版本与下载入口；下载后按 `size` 与 `sha256` 校验，失败保持当前版本可用。
+2. 有新版时在"关于"页显示版本；点"下载并安装"后由客户端下载该平台安装包：
+   - 只接受 `https://release.0ma.ai` 的地址与纯 `.dmg` / `.exe` 文件名；
+   - 流式下载到 `.part`，按清单的 `size` 与 `sha256` 校验通过后才落盘，失败删除半包并保持当前版本可用；
+   - 校验通过后交给系统默认处理程序（Windows Inno Setup 安装器、macOS 打开 DMG），不静默安装、不替换用户数据。
 3. 网络不可用、清单缺失或平台不在清单内时静默保持现状，不阻断使用，也不做任何在线校验。
+
+不做的：不剥离 macOS 隔离属性、不绕过 Gatekeeper、不在应用内删除并替换 `/Applications/*.app`。原地热替换与静默安装留到有代码签名/公证之后再评估；当前一律走系统安装程序与用户的正常确认。
 
 ## 测试
 

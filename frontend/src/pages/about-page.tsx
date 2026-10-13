@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, ArrowUpRight, Download, Layers3, RefreshCw, Sparkles } from "lucide-react"
+import { ArrowRight, ArrowUpRight, Download, Layers3, LoaderCircle, RefreshCw, Sparkles } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { postAction } from "@/lib/api"
-import type { Snapshot, UpdateState } from "@/types"
+import type { Snapshot, UpdateDownloadState, UpdateState } from "@/types"
 
 function updateLabel(update?: UpdateState): string {
   switch (update?.state) {
@@ -18,6 +18,25 @@ function updateLabel(update?: UpdateState): string {
       return update.message || ""
     default:
       return "尚未检查更新"
+  }
+}
+
+function downloadLabel(download?: UpdateDownloadState): string {
+  switch (download?.state) {
+    case "downloading": {
+      const total = download.total || 0
+      const received = download.received || 0
+      const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0
+      return `正在下载更新 ${percent}%`
+    }
+    case "launching":
+      return "正在启动安装程序…"
+    case "launched":
+      return "安装程序已启动，完成后请重新打开 PlugScribe。"
+    case "failed":
+      return download.error || "更新失败，请稍后重试"
+    default:
+      return ""
   }
 }
 
@@ -35,7 +54,17 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
       setChecking(false)
     }
   }
+  const install = async () => {
+    try {
+      await postAction("/api/actions/update-install")
+    } catch {
+      // 失败状态由服务端返回并在下一次刷新中体现。
+    }
+  }
   const available = update?.state === "available"
+  const download = update?.download
+  const installing = download?.state === "downloading" || download?.state === "launching"
+  const downloadMessage = downloadLabel(download)
   return <>
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-5">
       <SidebarTrigger className="md:hidden" />
@@ -51,12 +80,20 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
           <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
           <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
           <div className="space-y-2">
-            <Button asChild><a href={available && update?.download_url ? update.download_url : "https://0ma.ai/plugscribe/download"}><Download />{available ? `下载新版本 ${update?.latest}` : "下载与更新"}<ArrowUpRight /></a></Button>
+            {available ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={install} disabled={installing}>{installing ? <LoaderCircle className="animate-spin" /> : <Download />}{installing ? "正在准备更新…" : "下载并安装"}</Button>
+                {update?.download_url && <Button variant="outline" asChild><a href={update.download_url}>仅下载安装包<ArrowUpRight /></a></Button>}
+              </div>
+            ) : (
+              <Button asChild><a href="https://0ma.ai/plugscribe/download"><Download />下载与更新<ArrowUpRight /></a></Button>
+            )}
             <div className="flex items-center gap-3">
               <Button variant="outline" size="sm" onClick={check} disabled={checking}><RefreshCw className={checking ? "animate-spin" : undefined} />{checking ? "正在检查…" : "检查更新"}</Button>
               <span className="text-xs text-muted-foreground">{updateLabel(update)}</span>
             </div>
-            <p className="text-xs text-muted-foreground">下载新版，退出后覆盖安装。录音库与设置保留。</p>
+            {downloadMessage && <p className="text-xs text-muted-foreground">{downloadMessage}</p>}
+            <p className="text-xs text-muted-foreground">{available ? "下载并校验后会自动打开安装程序；录音库与设置保留。" : "下载新版，退出后覆盖安装。录音库与设置保留。"}</p>
           </div>
         </section>
         <section className="overflow-hidden rounded-2xl border border-indigo-950/10 bg-[#171b35] text-white shadow-[0_12px_36px_-16px_rgba(35,43,93,0.4)]">

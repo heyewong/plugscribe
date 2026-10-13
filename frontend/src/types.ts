@@ -95,16 +95,27 @@ export interface BatchState {
   all_supported_recordings_secured?: boolean
 }
 
+export interface UpdateDownloadState {
+  state: "idle" | "downloading" | "launching" | "launched" | "failed"
+  received?: number
+  total?: number
+  version?: string | null
+  error?: string | null
+  path?: string | null
+}
+
 export interface UpdateState {
   state: "unknown" | "up_to_date" | "available" | "unavailable" | "unsupported"
   current?: string
   latest?: string
+  filename?: string
   download_url?: string
   sha256?: string
   size?: number
   published_at?: string
   checked_at?: string
   message?: string
+  download?: UpdateDownloadState
 }
 
 export interface Snapshot {

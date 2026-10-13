@@ -153,6 +153,7 @@ class UpdateChecker:
             **base,
             "state": "available" if comparison > 0 else "up_to_date",
             "latest": latest,
+            "filename": entry.get("filename"),
             "download_url": entry.get("url"),
             "sha256": entry.get("sha256"),
             "size": entry.get("size"),

@@ -16,6 +16,7 @@ from .pipeline import Pipeline
 from .preflight import run_preflight
 from .startup import enabled as login_start_enabled, set_enabled as set_login_start_enabled
 from .update_check import UpdateChecker
+from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
 
 
@@ -86,13 +87,19 @@ class AppService:
         opener: Callable[[Path], None] | None = None,
         credential_store: Any | None = None,
         clock: Callable[[], float] = time.time,
+        update_downloader: Callable[..., Path] | None = None,
     ):
         self.config_path = expand_path(config_path)
         self._pipeline_factory = pipeline_factory
         self._notifier = notifier or default_notifier()
         self._opener = opener or default_opener
         self._clock = clock
+        self._update_downloader = update_downloader or download_installer
         self.update_checker = UpdateChecker(release_version)
+        self._update_lock = threading.Lock()
+        self._update_download: dict[str, Any] = {
+            "state": "idle", "received": 0, "total": 0, "version": None, "error": None, "path": None,
+        }
         if credential_store is None:
             from .credentials import default_credential_store, development_credential_store
             credential_store = development_credential_store() or default_credential_store()
@@ -788,7 +795,58 @@ class AppService:
                 "bundled_tools_ready": value.bundled_tools_ready, "required_bytes": value.required_bytes}
 
     def update_status(self, *, force: bool = False) -> dict[str, Any]:
-        return self.update_checker.status(force=force)
+        status = dict(self.update_checker.status(force=force))
+        status["download"] = self.update_download_state()
+        return status
+
+    def update_download_state(self) -> dict[str, Any]:
+        with self._update_lock:
+            return dict(self._update_download)
+
+    def _set_update_download(self, **changes: Any) -> None:
+        with self._update_lock:
+            self._update_download.update(changes)
+
+    def update_install(self, *, force: bool = False) -> dict[str, Any]:
+        status = self.update_checker.status(force=force)
+        if status.get("state") != "available":
+            return {"accepted": False, "message": "当前没有可安装的新版本"}
+        with self._update_lock:
+            if self._update_download["state"] in {"downloading", "launching"}:
+                return {"accepted": False, "message": "更新正在处理中"}
+            self._update_download = {
+                "state": "downloading",
+                "received": 0,
+                "total": int(status.get("size") or 0),
+                "version": status.get("latest"),
+                "error": None,
+                "path": None,
+            }
+        entry = {key: status.get(key) for key in ("filename", "download_url", "size", "sha256")}
+        threading.Thread(target=self._run_update_install, args=(entry,), name="plugscribe-update-install", daemon=True).start()
+        return {"accepted": True, "message": "已开始下载更新"}
+
+    def _run_update_install(self, entry: dict[str, Any]) -> None:
+        config = self.config
+        if config is None:
+            self._set_update_download(state="failed", error="尚未完成设置，无法下载更新")
+            return
+
+        def progress(received: int, total: int) -> None:
+            self._set_update_download(received=received, total=total)
+
+        try:
+            path = self._update_downloader(entry, config.app_data_dir / "updates", on_progress=progress)
+        except InstallError as error:
+            self._set_update_download(state="failed", error=short_error(error))
+            return
+        self._set_update_download(state="launching", path=str(path), received=path.stat().st_size, total=path.stat().st_size)
+        try:
+            launch_installer(path, launcher=self._opener)
+        except (InstallError, OSError) as error:
+            self._set_update_download(state="failed", error=short_error(error))
+            return
+        self._set_update_download(state="launched")
 
     def runtime(self) -> dict[str, Any]:
         from . import platform_support
