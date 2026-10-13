@@ -85,12 +85,13 @@ class PipelineTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def make_pipeline(self, transcriber=None, exporter=None, copy_func=None):
+    def make_pipeline(self, transcriber=None, exporter=None, copy_func=None, clock=None):
         return Pipeline(
             self.config,
             transcriber=transcriber or FakeTranscriber(),
             exporter=exporter,
             copy_func=copy_func,
+            clock=clock or time.time,
         )
 
     def test_normal_import_exports_timestamped_markdown_and_exact_audio_copy(self):
@@ -251,19 +252,20 @@ class PipelineTests(unittest.TestCase):
             output_dir=self.output,
             app_data_dir=self.app_data,
             model_path=self.config.model_path,
-            stable_window_seconds=0.05,
+            stable_window_seconds=30,
             retry_backoff_seconds=0,
             scan_interval_seconds=0.01,
         )
+        now = [1000.0]
         source_file = self.source / "growing.wav"
         source_file.write_bytes(b"part one")
         transcriber = FakeTranscriber()
-        pipeline = self.make_pipeline(transcriber)
+        pipeline = self.make_pipeline(transcriber, clock=lambda: now[0])
 
         first = pipeline.scan_once()
         self.assertEqual(first["actions"][0]["action"], "waiting_stable")
         self.assertEqual(transcriber.calls, 0)
-        time.sleep(0.07)
+        now[0] += self.config.stable_window_seconds
         second = pipeline.scan_once()
         self.assertEqual(second["actions"][0]["action"], "processed")
 

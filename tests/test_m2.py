@@ -17,6 +17,11 @@ from plugscribe.pipeline import Pipeline
 from plugscribe.preflight import run_preflight
 
 
+# CI shares a busy desktop with the developer; wait for the observed state
+# instead of assuming a fixed wall-clock budget for worker scheduling.
+WAIT_TIMEOUT = 30.0
+
+
 class FakeTranscriber:
     def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
         return {
@@ -149,7 +154,7 @@ class M2Tests(unittest.TestCase):
         class BlockedTranscriber(FakeTranscriber):
             def transcribe(self, audio_path, *, task_id, content_hash, source_filename):
                 transcription_started.set()
-                release_transcription.wait(3)
+                release_transcription.wait(WAIT_TIMEOUT)
                 return super().transcribe(audio_path, task_id=task_id, content_hash=content_hash, source_filename=source_filename)
 
         service = AppService(self.root / "config.json", initial_config=self.config(),
@@ -157,7 +162,7 @@ class M2Tests(unittest.TestCase):
                              notifier=lambda *args: notifications.append(args))
         service.start()
         try:
-            deadline = time.time() + 3
+            deadline = time.time() + WAIT_TIMEOUT
             while time.time() < deadline and not (transcription_started.is_set() and notifications):
                 time.sleep(0.03)
             self.assertTrue(transcription_started.is_set())
@@ -167,7 +172,7 @@ class M2Tests(unittest.TestCase):
             disconnected_source = self.root / "source-disconnected"
             self.source.rename(disconnected_source)
             release_transcription.set()
-            deadline = time.time() + 3
+            deadline = time.time() + WAIT_TIMEOUT
             while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
                 time.sleep(0.03)
             self.assertEqual(service.snapshot()["summary"]["completed"], 1)
@@ -205,11 +210,11 @@ class M2Tests(unittest.TestCase):
                              pipeline_factory=lambda c: Pipeline(c, transcriber=StopAwareTranscriber()),
                              notifier=lambda *args: None)
         service.start()
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and not transcription_started.is_set():
             time.sleep(0.03)
         self.assertTrue(transcription_started.is_set())
-        service.stop(timeout=3)
+        service.stop(timeout=WAIT_TIMEOUT)
 
         interrupted = next(task for task in service.database.list_tasks() if task["original_filename"] == "interrupted.mp3")
         self.assertEqual(interrupted["stage"], "imported")
@@ -221,7 +226,7 @@ class M2Tests(unittest.TestCase):
                                 notifier=lambda *args: None)
         recovered.start()
         try:
-            deadline = time.time() + 3
+            deadline = time.time() + WAIT_TIMEOUT
             while time.time() < deadline and recovered.snapshot()["summary"]["completed"] < 1:
                 time.sleep(0.03)
             self.assertEqual(recovered.snapshot()["summary"]["completed"], 1)
@@ -238,7 +243,7 @@ class M2Tests(unittest.TestCase):
                              notifier=lambda *args: notifications.append(args))
         service.start()
         try:
-            deadline = time.time() + 3
+            deadline = time.time() + WAIT_TIMEOUT
             while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
                 time.sleep(0.03)
             self.assertTrue(any("转录完成" in title for title, _, _ in notifications))
@@ -256,7 +261,7 @@ class M2Tests(unittest.TestCase):
                              pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber(), copy_func=interrupted_copy),
                              notifier=lambda *args: notifications.append(args))
         service.start()
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
             time.sleep(0.03)
         snapshot = service.snapshot()
@@ -298,7 +303,7 @@ class M2Tests(unittest.TestCase):
                              pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()),
                              notifier=failing_notifier)
         service.start()
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
             time.sleep(0.03)
         snapshot = service.snapshot()
@@ -325,13 +330,13 @@ class M2Tests(unittest.TestCase):
         service = AppService(self.root / "config.json", initial_config=self.config(),
                              pipeline_factory=lambda c: Pipeline(c, transcriber=transcriber), notifier=lambda *args: None)
         service.start()
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
             time.sleep(0.03)
         failed_task = service.snapshot()["tasks"][0]
         response = service.enqueue("retry", task_id=failed_task["id"])
         self.assertTrue(response["accepted"])
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
             time.sleep(0.03)
         self.assertEqual(service.snapshot()["summary"]["completed"], 1)
@@ -348,13 +353,13 @@ class M2Tests(unittest.TestCase):
         service = AppService(self.root / "config.json", initial_config=self.config(),
                              pipeline_factory=lambda c: Pipeline(c, transcriber=AlwaysFail()), notifier=lambda *args: None)
         service.start()
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
             time.sleep(0.03)
         failed_task = service.snapshot()["tasks"][0]
         response = service.enqueue("retry", task_id=failed_task["id"])
         self.assertTrue(response["accepted"])
-        deadline = time.time() + 3
+        deadline = time.time() + WAIT_TIMEOUT
         action = None
         while time.time() < deadline:
             action = service.action(response["action_id"])
@@ -405,7 +410,7 @@ class M2Tests(unittest.TestCase):
             response = connection.getresponse()
             page = response.read().decode("utf-8")
             token = re.search(r"const TOKEN='([^']+)'", page).group(1)
-            task_deadline = time.time() + 3
+            task_deadline = time.time() + WAIT_TIMEOUT
             while time.time() < task_deadline and service.snapshot()["summary"]["completed"] < 1:
                 time.sleep(0.03)
             task_id = next(task["id"] for task in service.snapshot()["tasks"] if task["stage"] == "completed")
