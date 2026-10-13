@@ -400,6 +400,15 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
             shutil.copytree(app, dmg_root / APP_NAME, symlinks=True)
             (dmg_root / "Applications").symlink_to("/Applications")
             run([command("hdiutil"), "create", "-volname", "PlugScribe", "-srcfolder", str(dmg_root), "-ov", "-format", "UDZO", str(dmg)])
+            # APFS image creation can leave its temporary device attached on
+            # macOS. Verify needs exclusive access to this newly created image.
+            images = plistlib.loads(subprocess.check_output([command("hdiutil"), "info", "-plist"]))
+            for image in images.get("images", []):
+                if Path(image.get("image-path", "")).resolve() != dmg.resolve():
+                    continue
+                for entity in image.get("system-entities", []):
+                    if entity.get("content-hint") == "GUID_partition_scheme":
+                        run([command("hdiutil"), "detach", entity["dev-entry"]])
             run([command("hdiutil"), "verify", str(dmg)])
         finally:
             shutil.rmtree(dmg_root, ignore_errors=True)
