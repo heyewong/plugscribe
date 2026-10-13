@@ -7,10 +7,20 @@
 @property(nonatomic,strong) NSStatusItem *statusItem;
 @property(nonatomic,strong) NSMenuItem *statusLine;
 @property(nonatomic,strong) NSTask *task;
+@property(nonatomic,copy) NSString *pythonPath;
+@property(nonatomic,copy) NSString *appRoot;
+@property(nonatomic,copy) NSString *runtimeDir;
+@property(nonatomic,copy) NSString *supportDir;
+@property(nonatomic,copy) NSString *logDir;
+@property(nonatomic,copy) NSString *cacheDir;
+@property(nonatomic,copy) NSString *pendingSwapMarker;
+@property(nonatomic,strong) NSFileHandle *logHandle;
 @property(nonatomic,assign) BOOL activeWork;
 @property(nonatomic,assign) BOOL quitting;
 @property(nonatomic,assign) BOOL quitApproved;
 @property(nonatomic,assign) NSUInteger startupAttempts;
+@property(nonatomic,assign) NSUInteger restartAttempts;
+@property(nonatomic,copy) NSString *lastLaunchError;
 @end
 
 @implementation PlugScribeDelegate
@@ -80,6 +90,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.quitting) return;
             if (!error && http.statusCode == 200 && self.task.isRunning) {
+                self.restartAttempts = 0;
                 [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:8765/"]]];
                 [self pollStatus];
             } else if (++self.startupAttempts >= 60) {
@@ -153,12 +164,63 @@
     self.quitting = YES;
     self.statusLine.title = @"状态：正在退出";
     if (!self.task.isRunning) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
-    __weak PlugScribeDelegate *weakSelf = self;
-    self.task.terminationHandler = ^(NSTask *finished) {
-        (void)finished;
-        dispatch_async(dispatch_get_main_queue(), ^{ weakSelf.quitApproved = YES; [NSApp terminate:nil]; });
-    };
     [self.task terminate];
+}
+
+// The backend task owns only the local service. The shell decides what its exit
+// means: a requested quit ends the app, a pending in-place update ends the app so
+// the helper can swap the bundle, and anything else is a crash we retry.
+- (void)backendExited {
+    if (self.quitting) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
+    if (self.pendingSwapMarker && [[NSFileManager defaultManager] fileExistsAtPath:self.pendingSwapMarker]) {
+        self.quitApproved = YES;
+        [NSApp terminate:nil];
+        return;
+    }
+    if (self.restartAttempts >= 5) {
+        self.statusLine.title = @"状态：已停止（自动重启已放弃）";
+        return;
+    }
+    self.restartAttempts += 1;
+    NSTimeInterval delay = MIN(2.0 * (NSTimeInterval)self.restartAttempts, 10.0);
+    self.statusLine.title = @"状态：正在重启服务";
+    __weak PlugScribeDelegate *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PlugScribeDelegate *strongSelf = weakSelf;
+        if (strongSelf && !strongSelf.quitting) [strongSelf startBackend];
+    });
+}
+
+- (BOOL)startBackend {
+    self.startupAttempts = 0;
+    self.activeWork = NO;
+    NSTask *task = [NSTask new];
+    task.launchPath = self.pythonPath;
+    task.arguments = @[@"-m",@"plugscribe",@"app",@"--config",[self.supportDir stringByAppendingPathComponent:@"config.json"]];
+    task.currentDirectoryPath = self.appRoot;
+    task.standardOutput = self.logHandle;
+    task.standardError = self.logHandle;
+    NSString *runtime = self.runtimeDir;
+    task.environment = @{@"PYTHONNOUSERSITE":@"1",@"PYTHONDONTWRITEBYTECODE":@"1",@"PYTHONPATH":self.appRoot,
+        @"PLUGSCRIBE_APP_SUPPORT":self.supportDir,
+        @"PLUGSCRIBE_LOG_DIR":self.logDir,
+        @"PLUGSCRIBE_CACHE_DIR":self.cacheDir,
+        @"TMPDIR":self.cacheDir,
+        @"PATH":[NSString stringWithFormat:@"%@:/usr/bin:/bin", runtime]};
+    __weak PlugScribeDelegate *weakSelf = self;
+    task.terminationHandler = ^(NSTask *finished) {
+        (void)finished;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf backendExited]; });
+    };
+    NSError *error = nil;
+    if (![task launchAndReturnError:&error]) {
+        self.lastLaunchError = error.localizedDescription;
+        return NO;
+    }
+    self.task = task;
+    self.statusLine.title = @"状态：正在启动";
+    [self waitForBackend];
+    return YES;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
     (void)application;
@@ -200,20 +262,18 @@ int main(int argc, const char **argv) {
         PlugScribeDelegate *delegate = [PlugScribeDelegate new];
         application.delegate = delegate;
         [application setActivationPolicy:NSApplicationActivationPolicyRegular];
-        delegate.task = [NSTask new];
-        delegate.task.launchPath = python;
-        delegate.task.arguments = @[@"-m",@"plugscribe",@"app",@"--config",[support stringByAppendingPathComponent:@"config.json"]];
-        delegate.task.currentDirectoryPath = root;
-        delegate.task.standardOutput = log;
-        delegate.task.standardError = log;
-        delegate.task.environment = @{@"PYTHONNOUSERSITE":@"1",@"PYTHONDONTWRITEBYTECODE":@"1",@"PYTHONPATH":root,
-            @"PLUGSCRIBE_APP_SUPPORT":support,@"PLUGSCRIBE_LOG_DIR":logs,@"PLUGSCRIBE_CACHE_DIR":cache,
-            @"TMPDIR":cache,@"PATH":[NSString stringWithFormat:@"%@:/usr/bin:/bin", runtime]};
-        NSError *error = nil;
-        if (![delegate.task launchAndReturnError:&error]) {
+        delegate.pythonPath = python;
+        delegate.appRoot = root;
+        delegate.runtimeDir = runtime;
+        delegate.supportDir = support;
+        delegate.logDir = logs;
+        delegate.cacheDir = cache;
+        delegate.logHandle = log;
+        delegate.pendingSwapMarker = [support stringByAppendingPathComponent:@"updates/pending-swap.json"];
+        if (![delegate startBackend]) {
             NSAlert *alert = [[NSAlert alloc] init];
             alert.messageText = @"PlugScribe 无法启动";
-            alert.informativeText = error.localizedDescription ?: @"无法启动本地服务";
+            alert.informativeText = delegate.lastLaunchError ?: @"无法启动本地服务";
             [alert runModal];
             return 1;
         }

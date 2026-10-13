@@ -31,6 +31,8 @@ function downloadLabel(download?: UpdateDownloadState): string {
     }
     case "launching":
       return "正在启动安装程序…"
+    case "restarting":
+      return "正在重启应用以完成更新…"
     case "launched":
       return "安装程序已启动，完成后请重新打开 PlugScribe。"
     case "failed":

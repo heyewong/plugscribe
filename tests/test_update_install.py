@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from plugscribe.update_install import (
     InstallError,
@@ -195,7 +196,7 @@ class AppServiceInstallTests(unittest.TestCase):
     def wait_for_terminal(self) -> dict:
         deadline = time.time() + 5
         state = self.service.update_download_state()
-        while time.time() < deadline and state["state"] in {"downloading", "launching"}:
+        while time.time() < deadline and state["state"] in {"downloading", "launching", "restarting"}:
             time.sleep(0.01)
             state = self.service.update_download_state()
         return state
@@ -246,6 +247,58 @@ class AppServiceInstallTests(unittest.TestCase):
         self.assertEqual(status["state"], "available")
         self.assertIn("download", status)
         self.assertEqual(status["download"]["state"], "idle")
+
+    def test_in_place_update_uses_shutdown_hook_instead_of_opening_the_dmg(self):
+        self.install_available()
+        staged: list[tuple] = []
+
+        def fake_in_place(dmg, *, target_app, app_data_dir, launcher_pid, version):
+            staged.append((dmg.name, str(target_app), version, launcher_pid))
+            return {"staged": "s", "marker": "m", "helper": "h"}
+
+        self.service._update_in_place = fake_in_place
+        shutdown: list[bool] = []
+        self.service.set_shutdown_hook(lambda: shutdown.append(True))
+        with patch("plugscribe.update_replace.running_app_bundle", return_value=Path("/Applications/PlugScribe.app")), \
+             patch("plugscribe.update_replace.supported", return_value=True):
+            result = self.service.update_install(force=True)
+            self.assertTrue(result["accepted"])
+            state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "launched")
+        self.assertEqual(len(staged), 1)
+        self.assertTrue(staged[0][0].endswith(".dmg"))
+        self.assertEqual(staged[0][2], "0.1.0-beta.7")
+        self.assertEqual(shutdown, [True])
+        self.assertEqual(self.launched, [])
+
+    def test_in_place_failure_falls_back_to_opening_the_dmg(self):
+        self.install_available()
+
+        def failing_in_place(*args, **kwargs):
+            raise OSError("staging failed")
+
+        self.service._update_in_place = failing_in_place
+        shutdown: list[bool] = []
+        self.service.set_shutdown_hook(lambda: shutdown.append(True))
+        with patch("plugscribe.update_replace.running_app_bundle", return_value=Path("/Applications/PlugScribe.app")), \
+             patch("plugscribe.update_replace.supported", return_value=True):
+            self.service.update_install(force=True)
+            state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "launched")
+        self.assertEqual(shutdown, [])
+        self.assertEqual(len(self.launched), 1)
+
+    def test_install_is_refused_while_transcribing(self):
+        self.install_available()
+        self.service.database.create_task({
+            "id": "busy", "content_hash": "h", "original_filename": "a.mp3", "source_path": "/tmp/a.mp3",
+            "source_size": 1, "source_mtime_ns": 1, "source_mtime": "2026-10-14", "discovered_at": "2026-10-14",
+            "imported_at": "2026-10-14", "imported_path": "/tmp/a.mp3", "stage": "transcribing", "status": "running",
+            "created_at": "2026-10-14", "updated_at": "2026-10-14",
+        })
+        result = self.service.update_install(force=True)
+        self.assertFalse(result["accepted"])
+        self.assertEqual(self.built, [])
 
 
 if __name__ == "__main__":

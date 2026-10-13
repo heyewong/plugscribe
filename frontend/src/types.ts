@@ -96,7 +96,7 @@ export interface BatchState {
 }
 
 export interface UpdateDownloadState {
-  state: "idle" | "downloading" | "launching" | "launched" | "failed"
+  state: "idle" | "downloading" | "launching" | "restarting" | "launched" | "failed"
   received?: number
   total?: number
   version?: string | null

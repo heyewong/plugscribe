@@ -15,6 +15,7 @@ from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .preflight import run_preflight
 from .startup import enabled as login_start_enabled, set_enabled as set_login_start_enabled
+from . import update_replace
 from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
@@ -88,6 +89,7 @@ class AppService:
         credential_store: Any | None = None,
         clock: Callable[[], float] = time.time,
         update_downloader: Callable[..., Path] | None = None,
+        update_in_place: Callable[..., dict] | None = None,
     ):
         self.config_path = expand_path(config_path)
         self._pipeline_factory = pipeline_factory
@@ -95,6 +97,8 @@ class AppService:
         self._opener = opener or default_opener
         self._clock = clock
         self._update_downloader = update_downloader or download_installer
+        self._update_in_place = update_in_place or update_replace.prepare_in_place_update
+        self._shutdown_hook: Callable[[], None] | None = None
         self.update_checker = UpdateChecker(release_version)
         self._update_lock = threading.Lock()
         self._update_download: dict[str, Any] = {
@@ -215,6 +219,10 @@ class AppService:
                 return
             if self._pipeline is None:
                 return
+            # A pending-swap marker only matters while the native shell decides
+            # whether to quit; leftover markers from an interrupted update must
+            # not make a later backend exit look like an update.
+            update_replace.clear_pending_marker(self._pipeline.config.app_data_dir)
             instance_lock = SingleInstanceLock(self._pipeline.config.app_data_dir / "worker.lock")
             instance_lock.__enter__()
             self._instance_lock = instance_lock
@@ -821,8 +829,10 @@ class AppService:
             return {"accepted": False, "message": "当前没有可安装的新版本"}
         if status.get("signature") != "verified":
             return {"accepted": False, "message": "更新信息未通过签名校验，已拒绝自动安装"}
+        if self._has_active_work():
+            return {"accepted": False, "message": "正在处理录音，完成后再更新"}
         with self._update_lock:
-            if self._update_download["state"] in {"downloading", "launching"}:
+            if self._update_download["state"] in {"downloading", "launching", "restarting"}:
                 return {"accepted": False, "message": "更新正在处理中"}
             self._update_download = {
                 "state": "downloading",
@@ -835,6 +845,19 @@ class AppService:
         entry = {key: status.get(key) for key in ("filename", "download_url", "size", "sha256")}
         threading.Thread(target=self._run_update_install, args=(entry,), name="plugscribe-update-install", daemon=True).start()
         return {"accepted": True, "message": "已开始下载更新"}
+
+    def _has_active_work(self) -> bool:
+        database = self.database
+        if database is None:
+            return False
+        for task in database.list_tasks(limit=200):
+            if task["status"] == "running" or task["stage"] in {"importing", "transcribing", "exporting"}:
+                return True
+        return False
+
+    def set_shutdown_hook(self, hook: Callable[[], None] | None) -> None:
+        """Register how the backend should stop itself (used by updates)."""
+        self._shutdown_hook = hook
 
     def _run_update_install(self, entry: dict[str, Any]) -> None:
         config = self.config
@@ -851,6 +874,33 @@ class AppService:
             self._set_update_download(state="failed", error=short_error(error))
             return
         self._set_update_download(state="launching", path=str(path), received=path.stat().st_size, total=path.stat().st_size)
+
+        # macOS: replace the verified bundle in place, then let the native shell
+        # exit so the helper can swap it. Any staging failure falls back to the
+        # normal installer/DMG flow.
+        target = update_replace.running_app_bundle()
+        if (
+            self._shutdown_hook is not None
+            and target is not None
+            and path.suffix.lower() == ".dmg"
+            and update_replace.supported(target)
+        ):
+            try:
+                self._update_in_place(
+                    path,
+                    target_app=target,
+                    app_data_dir=config.app_data_dir,
+                    launcher_pid=os.getppid(),
+                    version=str(self._update_download.get("version") or ""),
+                )
+            except (InstallError, update_replace.ReplaceError, OSError):
+                pass  # fall through to opening the DMG
+            else:
+                self._set_update_download(state="restarting")
+                self._shutdown_hook()
+                self._set_update_download(state="launched")
+                return
+
         try:
             launch_installer(path, launcher=self._opener)
         except (InstallError, OSError) as error:
