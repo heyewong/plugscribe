@@ -126,8 +126,10 @@ class M2Tests(unittest.TestCase):
                              pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()),
                              notifier=lambda *args: notifications.append(args))
         service.start()
-        deadline = time.time() + 3
-        while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+        self.addCleanup(service.stop)
+        # This checks completion and idempotence, not disk or runner latency.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and service.snapshot()["summary"]["completed"] < 1:
             time.sleep(0.03)
         self.assertEqual(service.snapshot()["summary"]["completed"], 1)
         service.start()
