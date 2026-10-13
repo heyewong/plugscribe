@@ -41,6 +41,8 @@ interface FormValues {
   skip_silence: boolean
   silence_skip_threshold_db: number
   include_speakers: boolean
+  local_diarization: boolean
+  diarization_num_speakers: number
   output_formats: string[]
   login_start: boolean
   title_enabled: boolean
@@ -95,6 +97,8 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     skip_silence: boolean("skip_silence", true),
     silence_skip_threshold_db: number("silence_skip_threshold_db", -35),
     include_speakers: boolean("include_speakers", true),
+    local_diarization: boolean("local_diarization", true),
+    diarization_num_speakers: number("diarization_num_speakers", 0),
     output_formats: formats,
     login_start: boolean("login_start", false),
     title_enabled: boolean("title_enabled", false),
@@ -403,6 +407,7 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
       <Separator />
       <SettingRow label="说话人"><Switch checked={form.include_speakers} onCheckedChange={(value) => set("include_speakers", value)} /></SettingRow>
     </section>
+    {supportsLocal && <DiarizationSettings form={form} set={set} />}
     {remote && <details className="mt-6 rounded-xl border bg-card px-5">
       <summary className="cursor-pointer select-none py-4 text-sm font-medium">长录音</summary>
       <Separator />
@@ -413,6 +418,33 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
       <SettingRow label="上下文重叠"><NumberWithUnit value={hub ? form.stt_hub_overlap_seconds : form.minimax_overlap_seconds} unit="秒" onChange={(value) => set(hub ? "stt_hub_overlap_seconds" : "minimax_overlap_seconds", value)} /></SettingRow>
     </details>}
   </>
+}
+
+function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue }) {
+  const [installing, setInstalling] = useState(false)
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    fetch("/api/diarization").then((response) => response.json()).then((value) => setReady(Boolean(value.models_ready))).catch(() => {})
+  }, [])
+  const install = async () => {
+    setInstalling(true)
+    try {
+      await postAction("/api/diarization/install", {})
+      setReady(true)
+      toast.success("说话人模型已安装并校验")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "安装失败，请重试")
+    } finally { setInstalling(false) }
+  }
+  return <section className="mt-6 rounded-xl border bg-card px-5">
+    <SettingRow label="本机说话人分离" hint="对整段录音统一识别声音，避免切片标签换人；不识别真实姓名。"><Switch checked={form.local_diarization} onCheckedChange={(value) => set("local_diarization", value)} /></SettingRow>
+    {form.local_diarization && <>
+      <Separator />
+      <SettingRow label="声纹模型" hint={ready ? "已安装，音频在本机处理。历史转录需重新转录后才会更新。" : "首次下载约 32 MiB，需要网络和约 96 MiB 空间。未安装时仍使用转录服务的未验证标签。"}><Button variant="outline" size="sm" disabled={installing} onClick={install}>{installing && <Loader2 className="animate-spin" />}{ready ? "重新安装" : "安装模型"}</Button></SettingRow>
+      <Separator />
+      <SettingRow label="说话人数" hint="0 表示自动估计。只有确定实际人数时才指定；人数正确仍不保证每句归属正确。"><Input type="number" min={0} max={20} className="w-24" value={form.diarization_num_speakers} onChange={(event) => set("diarization_num_speakers", Number(event.target.value))} /></SettingRow>
+    </>}
+  </section>
 }
 
 function MiniMaxCredential({ configured, apiKey, onChange, onClear, onCheck, checking }: { configured: boolean; apiKey: string; onChange: (value: string) => void; onClear: () => void; onCheck: () => void; checking: boolean }) {

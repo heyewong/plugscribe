@@ -50,6 +50,8 @@ npm --prefix frontend ci
 npm --prefix frontend run lint
 npm --prefix frontend run build
 "$PYTHON" packaging/macos/prepare_dependencies.py
+DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$HOME/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"}
+"$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime build/macos/local-runtime-candidate
 "$PYTHON" packaging/macos/release_self_use.py \
   --version "$VERSION" \
   --force \

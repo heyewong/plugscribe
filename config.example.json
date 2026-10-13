@@ -1,6 +1,8 @@
 {
   "source_dir": "/Volumes/录音笔/RECORD",
-  "sources": ["/Volumes/录音笔/RECORD"],
+  "sources": [
+    "/Volumes/录音笔/RECORD"
+  ],
   "output_dir": "~/Documents/PlugScribe",
   "app_data_dir": "~/Library/Application Support/PlugScribe",
   "model_path": "~/Models/ggml-large-v3-turbo.bin",
@@ -22,10 +24,16 @@
   "minimax_overlap_seconds": 2,
   "minimax_silence_threshold_db": -35,
   "minimax_silence_duration": 0.45,
-  "output_formats": ["markdown", "txt", "srt"],
+  "output_formats": [
+    "markdown",
+    "txt",
+    "srt"
+  ],
   "include_timestamps": true,
   "include_speakers": true,
   "title_enabled": false,
   "title_provider": "deepseek",
-  "title_model": "deepseek-flash"
+  "title_model": "deepseek-flash",
+  "local_diarization": true,
+  "diarization_num_speakers": 0
 }

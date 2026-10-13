@@ -77,13 +77,15 @@ class Exporter:
                 return candidate
             counter += 1
 
-    def _segment_line(self, segment: dict[str, Any], *, timestamp: bool | None = None) -> str:
+    def _segment_line(self, segment: dict[str, Any], *, timestamp: bool | None = None, names: dict | None = None) -> str:
         parts: list[str] = []
         use_timestamp = self.include_timestamps if timestamp is None else timestamp
         if use_timestamp:
             parts.append(f"[{format_timestamp(float(segment.get('start', 0)))}]")
         if self.include_speakers and segment.get("speaker") is not None:
-            parts.append(speaker_label(segment["speaker"]))
+            parts.append((names or {}).get(str(segment["speaker"])) or speaker_label(segment["speaker"]))
+        elif self.include_speakers and segment.get("speaker_status") in {"ambiguous", "no_speaker_evidence"}:
+            parts.append("说话人待确认")
         parts.append(str(segment.get("text", "")).strip())
         return " ".join(part for part in parts if part)
 
@@ -98,19 +100,21 @@ class Exporter:
             "## 逐字稿",
             "",
         ]
+        if transcript.get("processing", {}).get("diarization_warnings"):
+            lines.extend(["> 说话人归属存在待确认片段；匿名标签不代表已确认的真实姓名。", ""])
         segments = transcript.get("segments") or []
         if not segments or not str(transcript.get("text") or "").strip():
             lines.append("> 未识别到有效语音。")
         else:
             for segment in segments:
-                lines.append(self._segment_line(segment))
+                lines.append(self._segment_line(segment, names=transcript.get("speaker_names")))
         lines.append("")
         return "\n".join(lines)
 
     def _text(self, transcript: dict[str, Any]) -> str:
         segments = transcript.get("segments") or []
         if segments:
-            return "\n".join(self._segment_line(segment) for segment in segments if str(segment.get("text", "")).strip()) + "\n"
+            return "\n".join(self._segment_line(segment, names=transcript.get("speaker_names")) for segment in segments if str(segment.get("text", "")).strip()) + "\n"
         return str(transcript.get("text") or "").strip() + "\n"
 
     def _srt(self, transcript: dict[str, Any]) -> str:
@@ -119,7 +123,7 @@ class Exporter:
             segments = [{"start": 0, "end": 0, "text": transcript["text"]}]
         blocks: list[str] = []
         for index, segment in enumerate(segments, 1):
-            text = self._segment_line(segment, timestamp=False)
+            text = self._segment_line(segment, timestamp=False, names=transcript.get("speaker_names"))
             if not text:
                 continue
             blocks.append(
@@ -141,6 +145,17 @@ class Exporter:
             else:
                 atomic_copy_verified(imported_path, audio_path, task["content_hash"])
 
+            return self.rewrite(task, transcript, directory=directory, audio_name=audio_path.name)
+        except ExportError:
+            raise
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            raise ExportError(f"导出失败：{error}") from error
+
+    def rewrite(self, task: Any, transcript: dict[str, Any], *, directory: Path | None = None, audio_name: str | None = None) -> dict[str, str]:
+        """Rewrite generated transcripts without reading or copying the audio."""
+        directory = directory or Path(task["output_dir"])
+        audio_name = audio_name or ("original" + (Path(task["original_filename"]).suffix.lower() or ".audio"))
+        try:
             transcript_path = directory / "transcript.json"
             atomic_write_json(transcript_path, transcript)
             exported = {
@@ -149,7 +164,7 @@ class Exporter:
                 "transcript_hash": file_hash(transcript_path),
             }
             if "markdown" in self.formats:
-                generated_markdown = self._markdown(task, transcript, audio_path.name)
+                generated_markdown = self._markdown(task, transcript, audio_name)
                 markdown_path = Path(task["markdown_path"]) if task["markdown_path"] else directory / "transcript.md"
                 if markdown_path.exists():
                     existing_hash = file_hash(markdown_path)
@@ -173,7 +188,5 @@ class Exporter:
                 atomic_write_text(srt_path, self._srt(transcript))
                 exported.update({"srt_path": str(srt_path), "srt_hash": file_hash(srt_path)})
             return exported
-        except ExportError:
-            raise
         except (OSError, ValueError, json.JSONDecodeError) as error:
             raise ExportError(f"导出失败：{error}") from error

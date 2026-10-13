@@ -115,6 +115,7 @@ class RecordingService:
             preview = ""
             preview_segments = 0
             preview_processing = None
+            speaker_names = {}
             transcript_segments: list[dict[str, Any]] = []
             path = value.get("result_path")
             if path and Path(path).is_file():
@@ -124,11 +125,13 @@ class RecordingService:
                     transcript_segments = _transcript_segments(payload)
                     preview_segments = len(transcript_segments)
                     preview_processing = payload.get("processing")
+                    speaker_names = payload.get("speaker_names") or {}
                 except (OSError, ValueError, TypeError):
                     preview = ""
             dto["transcript_preview"] = preview
             dto["preview"] = {"text": preview, "segments": preview_segments,
                                "transcript_segments": transcript_segments,
+                               "speaker_names": speaker_names,
                                "processing": preview_processing}
             title = self.db.title_for_task(value["id"])
             dto["title"] = _row_dict(title) if title else None

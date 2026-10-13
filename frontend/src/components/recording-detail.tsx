@@ -61,6 +61,10 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const [savingTitle, setSavingTitle] = useState(false)
   const [confirmRegenerate, setConfirmRegenerate] = useState(false)
   const [requestingTitle, setRequestingTitle] = useState(false)
+  const [editingSpeaker, setEditingSpeaker] = useState<string | null>(null)
+  const [speakerTarget, setSpeakerTarget] = useState("")
+  const [speakerDraft, setSpeakerDraft] = useState("")
+  const [savingSpeaker, setSavingSpeaker] = useState(false)
   const detail = useQuery({
     queryKey: ["recording", id],
     queryFn: () => fetchRecording(id),
@@ -70,10 +74,15 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const transcriptSegments = recording?.preview?.transcript_segments || []
   const hasSpeakers = transcriptSegments.some((segment) => segment.speaker)
   const turns = hasSpeakers ? speakerTurns(transcriptSegments) : []
+  const speakerLabels = [...new Set(transcriptSegments.flatMap((segment) => segment.speaker ? [segment.speaker] : []))]
+  const names = recording?.preview?.speaker_names || {}
+  const nameFor = (label: string | null) => label ? names[label] || speakerName(label) : speakerName(null)
 
   useEffect(() => {
     if (recording) setDraftTitle(recordingTitle(recording))
   }, [recording])
+
+  useEffect(() => { setEditingSpeaker(null) }, [id])
 
   if (!recording) {
     return <div className="space-y-3 p-5"><Skeleton className="h-7 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="mt-8 h-44 w-full" /></div>
@@ -112,6 +121,31 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
     } finally {
       setSavingTitle(false)
     }
+  }
+
+  const startSpeakerEdit = (label: string) => {
+    setEditingSpeaker(label)
+    setSpeakerTarget("")
+    setSpeakerDraft(names[label] || "")
+  }
+  const saveSpeaker = async () => {
+    if (!editingSpeaker || savingSpeaker) return
+    if (!speakerTarget && !speakerDraft.trim()) return toast.error("请输入说话人名字")
+    setSavingSpeaker(true)
+    try {
+      await patchAction(`/api/recordings/${encodeURIComponent(recording.id)}/speaker`, {
+        speaker: editingSpeaker,
+        ...(speakerTarget ? { target: speakerTarget } : { name: speakerDraft.trim() }),
+      })
+      toast.success("整份稿件的说话人已更新")
+      setEditingSpeaker(null)
+      await detail.refetch()
+      onChanged()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法更新说话人")
+      await detail.refetch()
+      onChanged()
+    } finally { setSavingSpeaker(false) }
   }
 
   const hasTitle = Boolean(recording.topic_title?.trim()) && ["llm", "manual"].includes(recording.title_source || "")
@@ -197,14 +231,15 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           <section>
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-xs font-medium text-muted-foreground">转录</h3>
-              {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(hasSpeakers ? turns.map((turn) => `${speakerName(turn.speaker)}  ${transcriptTime(turn.start)}\n${turn.text.join("\n")}`).join("\n\n") : recording.preview?.text || "").then(() => toast.success("已复制"))}><Copy className="size-3.5" />复制</Button>}
+              {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(hasSpeakers ? turns.map((turn) => `${nameFor(turn.speaker)}  ${transcriptTime(turn.start)}\n${turn.text.join("\n")}`).join("\n\n") : recording.preview?.text || "").then(() => toast.success("已复制"))}><Copy className="size-3.5" />复制</Button>}
             </div>
+            {recording.preview?.processing?.diarization_warnings?.length ? <p className="mb-3 rounded-md bg-muted p-3 text-xs text-muted-foreground">说话人归属存在待确认片段，请对照音频核实。标签不代表已确认的真实姓名。</p> : null}
             {hasSpeakers ? (
               <div className="space-y-4">
                 {turns.map((turn, index) => (
                   <div key={`${turn.start}-${index}`} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-7">
                     <div className="pt-0.5">
-                      <div className="font-medium text-foreground/80">{speakerName(turn.speaker)}</div>
+                      {turn.speaker && recording.stage === "completed" ? <button type="button" className="flex max-w-full items-center gap-1 text-left font-medium text-foreground/80 hover:text-primary" aria-label={`编辑${nameFor(turn.speaker)}`} onClick={() => startSpeakerEdit(turn.speaker!)}><span className="break-all">{nameFor(turn.speaker)}</span><Pencil className="size-3 shrink-0" /></button> : <div className="font-medium text-foreground/80">{nameFor(turn.speaker)}</div>}
                       <div className="font-mono text-[11px] leading-5 text-muted-foreground">{transcriptTime(turn.start)}</div>
                     </div>
                     <p className="min-w-0 whitespace-pre-wrap break-words text-foreground/90">{turn.text.join("\n")}</p>
@@ -232,6 +267,18 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
           </details>
         </div>
       </ScrollArea>
+      <Dialog open={editingSpeaker !== null} onOpenChange={(open) => { if (!open && !savingSpeaker) setEditingSpeaker(null) }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>编辑说话人</DialogTitle><DialogDescription>修改本条录音中“{nameFor(editingSpeaker)}”的全部发言，稿件和导出文件一起更新。</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            <label className="block space-y-2 text-sm"><span>归属</span><select className="h-9 w-full rounded-md border bg-background px-3" value={speakerTarget} disabled={savingSpeaker} onChange={(event) => setSpeakerTarget(event.target.value)}><option value="">填写名字</option>{speakerLabels.filter((label) => label !== editingSpeaker).map((label) => <option key={label} value={label}>{nameFor(label)}</option>)}</select></label>
+            {!speakerTarget && <label className="block space-y-2 text-sm"><span>名字</span><Input autoFocus value={speakerDraft} maxLength={40} disabled={savingSpeaker} placeholder="例如：宝爷" onChange={(event) => setSpeakerDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveSpeaker() }} /></label>}
+            {speakerTarget && <p className="text-sm text-muted-foreground">全部归到“{nameFor(speakerTarget)}”。请确认这两个标签确实是同一个人。</p>}
+            <p className="text-xs text-muted-foreground">仅作用于当前稿件，不会自动识别其他录音中的同一个人。重新转录后需要重新确认。</p>
+          </div>
+          <DialogFooter><Button variant="outline" disabled={savingSpeaker} onClick={() => setEditingSpeaker(null)}>取消</Button><Button disabled={savingSpeaker} onClick={saveSpeaker}>{savingSpeaker && <Loader2 className="animate-spin" />}保存</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={confirmRegenerate} onOpenChange={setConfirmRegenerate}>
         <DialogContent>
           <DialogHeader><DialogTitle>替换手工标题？</DialogTitle><DialogDescription>重新生成会替换你编辑过的标题。原始文件名不会改变。</DialogDescription></DialogHeader>

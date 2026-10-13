@@ -30,6 +30,12 @@ FORBIDDEN_NAMES = {"config.json", "my_config.json"}
 FORBIDDEN_SUFFIXES = (".wav", ".mp3", ".m4a", ".sqlite", ".sqlite3", ".db")
 
 
+def is_macho(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(4) in (bytes.fromhex(value) for value in (
+            "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"))
+
+
 def _otool_dependencies(binary: Path) -> list[str]:
     try:
         result = subprocess.run(["otool", "-L", str(binary)], capture_output=True, text=True, check=False)
@@ -37,7 +43,7 @@ def _otool_dependencies(binary: Path) -> list[str]:
         return []
     if result.returncode != 0:
         return []
-    return [line.strip().split(" (", 1)[0] for line in result.stdout.splitlines()[1:] if line.strip().startswith("/")]
+    return [line.strip().split(" (", 1)[0] for line in result.stdout.splitlines()[1:] if line[:1].isspace() and line.strip().startswith("/")]
 
 
 def forbidden_bundle_files(app: Path) -> list[str]:
@@ -99,8 +105,10 @@ def absolute_external_links(app: Path) -> list[dict[str, str]]:
     return failures
 
 
-def _python_smoke(app: Path) -> dict[str, Any]:
-    python = app / "Contents/Frameworks/Python.framework/Versions/3.14/bin/python3"
+def _python_smoke(app: Path, *, architecture: str = "arm64") -> dict[str, Any]:
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    python = app / f"Contents/Frameworks/Python.framework/Versions/{info.get('PlugScribePythonVersion', '3.14')}/bin/python3"
+    prefix = ["arch", f"-{architecture}"]
     source = app / "Contents/Resources/app"
     if not python.is_file() or not source.is_dir():
         return {"ok": False, "error": "bundle Python 或 PlugScribe 源码目录缺失"}
@@ -113,11 +121,11 @@ def _python_smoke(app: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="plugscribe-release-audit-") as directory:
         code = "import lzma, sqlite3, ssl, plugscribe; print(sqlite3.sqlite_version, ssl.OPENSSL_VERSION)"
         result = subprocess.run(
-            [str(python), "-c", code], cwd=directory, env=environment,
+            prefix + [str(python), "-c", code], cwd=directory, env=environment,
             capture_output=True, text=True, check=False,
         )
         help_result = subprocess.run(
-            [str(python), "-m", "plugscribe", "--help"], cwd=directory, env=environment,
+            prefix + [str(python), "-m", "plugscribe", "--help"], cwd=directory, env=environment,
             capture_output=True, text=True, check=False,
         )
     return {
@@ -128,7 +136,7 @@ def _python_smoke(app: Path) -> dict[str, Any]:
     }
 
 
-def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> dict[str, Any]:
+def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False, architecture: str = "arm64") -> dict[str, Any]:
     app = app.expanduser().resolve()
     errors: list[str] = []
     warnings: list[str] = []
@@ -169,15 +177,26 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> di
     runtime_architectures = bundled_runtime_architectures(app)
     checks["bundled_runtime_architectures"] = runtime_architectures
     non_arm64 = [name for name, description in runtime_architectures.items()
-                  if "arm64" not in description.lower()]
+                  if architecture not in description.lower()]
     if non_arm64:
-        errors.append("包内本机转录工具不是 arm64：" + ", ".join(non_arm64))
+        errors.append("包内本机转录工具架构不符：" + ", ".join(non_arm64))
+    native_architecture_failures = []
+    for binary in app.rglob("*"):
+        if not binary.is_file() or binary.is_symlink():
+            continue
+        if is_macho(binary):
+            slices = subprocess.run(["lipo", "-archs", str(binary)], capture_output=True, text=True).stdout.split()
+            if architecture not in slices:
+                native_architecture_failures.append(str(binary.relative_to(app)))
+    checks["native_architecture_failures"] = native_architecture_failures
+    if native_architecture_failures:
+        errors.append("包内原生文件缺少目标架构：" + ", ".join(native_architecture_failures[:5]))
     links = absolute_external_links(app)
     checks["external_macho_links"] = links
     if links:
         errors.append("包内存在未重定位的外部 Mach-O 依赖")
 
-    smoke = _python_smoke(app)
+    smoke = _python_smoke(app, architecture=architecture)
     checks["python_smoke"] = smoke
     if not smoke["ok"]:
         errors.append("bundled Python 导入或 CLI smoke test 失败")
@@ -207,11 +226,12 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False) -> di
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="只读审计 PlugScribe macOS 自用发行包")
+    parser.add_argument("--architecture", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("app", type=Path, help="PlugScribe.app 路径")
     parser.add_argument("--dmg", type=Path)
     parser.add_argument("--verify-dmg", action="store_true")
     args = parser.parse_args()
-    report = audit(args.app, args.dmg, verify_dmg=args.verify_dmg)
+    report = audit(args.app, args.dmg, verify_dmg=args.verify_dmg, architecture=args.architecture)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ok"] else 1
 

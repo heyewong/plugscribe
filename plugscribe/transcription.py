@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
@@ -30,6 +30,8 @@ class Segment:
     end: float
     text: str
     speaker: str | None = None
+    provider_speaker: str | None = None
+    speaker_chunk: int | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class Transcript:
                     "end": segment.end,
                     "text": segment.text,
                     **({"speaker": segment.speaker} if segment.speaker is not None else {}),
+                    **({"provider_speaker": segment.provider_speaker, "speaker_chunk": segment.speaker_chunk}
+                       if segment.provider_speaker is not None else {}),
                 }
                 for segment in self.segments
             ],
@@ -130,6 +134,8 @@ def _merge_overlap_duplicates(
                 max(previous.end, segment.end),
                 _merge_duplicate_text(previous, segment, common),
                 speaker=previous.speaker or segment.speaker,
+                provider_speaker=previous.provider_speaker or segment.provider_speaker,
+                speaker_chunk=previous.speaker_chunk if previous.provider_speaker is not None else segment.speaker_chunk,
             )
             continue
         merged.append(segment)
@@ -139,104 +145,51 @@ def _merge_overlap_duplicates(
 def _align_chunk_speakers(
     segments: list[Segment],
     previous_segments: list[Segment],
-    *,
-    anchor_seconds: float = 4.0,
 ) -> list[Segment]:
-    """Map provider-local speaker IDs onto IDs already used by earlier chunks.
+    """Align only repeated speech; proximity and equal label names are not identity.
 
-    Diarization services commonly restart labels such as ``SPEAKER_00`` for
-    every request.  The overlap window gives us a small, but useful, temporal
-    anchor for reconciling those labels.  If there is no evidence, the raw
-    label is retained rather than inventing a confident identity.
+    Examine the entire shared audio window, including both sides of a turn.
+    Unanchored or conflicting labels remain unknown. Provider labels are kept
+    separately by the adapter so callers can inspect the unresolved chunk.
     """
-    local_speakers = list(dict.fromkeys(
-        segment.speaker for segment in segments if segment.speaker is not None
-    ))
-    known_speakers = list(dict.fromkeys(
-        segment.speaker for segment in previous_segments if segment.speaker is not None
-    ))
-    if not local_speakers or not known_speakers:
+    if not previous_segments:
         return segments
-
-    scores: dict[str, dict[str, float]] = {
-        local: {known: 0.0 for known in known_speakers}
-        for local in local_speakers
-    }
-    current_start = min((segment.start for segment in segments), default=0.0)
-    previous_tail = [
-        segment for segment in previous_segments
-        if segment.end >= current_start - anchor_seconds
-    ]
-    current_head = [
-        segment for segment in segments
-        if segment.start <= current_start + anchor_seconds
-    ]
-    for current in current_head:
+    scores: dict[str, dict[str, float]] = {}
+    for current in segments:
         if current.speaker is None:
             continue
-        has_overlap = False
+        votes = scores.setdefault(current.speaker, {})
+        current_text = _normalised_segment_text(current.text)
         for previous in previous_segments:
             if previous.speaker is None:
                 continue
             overlap = min(current.end, previous.end) - max(current.start, previous.start)
-            if overlap > 0:
-                scores[current.speaker][previous.speaker] += overlap
-                has_overlap = True
-        if has_overlap:
-            continue
-        # A silence cut can leave no overlapping speech at all. Use the
-        # nearest preceding voiced segment as a weak continuity anchor; direct
-        # overlap above always wins because its score is larger and exact.
-        preceding = [
-            previous for previous in previous_tail
-            if previous.speaker is not None and previous.end <= current.start
-            and current.start - previous.end <= anchor_seconds
-        ]
-        if preceding:
-            nearest = min(preceding, key=lambda item: current.start - item.end)
-            gap = current.start - nearest.end
-            scores[current.speaker][nearest.speaker] += max(0.01, anchor_seconds - gap) * 0.25
+            if overlap <= 0:
+                continue
+            previous_text = _normalised_segment_text(previous.text)
+            common = SequenceMatcher(None, previous_text, current_text, autojunk=False).find_longest_match(
+                0, len(previous_text), 0, len(current_text))
+            # Timestamps alone confuse simultaneous speakers. Short interjections
+            # are also poor identity anchors, even when both requests say “嗯”.
+            repeated = (len(current_text) >= 4 and len(previous_text) >= 4
+                        and (current_text == previous_text or common.size >= 8))
+            if repeated:
+                votes[previous.speaker] = votes.get(previous.speaker, 0.0) + overlap
 
-    # Assign the strongest anchors first, while keeping the mapping one-to-one
-    # within a chunk.  This handles the usual two-speaker swap and also leaves
-    # room for a new third speaker when the overlap contains no evidence.
     mapping: dict[str, str] = {}
-    available = set(known_speakers)
-    ranked = sorted(
-        local_speakers,
-        key=lambda local: max(scores[local].values(), default=0.0),
-        reverse=True,
-    )
-    for local in ranked:
-        candidates = [known for known in known_speakers if known in available]
-        if not candidates:
-            break
-        best = max(candidates, key=lambda known: scores[local][known])
-        if scores[local][best] <= 0:
+    for local, votes in scores.items():
+        ranked = sorted(votes, key=votes.get, reverse=True)
+        if not ranked or votes[ranked[0]] < 0.25:
             continue
-        mapping[local] = best
-        available.remove(best)
-
-    for local in local_speakers:
-        if local in mapping:
+        # A local ID matching two identities is not a safe mapping.
+        if len(ranked) > 1 and votes[ranked[1]] >= votes[ranked[0]] * 0.25:
             continue
-        if local in available:
-            mapping[local] = local
-            available.remove(local)
-
-    # When the provider reports the same number of speakers in both chunks,
-    # an unanchored local label is the remaining global identity.  This is the
-    # common case where the overlap contains only one of two speakers and the
-    # other label would otherwise collapse onto its raw name.
-    if mapping and len(local_speakers) == len(known_speakers):
-        for local in local_speakers:
-            if local not in mapping and available:
-                mapping[local] = available.pop()
-
-    return [
-        Segment(segment.start, segment.end, segment.text, mapping.get(segment.speaker, segment.speaker))
-        for segment in segments
-    ]
+        mapping[local] = ranked[0]
+    # Two local IDs claiming the same global person can be provider splitting
+    # or a bad anchor. Do not resolve this by assigning the runner-up identity.
+    collisions = {known for known in mapping.values() if list(mapping.values()).count(known) > 1}
+    mapping = {local: known for local, known in mapping.items() if known not in collisions}
+    return [replace(segment, speaker=mapping.get(segment.speaker)) for segment in segments]
 
 
 def _parse_timestamp(value: Any, *, milliseconds: bool = False) -> float | None:
@@ -663,7 +616,7 @@ class MiniMaxTranscriber:
                 raise TranscriptionError("转录缓存进度无法读取，请检查本地缓存") from error
         with tempfile.TemporaryDirectory(prefix="plugscribe-minimax-") as temporary_dir:
             chunks = self._split_audio(audio_path, Path(temporary_dir))
-            for chunk, offset in chunks:
+            for chunk_index, (chunk, offset) in enumerate(chunks):
                 cache_path = self._chunk_cache_path(chunk, offset)
                 payload = None
                 if cache_path and cache_path.is_file():
@@ -699,6 +652,8 @@ class MiniMaxTranscriber:
                             end=segment.end + offset,
                             text=segment.text,
                             speaker=segment.speaker,
+                            provider_speaker=segment.speaker,
+                            speaker_chunk=chunk_index,
                         ))
                 elif transcript.text:
                     duration = float(payload.get("duration") or self.chunk_seconds)
@@ -706,7 +661,6 @@ class MiniMaxTranscriber:
                 chunk_segments = _align_chunk_speakers(
                     chunk_segments,
                     all_segments,
-                    anchor_seconds=max(4.0, self.overlap_seconds * 3),
                 )
                 all_segments = _merge_overlap_duplicates(
                     all_segments + chunk_segments,
@@ -725,7 +679,14 @@ class MiniMaxTranscriber:
         result["processing"].update({
             "provider": self.endpoint_profile,
             "chunks": len(chunks),
-            "n_speakers": len(speakers) if speakers else None,
+            "n_speakers": len(speakers) if speakers and not any(
+                segment.provider_speaker and segment.speaker is None for segment in all_segments) else None,
+            "n_speaker_labels": len(speakers),
+            "speaker_count_source": "merged_labels",
+            "speaker_identity_verified": False,
+            "diarization_warnings": (["provider_labels_are_anonymous_and_unverified"] if speakers else []) + (
+                ["unresolved_chunk_speaker_mapping"] if any(
+                    segment.provider_speaker and segment.speaker is None for segment in all_segments) else []),
             "chunking": self.chunking,
             "overlap_seconds": self.overlap_seconds,
             "cached_chunks": cached_chunks,

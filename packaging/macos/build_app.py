@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an unsigned, arm64 PlugScribe macOS app and DMG.
+"""Build an unsigned PlugScribe macOS app and DMG.
 
 This builder intentionally uses only tools already present on a developer
 Mac: the system Command Line Tools, ``hdiutil``, the selected CPython
@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = ROOT / "build" / "macos"
 APP_NAME = "PlugScribe.app"
-FRAMEWORK_VERSION = "3.14"
+FRAMEWORK_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
 def command(name: str) -> str:
@@ -90,6 +90,9 @@ def bundle_local_runtime(resources: Path, runtime_source: Path | None) -> None:
     if not license_file.is_file():
         raise SystemExit(f"本机运行时缺少许可清单：{license_file}")
     shutil.copy2(license_file, target / "LICENSES.txt")
+    diarization = runtime_source / "diarization"
+    if diarization.is_dir():
+        shutil.copytree(diarization, target / "diarization", symlinks=True)
     notice_file = runtime_source / "RUNTIME_NOTICE.txt"
     if notice_file.is_file():
         shutil.copy2(notice_file, target / notice_file.name)
@@ -155,18 +158,22 @@ def bundle_framework(contents: Path, framework_source: Path) -> Path:
     # needs the interpreter and standard-library modules used by the app.
     version_root = framework_target / "Versions" / FRAMEWORK_VERSION
     for relative in (
-        "lib/python3.14/test",
-        "lib/python3.14/idlelib",
-        "lib/python3.14/ensurepip",
-        "lib/python3.14/tkinter",
-        "lib/python3.14/turtledemo",
+        f"lib/python{FRAMEWORK_VERSION}/test",
+        f"lib/python{FRAMEWORK_VERSION}/site-packages",
+        f"lib/python{FRAMEWORK_VERSION}/idlelib",
+        f"lib/python{FRAMEWORK_VERSION}/ensurepip",
+        f"lib/python{FRAMEWORK_VERSION}/tkinter",
+        f"lib/python{FRAMEWORK_VERSION}/turtledemo",
+        f"lib/python{FRAMEWORK_VERSION}/config-{FRAMEWORK_VERSION}-darwin",
         "share/doc",
         "share/man",
     ):
         clean_tree(version_root / relative)
-    python_binary = framework_target / "Versions" / FRAMEWORK_VERSION / "bin" / "python3.14"
+    for extension in version_root.glob(f"lib/python{FRAMEWORK_VERSION}/lib-dynload/_tkinter*.so"):
+        extension.unlink()
+    python_binary = framework_target / "Versions" / FRAMEWORK_VERSION / "bin" / f"python{FRAMEWORK_VERSION}"
     if not python_binary.is_file():
-        raise SystemExit(f"Python.framework 中缺少 python3.14：{python_binary}")
+        raise SystemExit(f"Python.framework 中缺少匹配版本解释器：{python_binary}")
     # Homebrew's interpreter records the developer's absolute framework path.
     # Repoint only the copied executable; the framework itself remains
     # self-contained beside the app.
@@ -175,7 +182,7 @@ def bundle_framework(contents: Path, framework_source: Path) -> Path:
     original = next((line.strip().split(" ")[0] for line in lines[1:] if "/Python" in line and "Python.framework" in line), None)
     if original:
         run([command("install_name_tool"), "-change", original, "@executable_path/../Python", str(python_binary)])
-    _bundle_homebrew_dependencies(framework_target)
+    _bundle_homebrew_dependencies(framework_target, framework_source)
     return python_binary
 
 
@@ -187,13 +194,15 @@ def _otool_dependencies(binary: Path) -> list[str]:
         return []
     dependencies: list[str] = []
     for line in output.splitlines()[1:]:
+        if not line[:1].isspace():
+            continue
         candidate = line.strip().split(" (", 1)[0]
         if candidate.startswith("/"):
             dependencies.append(candidate)
     return dependencies
 
 
-def _bundle_homebrew_dependencies(framework_target: Path) -> None:
+def _bundle_homebrew_dependencies(framework_target: Path, framework_source: Path | None = None) -> None:
     """Copy non-system dylibs used by Homebrew Python into the app.
 
     The framework's extension modules are otherwise linked to Homebrew's
@@ -203,7 +212,7 @@ def _bundle_homebrew_dependencies(framework_target: Path) -> None:
     ``@loader_path``; system libraries remain system-provided.
     """
     version_root = framework_target / "Versions" / FRAMEWORK_VERSION
-    destination = version_root / "lib" / "python3.14" / "lib-dynload"
+    destination = version_root / "lib" / f"python{FRAMEWORK_VERSION}" / "lib-dynload"
     destination.mkdir(parents=True, exist_ok=True)
     install_name_tool = command("install_name_tool")
     python_library = version_root / "Python"
@@ -222,16 +231,25 @@ def _bundle_homebrew_dependencies(framework_target: Path) -> None:
     seen: set[Path] = set()
     while queue:
         binary = queue.pop()
-        if binary in seen:
+        if binary in seen or not is_macho(binary):
             continue
         seen.add(binary)
+        if binary.suffix == ".dylib":
+            run([install_name_tool, "-id", f"@loader_path/{binary.name}", str(binary)])
         for dependency in _otool_dependencies(binary):
             if dependency.startswith("/System/") or dependency.startswith("/usr/lib/"):
                 continue
             source = Path(dependency)
+            if framework_source is not None and source.is_relative_to(framework_source):
+                internal = framework_target / source.relative_to(framework_source)
+                if not internal.is_file():
+                    raise SystemExit(f"复制的 Python.framework 缺少内部依赖：{internal}")
+                relative = os.path.relpath(internal, binary.parent)
+                run([install_name_tool, "-change", dependency, f"@loader_path/{relative}", str(binary)])
+                continue
             if not source.exists():
                 raise SystemExit(f"Python.framework 依赖不存在：{dependency}（无法生成自包含运行时）")
-            if not dependency.startswith("/opt/homebrew/"):
+            if not dependency.startswith(("/opt/homebrew/", "/usr/local/")):
                 raise SystemExit(f"Python.framework 含未处理的外部依赖：{dependency}")
             copied = destination / source.name
             if not copied.exists():
@@ -244,15 +262,33 @@ def _bundle_homebrew_dependencies(framework_target: Path) -> None:
             run([install_name_tool, "-change", dependency, f"@loader_path/{copied.name}", str(binary)])
 
 
+def is_macho(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(4) in (bytes.fromhex(value) for value in (
+            "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"))
+
+
 def validate_macho_links(app: Path) -> None:
     """Reject absolute non-system dylib links left in the bundle."""
     for file in app.rglob("*"):
-        if not file.is_file() or file.is_symlink():
+        if not file.is_file() or file.is_symlink() or not is_macho(file):
             continue
         for dependency in _otool_dependencies(file):
             if dependency.startswith("/System/") or dependency.startswith("/usr/lib/"):
                 continue
             raise SystemExit(f"构建包含未重定位的外部 Mach-O 依赖 {dependency}：{file}")
+
+
+def validate_macho_architecture(app: Path, architecture: str) -> None:
+    """Reject any native executable/library missing the target slice."""
+    for file in app.rglob("*"):
+        if not file.is_file() or file.is_symlink():
+            continue
+        if not is_macho(file):
+            continue
+        slices = subprocess.check_output([command("lipo"), "-archs", str(file)], text=True).split()
+        if architecture not in slices:
+            raise SystemExit(f"包内文件缺少 {architecture} 架构：{file}")
 
 
 def macos_bundle_versions(version: str) -> tuple[str, str]:
@@ -266,7 +302,7 @@ def macos_bundle_versions(version: str) -> tuple[str, str]:
     return short, bundle
 
 
-def write_info(contents: Path, version: str) -> None:
+def write_info(contents: Path, version: str, architecture: str = "arm64") -> None:
     short_version, bundle_version = macos_bundle_versions(version)
     info = {
         "CFBundleDevelopmentRegion": "zh_CN",
@@ -280,6 +316,8 @@ def write_info(contents: Path, version: str) -> None:
         "CFBundleShortVersionString": short_version,
         "CFBundleVersion": bundle_version,
         "PlugScribeReleaseVersion": version,
+        "PlugScribePythonVersion": FRAMEWORK_VERSION,
+        "PlugScribeArchitecture": architecture,
         "LSMinimumSystemVersion": "13.0",
         "NSHighResolutionCapable": True,
         "NSSupportsAutomaticGraphicsSwitching": True,
@@ -296,13 +334,13 @@ def read_version() -> str:
     return "0.1.0"
 
 
-def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str | None = None, local_runtime: Path | None = None) -> tuple[Path, Path | None]:
+def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str | None = None, local_runtime: Path | None = None, architecture: str = "arm64") -> tuple[Path, Path | None]:
     command("clang")
     command("hdiutil")
     if sys.platform != "darwin":
         raise SystemExit("PlugScribe macOS 打包只能在 macOS 上执行")
-    if os.uname().machine != "arm64":
-        raise SystemExit("当前构建脚本仅生成 arm64 内部测试包")
+    if architecture not in {"arm64", "x86_64"}:
+        raise SystemExit(f"不支持的 macOS 架构：{architecture}")
     framework_source = framework or Path(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX") or "") / "Python.framework"
     if not framework_source.is_dir():
         # Homebrew CPython exposes its framework through sys.prefix.
@@ -325,14 +363,15 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     bundle_local_runtime(resources, local_runtime)
     build_icon(resources)
     python_binary = bundle_framework(contents, framework_source)
-    write_info(contents, version or read_version())
+    write_info(contents, version or read_version(), architecture)
 
     launcher = contents / "MacOS" / "PlugScribe"
     # AppKit/WKWebView thin shell: the Python service is a child process and
     # the user-facing surface is a real macOS window, not an external browser.
-    run([command("clang"), "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-framework", "AppKit", "-framework", "WebKit", "-o", str(launcher), str(ROOT / "packaging/macos/launcher.m")])
+    run([command("clang"), "-arch", architecture, "-mmacosx-version-min=13.0", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-framework", "AppKit", "-framework", "WebKit", "-o", str(launcher), str(ROOT / "packaging/macos/launcher.m")])
     launcher.chmod(0o755)
     validate_macho_links(app)
+    validate_macho_architecture(app, architecture)
 
     # Fail the build if source-only or user-secret material accidentally
     # entered the bundle.  Generic source mentions of config/key APIs are not
@@ -355,7 +394,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     dmg: Path | None = None
     if not skip_dmg:
         dmg_root = output / ".dmg-root"
-        dmg = output / "PlugScribe-unsigned-arm64.dmg"
+        dmg = output / f"PlugScribe-unsigned-{architecture}.dmg"
         try:
             dmg_root.mkdir()
             shutil.copytree(app, dmg_root / APP_NAME, symlinks=True)
@@ -369,7 +408,8 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build unsigned PlugScribe arm64 macOS app and DMG")
+    parser = argparse.ArgumentParser(description="Build unsigned PlugScribe macOS app and DMG")
+    parser.add_argument("--architecture", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--python-framework", type=Path)
     parser.add_argument("--skip-dmg", action="store_true")
@@ -378,7 +418,7 @@ def main() -> int:
     args = parser.parse_args()
     build(args.output.resolve(), framework=args.python_framework.resolve() if args.python_framework else None,
           skip_dmg=args.skip_dmg, version=args.version,
-          local_runtime=args.local_runtime.resolve() if args.local_runtime else None)
+          local_runtime=args.local_runtime.resolve() if args.local_runtime else None, architecture=args.architecture)
     return 0
 
 

@@ -328,6 +328,12 @@ class Pipeline:
                     content_hash=task["content_hash"],
                     source_filename=task["original_filename"],
                 )
+                from . import platform_support
+                if self.config.local_diarization and self.config.include_speakers and platform_support.is_macos() and result.get("segments"):
+                    from .diarization import LocalDiarizer
+                    result = LocalDiarizer(self.config.app_data_dir, self.config.ffmpeg,
+                                           num_speakers=self.config.diarization_num_speakers).apply(
+                                               Path(task["imported_path"]), result)
                 result_path = self._result_path(task)
                 atomic_write_json(result_path, result)
                 from .util import file_hash as calculate_hash

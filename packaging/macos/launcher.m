@@ -182,7 +182,8 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         NSString *root = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"app"];
         NSString *runtime = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"local-runtime"];
-        NSString *python = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/Frameworks/Python.framework/Versions/3.14/bin/python3"];
+        NSString *pythonVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"PlugScribePythonVersion"] ?: @"3.14";
+        NSString *python = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:[NSString stringWithFormat:@"Contents/Frameworks/Python.framework/Versions/%@/bin/python3", pythonVersion]];
         NSString *home = NSHomeDirectory();
         NSString *support = [home stringByAppendingPathComponent:@"Library/Application Support/PlugScribe"];
         NSString *logs = [home stringByAppendingPathComponent:@"Library/Logs/PlugScribe"];

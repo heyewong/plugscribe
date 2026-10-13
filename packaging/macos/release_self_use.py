@@ -32,10 +32,10 @@ def project_version() -> str:
         return str(tomllib.load(handle)["project"]["version"])
 
 
-def release_name(version: str) -> str:
+def release_name(version: str, architecture: str = "arm64") -> str:
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z]+\.\d+)?", version):
         raise ValueError(f"版本必须形如 0.1.0 或 0.1.0-beta.1：{version}")
-    return f"PlugScribe-v{version}-macos-arm64"
+    return f"PlugScribe-v{version}-macos-{architecture}"
 
 
 def sha256_file(path: Path) -> str:
@@ -46,16 +46,16 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def render_readme(version: str, *, local_runtime: bool = False) -> str:
+def render_readme(version: str, *, local_runtime: bool = False, architecture: str = "arm64") -> str:
     runtime_note = (
-        "- 应用内置经过验收的 arm64 whisper-cli、ffmpeg 和 ffprobe；首次使用本机转录时，按设置页提示下载并校验约 142 MiB 的 Whisper base 模型。"
+        f"- 应用内置经过验收的 {architecture} whisper-cli、ffmpeg 和 ffprobe；首次使用本机转录时，按设置页提示下载并校验约 142 MiB 的 Whisper base 模型。"
         if local_runtime else
         "- 本包未内置本机转录工具；转录仍需要用户另行提供 ffmpeg、ffprobe、whisper-cli 和本地 Whisper 模型，或配置远程转录服务。"
     )
-    return f"""PlugScribe {version} · macOS arm64 公开测试版
+    return f"""PlugScribe {version} · macOS {architecture} 本地候选版
 
 安装
-1. 双击 PlugScribe-unsigned-arm64.dmg。
+1. 双击 PlugScribe-unsigned-{architecture}.dmg。
 2. 将 PlugScribe.app 拖到 Applications。
 3. 首次打开若 macOS 提示未验证开发者：右键应用，选择“打开”。
 
@@ -65,7 +65,7 @@ def render_readme(version: str, *, local_runtime: bool = False) -> str:
 - 升级不会自动搬迁源码版 config.json。安装包不包含迁移工具；如需迁移旧源码版配置，请联系内测维护者，确认后再按指导导入，避免覆盖现有数据。
 
 依赖与边界
-- 仅面向 Apple Silicon（arm64），建议 macOS 13 或更新版本。
+- 面向 {"Intel Mac（x86_64）" if architecture == "x86_64" else "Apple Silicon（arm64）"}，建议 macOS 13 或更新版本。
 {runtime_note}
 - 应用不会删除录音设备上的原文件，也不会因为设备再次插入而重复导入同一内容。
 - API Key 不放入安装包、DMG 或日志；标题服务凭据使用 PlugScribe 专属 Keychain 配置。
@@ -75,7 +75,7 @@ def render_readme(version: str, *, local_runtime: bool = False) -> str:
 - 日志：~/Library/Logs/PlugScribe/
 - 缓存：~/Library/Caches/PlugScribe/
 
-本包为面向公开测试用户的未签名发行，不包含自动更新、签名或公证。
+本包为本地验证候选包，不包含自动更新、签名或公证。说话人质量验收尚未全部通过，不作为公开发行。
 """
 
 
@@ -86,7 +86,7 @@ def render_third_party_notices() -> str:
         "================================",
         "",
         "PlugScribe application code: MIT (see pyproject.toml in the source tree).",
-        "CPython 3.14 runtime: Python Software Foundation License 2.0.",
+        "CPython runtime: Python Software Foundation License 2.0.",
         "Bundled native runtime libraries:",
         "- OpenSSL 3: Apache License 2.0",
         "- SQLite: public domain",
@@ -113,7 +113,7 @@ def render_third_party_notices() -> str:
             lines.append(f"- {name} {version} — {license_name}")
     lines.extend([
         "",
-        "The arm64 ffmpeg, ffprobe, and whisper-cli binaries are bundled under",
+        "The ffmpeg, ffprobe, and whisper-cli binaries are bundled under",
         "Contents/Resources/local-runtime with their accompanying license inventory.",
         "The Whisper model and remote providers are not redistributed by this package.",
         "Observe each upstream license; this inventory is an engineering notice, not legal advice.",
@@ -121,17 +121,20 @@ def render_third_party_notices() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _safe_release_target(version: str) -> Path:
-    target = (RELEASE_ROOT / release_name(version)).resolve()
+def _safe_release_target(version: str, architecture: str = "arm64") -> Path:
+    target = (RELEASE_ROOT / release_name(version, architecture)).resolve()
     release_root = RELEASE_ROOT.resolve()
     if not target.is_relative_to(release_root) or target == release_root:
         raise SystemExit(f"非法 release 目标：{target}")
     return target
 
 
-def build_release(*, version: str | None = None, force: bool = False, local_runtime: Path | None = None) -> Path:
+def build_release(*, version: str | None = None, force: bool = False, local_runtime: Path | None = None, architecture: str = "arm64", framework: Path | None = None) -> Path:
     version = version or f"{project_version()}-beta.1"
-    target = _safe_release_target(version)
+    if architecture not in {"arm64", "x86_64"}:
+        raise ValueError("不支持的架构")
+    dmg_name = f"PlugScribe-unsigned-{architecture}.dmg"
+    target = _safe_release_target(version, architecture)
     if target.exists():
         if not force:
             raise SystemExit(f"release 已存在，为避免覆盖请使用 --force：{target}")
@@ -141,11 +144,13 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
     builder = Path(__file__).with_name("build_app.py")
     runtime = (local_runtime or DEFAULT_LOCAL_RUNTIME).resolve()
     command = [sys.executable, str(builder), "--output", str(target), "--version", version,
-               "--local-runtime", str(runtime)]
+               "--local-runtime", str(runtime), "--architecture", architecture]
+    if framework:
+        command.extend(["--python-framework", str(framework)])
     subprocess.run(command, check=True, cwd=ROOT)
 
     app = target / APP_NAME
-    dmg = target / DMG_NAME
+    dmg = target / dmg_name
     if not app.is_dir() or not dmg.is_file():
         raise SystemExit("构建完成但缺少 .app 或 .dmg 产物")
 
@@ -153,7 +158,7 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
     # The gate intentionally does not launch the worker or touch user data.
     audit_script = Path(__file__).with_name("audit_release.py")
     audit_result = subprocess.run(
-        [sys.executable, str(audit_script), str(app), "--dmg", str(dmg), "--verify-dmg"],
+        [sys.executable, str(audit_script), str(app), "--dmg", str(dmg), "--verify-dmg", "--architecture", architecture],
         cwd=ROOT, check=False,
     )
     if audit_result.returncode != 0:
@@ -161,21 +166,21 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
 
     digest = sha256_file(dmg)
     (target / "SHA256SUMS.txt").write_text(
-        f"# Verify with: shasum -a 256 -c SHA256SUMS.txt\n{digest}  {DMG_NAME}\n",
+        f"# Verify with: shasum -a 256 -c SHA256SUMS.txt\n{digest}  {dmg_name}\n",
         encoding="utf-8",
     )
-    (target / "README.txt").write_text(render_readme(version, local_runtime=True), encoding="utf-8")
+    (target / "README.txt").write_text(render_readme(version, local_runtime=True, architecture=architecture), encoding="utf-8")
     (target / "THIRD_PARTY_NOTICES.txt").write_text(render_third_party_notices(), encoding="utf-8")
     manifest = {
         "product": "PlugScribe",
         "version": version,
         "platform": "macOS",
-        "architecture": "arm64",
+        "architecture": architecture,
         "bundle_id": "com.plugscribe.app",
         "signed": False,
         "artifacts": {
             "app": APP_NAME,
-            "dmg": DMG_NAME,
+            "dmg": dmg_name,
             "readme": "README.txt",
             "third_party_notices": "THIRD_PARTY_NOTICES.txt",
             "sha256sums": "SHA256SUMS.txt",
@@ -199,12 +204,14 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="构建本地 PlugScribe 自用发行目录")
+    parser.add_argument("--architecture", choices=("arm64", "x86_64"), default="arm64")
+    parser.add_argument("--python-framework", type=Path)
     parser.add_argument("--version", default=None, help="发行标签，默认当前项目版本的 beta.1（例如 0.1.0-beta.1）")
     parser.add_argument("--force", action="store_true", help="覆盖同版本本地 release 目录")
     parser.add_argument("--local-runtime", type=Path, default=None,
-                        help="已审计的 arm64 whisper-cli/ffmpeg/ffprobe 与许可清单目录；默认 build/macos/local-runtime-candidate")
+                        help="与目标架构匹配的 whisper-cli/ffmpeg/ffprobe 与许可清单目录；默认 build/macos/local-runtime-candidate")
     args = parser.parse_args()
-    build_release(version=args.version, force=args.force, local_runtime=args.local_runtime)
+    build_release(version=args.version, force=args.force, local_runtime=args.local_runtime, architecture=args.architecture, framework=args.python_framework)
     return 0
 
 

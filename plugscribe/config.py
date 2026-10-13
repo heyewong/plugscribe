@@ -106,6 +106,8 @@ class Config:
     output_formats: frozenset[str] = field(default_factory=lambda: frozenset({"markdown", "txt", "srt"}))
     include_timestamps: bool = True
     include_speakers: bool = True
+    local_diarization: bool = True
+    diarization_num_speakers: int = 0
     title_enabled: bool = False
     title_provider: str = "deepseek"
     title_model: str = "deepseek-flash"
@@ -114,6 +116,8 @@ class Config:
     sources: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
+        if not 0 <= self.diarization_num_speakers <= 20:
+            raise ValueError("说话人数必须在 0–20 之间，0 表示自动估计")
         normalized = tuple(expand_path(item) for item in (self.sources or (self.source_dir,)))
         if not normalized:
             normalized = (expand_path(self.source_dir),)
@@ -162,6 +166,8 @@ class Config:
             "output_formats": sorted(self.output_formats),
             "include_timestamps": self.include_timestamps,
             "include_speakers": self.include_speakers,
+            "local_diarization": self.local_diarization,
+            "diarization_num_speakers": self.diarization_num_speakers,
             "title_enabled": self.title_enabled,
             "title_provider": self.title_provider,
             "title_model": self.title_model,
@@ -366,6 +372,8 @@ class Config:
             stt_hub_silence_duration=stt_hub_silence_duration,
             output_formats=output_formats,
             include_timestamps=boolean("include_timestamps", True),
+            local_diarization=bool(values.get("local_diarization", True)),
+            diarization_num_speakers=int(values.get("diarization_num_speakers", 0)),
             include_speakers=boolean("include_speakers", True),
             title_enabled=boolean("title_enabled", False),
             title_provider=title_provider,

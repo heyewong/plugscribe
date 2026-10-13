@@ -672,6 +672,9 @@ def make_handler(service: Any):
             if path == "/api/runtime":
                 self._json(service.runtime())
                 return
+            if path == "/api/diarization":
+                self._json(service.diarization_status())
+                return
             if path == "/api/local-runtime":
                 self._json(service.local_runtime_status())
                 return
@@ -746,6 +749,8 @@ def make_handler(service: Any):
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/settings/minimax-credentials/check":
                     self._json(service.check_minimax_credentials(values))
+                elif path == "/api/diarization/install":
+                    self._json(service.install_diarization_models())
                 elif path == "/api/local-runtime/install":
                     requested_path = values.get("model_path")
                     result = service.install_local_model(requested_path if requested_path is not None else None)
@@ -779,6 +784,12 @@ def make_handler(service: Any):
                     if not recording_id or "/" in recording_id or not isinstance(title, str):
                         raise ValueError("标题参数无效")
                     self._json(service.set_manual_title(recording_id, title))
+                    return
+                if path.startswith("/api/recordings/") and path.endswith("/speaker"):
+                    recording_id = path.removeprefix("/api/recordings/").removesuffix("/speaker")
+                    if not recording_id or "/" in recording_id or not isinstance(values.get("speaker"), str):
+                        raise ValueError("说话人参数无效")
+                    self._json(service.edit_recording_speaker(recording_id, values))
                     return
                 self._json({"accepted": False, "message": "找不到操作", "error": "不支持的接口"}, HTTPStatus.NOT_FOUND)
             except (KeyError, ValueError, TypeError, OSError, json.JSONDecodeError) as error:

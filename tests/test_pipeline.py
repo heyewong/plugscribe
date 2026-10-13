@@ -461,9 +461,11 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(result["processing"]["provider"], "minimax")
         self.assertEqual(result["processing"]["chunks"], 2)
-        self.assertEqual(result["processing"]["n_speakers"], 2)
+        self.assertIsNone(result["processing"]["n_speakers"])
         self.assertEqual(result["segments"][1]["start"], 10.2)
-        self.assertEqual(result["segments"][1]["speaker"], "1")
+        self.assertNotIn("speaker", result["segments"][1])
+        self.assertEqual(result["segments"][1]["provider_speaker"], "1")
+        self.assertIn("unresolved_chunk_speaker_mapping", result["processing"]["diarization_warnings"])
 
     def test_minimax_reconciles_speaker_ids_across_overlapping_chunks(self):
         audio_file = self.source / "speaker-overlap.mp3"
@@ -498,7 +500,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(result["segments"]), 1)
         self.assertEqual(result["segments"][0]["speaker"], "SPEAKER_00")
 
-    def test_minimax_reconciles_speaker_ids_across_silence_cut(self):
+    def test_minimax_does_not_infer_identity_across_silence_cut(self):
         audio_file = self.source / "speaker-silence-cut.mp3"
         audio_file.write_bytes(b"audio")
         key_file = self.app_data / "minimax.key"
@@ -528,7 +530,7 @@ class PipelineTests(unittest.TestCase):
                 audio_file, task_id="task", content_hash="hash", source_filename=audio_file.name
             )
 
-        self.assertEqual([segment["speaker"] for segment in result["segments"]], ["SPEAKER_00", "SPEAKER_00"])
+        self.assertEqual([segment.get("speaker") for segment in result["segments"]], ["SPEAKER_00", None])
 
     def test_overlap_duplicate_merge_keeps_partial_prefix_and_suffix(self):
         merged = _merge_overlap_duplicates([

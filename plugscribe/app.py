@@ -687,6 +687,25 @@ class AppService:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return {"available": False, "configured": True, "message": "无法连接 MiniMax 服务"}
 
+    def diarization_status(self) -> dict[str, Any]:
+        from .diarization import status
+        from . import platform_support
+        config = self.config
+        if not config or not platform_support.is_macos():
+            return {"supported": platform_support.is_macos(), "runtime_ready": False, "models_ready": False}
+        return {"supported": True, **status(config.app_data_dir, config.ffmpeg)}
+
+    def install_diarization_models(self) -> dict[str, Any]:
+        from .diarization import install_models, runtime_executable
+        from . import platform_support
+        config = self.config
+        if not config or not platform_support.is_macos():
+            raise ValueError("请先完成 macOS 应用设置")
+        if runtime_executable(config.ffmpeg) is None:
+            raise ValueError("当前安装包缺少本机说话人运行时，请安装支持说话人分离的新版本")
+        install_models(config.app_data_dir)
+        return {"accepted": True, "message": "说话人模型已安装并校验", **self.diarization_status()}
+
     def local_runtime_status(self) -> dict[str, Any]:
         from . import platform_support
         if not platform_support.supports_local_transcription():
@@ -828,6 +847,39 @@ class AppService:
             raise ValueError("请先完成设置")
         from .titles import TitleService
         return TitleService(database).set_manual_title(recording_id, title)
+
+    def edit_recording_speaker(self, recording_id: str, values: dict[str, Any]) -> dict[str, Any]:
+        import json
+        from .speakers import edit_speaker
+        from .util import file_hash
+        with self._lock:
+            pipeline = self._pipeline
+            if pipeline is None:
+                raise ValueError("请先完成设置")
+            task = pipeline.db.task_by_id(recording_id)
+            if task is None:
+                raise ValueError("找不到录音")
+            if task["stage"] != "completed" or task["status"] != "succeeded":
+                raise ValueError("请等待录音处理完成后再修改说话人")
+            path = Path(task["result_path"])
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            updated = edit_speaker(payload, values.get("speaker"), name=values.get("name"), target=values.get("target"))
+            atomic_write_json(path, updated)
+            pipeline.db.update_task(recording_id, result_hash=file_hash(path))
+            try:
+                from .export import Exporter
+                # Update every existing format, even if current settings changed.
+                formats = {kind for kind in ("markdown", "txt", "srt") if task[f"{kind}_path"]}
+                exporter = Exporter(pipeline.config.output_dir, formats=formats or {"markdown"},
+                                    include_timestamps=pipeline.config.include_timestamps,
+                                    include_speakers=True)
+                exported = exporter.rewrite(task, updated)
+                pipeline.db.update_task(recording_id, **exported)
+            except (OSError, RuntimeError, ValueError) as error:
+                pipeline.db.update_task(recording_id, stage="failed", status="failed", failed_stage="export",
+                                        last_error="说话人修改已保存，导出失败，请重试")
+                raise ValueError("说话人修改已保存，导出失败，请在录音详情重试") from error
+            return {"accepted": True, "message": "整份稿件的说话人已更新"}
 
     def request_title(self, recording_id: str, *, force: bool = False) -> dict[str, Any]:
         if self.recording(recording_id) is None:

@@ -15,11 +15,14 @@ export interface TranscriptPreview {
   text_chars?: number
   segments?: number
   transcript_segments?: Array<{ start: number; end: number; text: string; speaker?: string | null }>
+  speaker_names?: Record<string, string>
   processing?: {
     engine?: string
     provider?: string
     model?: string
-    n_speakers?: number
+    n_speakers?: number | null
+    diarization_engine?: string
+    diarization_warnings?: string[]
   }
 }
 
