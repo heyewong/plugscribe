@@ -136,6 +136,16 @@ target = Path(os.environ["ARTIFACT_DIR"]) / "RELEASE-CANDIDATE.json"
 target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
 
+# Update manifest fragment for the self-hosted update entry. Hosting the feed
+# is independent of open-sourcing the repository.
+UPDATE_BASE_URL=${PLUGSCRIBE_UPDATE_BASE_URL:-"https://0ma.ai/plugscribe/downloads/${VERSION}"}
+"$PYTHON" packaging/release/update_manifest.py render \
+  --version "$VERSION" \
+  --base-url "$UPDATE_BASE_URL" \
+  --artifact "platform=macos,arch=arm64,file=$DMG_ARM,min_os=13.0" \
+  --artifact "platform=macos,arch=x86_64,file=$DMG_X86,min_os=13.0" \
+  --output "$ARTIFACT_DIR/update-manifest-macos.json"
+
 if [[ -n "${CI_COMMIT_TAG:-}${PLUGSCRIBE_RELEASE_TAG:-}" ]]; then
   bash packaging/macos/publish_forgejo_release.sh "$DMG_ARM" "$DMG_X86"
 else
