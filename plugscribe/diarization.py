@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -111,7 +112,50 @@ def assign_speakers(segments: list[dict], turns: list[dict]) -> list[dict]:
         else:
             value["speaker_status"] = "ambiguous" if ranked else "no_speaker_evidence"
         assigned.append(value)
-    return assigned
+    return align_provider_speakers(assigned)
+
+
+def align_provider_speakers(segments: list[dict]) -> list[dict]:
+    """Resolve short/overlapping utterances using audio-verified chunk labels.
+
+    Provider labels are local to each ASR request. Learn their correspondence
+    from several clear utterances in that same request, never across chunks.
+    """
+    votes = defaultdict(Counter)
+    counts = Counter()
+    for segment in segments:
+        if segment.get("speaker_chunk") is None or not segment.get("provider_speaker"):
+            continue
+        duration = segment["end"] - segment["start"]
+        if (segment.get("speaker") and duration >= 1
+                and segment.get("speaker_overlap_ratio", 0) >= 0.8):
+            key = (segment["speaker_chunk"], segment["provider_speaker"])
+            votes[key][segment["speaker"]] += min(duration, 12)
+            counts[key] += 1
+    mapping = {}
+    for key, scores in votes.items():
+        best = max(scores, key=scores.get)
+        if counts[key] >= 3 and sum(scores.values()) >= 6 and scores[best] / sum(scores.values()) >= 0.9:
+            mapping[key] = best
+    # Two distinct provider voices must not collapse onto one audio cluster.
+    collisions = Counter((chunk, label) for (chunk, _), label in mapping.items())
+    result = []
+    for segment in segments:
+        value = dict(segment)
+        key = (value.get("speaker_chunk"), value.get("provider_speaker"))
+        label = mapping.get(key)
+        # A listener's brief reply can overlap a longer turn. Once its API
+        # voice is anchored to the recording, do not attribute that reply to
+        # the longer speaker merely because their time windows overlap.
+        if (label and collisions[(key[0], label)] == 1
+                and (not value.get("speaker") or value["end"] - value["start"] < 2)):
+            if value.get("speaker") and value["speaker"] != label:
+                value["speaker_audio_label"] = value["speaker"]
+            value["speaker"] = label
+            value["speaker_status"] = "assigned"
+            value["speaker_assignment_source"] = "audio_verified_provider_label"
+        result.append(value)
+    return result
 
 
 class LocalDiarizer:

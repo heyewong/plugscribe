@@ -65,3 +65,7 @@ Apple Silicon 主机使用 universal2 CPython 3.12、目标为 x86_64 的 FFmpeg
 - [NeMo 模块化说话人分离](https://docs.nvidia.com/nemo-framework/user-guide/latest/nemotoolkit/asr/speaker_diarization/intro.html)
 - [独立分离结果与已有 STT 合并](https://docs.pyannote.ai/tutorials/diarization-asr-merge)
 - [sherpa-onnx 说话人分离](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html)
+
+## 2026-10-13 新录音归属修复
+
+49 分钟真实录音的 446 段使用整段双人声音时间轴校准；两个独立声纹模型分别分离后，以各块内至少三段清晰发言建立 API 标签到全局声音的对应，最终 446 段归属一致，无缺失标签。短回应按已验证的块内声音对应归属，避免被同时发生的较长发言吞并。保留黄河、丹妮两个名字及全部文字、起止时间；Markdown、TXT、SRT 已同步重写。原始音频只读，不重新调用转录 API。
