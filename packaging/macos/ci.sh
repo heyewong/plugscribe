@@ -139,7 +139,7 @@ PY
 # Update manifest fragment for the self-hosted update entry. Hosting the feed
 # is independent of open-sourcing the repository.
 UPDATE_BASE_URL=${PLUGSCRIBE_UPDATE_BASE_URL:-"https://0ma.ai/plugscribe/downloads/${VERSION}"}
-"$PYTHON" packaging/release/update_manifest.py render \
+"$PYTHON" packaging/update/update_manifest.py render \
   --version "$VERSION" \
   --base-url "$UPDATE_BASE_URL" \
   --artifact "platform=macos,arch=arm64,file=$DMG_ARM,min_os=13.0" \

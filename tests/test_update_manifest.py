@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 
-MODULE_PATH = Path(__file__).parents[1] / "packaging/release/update_manifest.py"
+MODULE_PATH = Path(__file__).parents[1] / "packaging/update/update_manifest.py"
 SPEC = importlib.util.spec_from_file_location("plugscribe_update_manifest", MODULE_PATH)
 assert SPEC and SPEC.loader
 UPDATE = importlib.util.module_from_spec(SPEC)

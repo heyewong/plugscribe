@@ -46,12 +46,12 @@
 
 ## 产出方式
 
-工具：`packaging/release/update_manifest.py`（仅标准库）。
+工具：`packaging/update/update_manifest.py`（仅标准库）。
 
 发布作业各自产出自己平台的**片段**（只描述本次构建的产物）：
 
 ```sh
-python packaging/release/update_manifest.py render \
+python packaging/update/update_manifest.py render \
   --version 0.1.0-beta.6 \
   --base-url https://0ma.ai/plugscribe/downloads/0.1.0-beta.6 \
   --artifact platform=macos,arch=arm64,file=…/PlugScribe-unsigned-arm64.dmg,min_os=13.0 \
@@ -66,10 +66,10 @@ python packaging/release/update_manifest.py render \
 发布时把两个片段合成对外清单：
 
 ```sh
-python packaging/release/update_manifest.py merge \
+python packaging/update/update_manifest.py merge \
   --input update-manifest-macos.json --input update-manifest-windows.json \
   --output manifest.json
-python packaging/release/update_manifest.py validate manifest.json
+python packaging/update/update_manifest.py validate manifest.json
 ```
 
 `merge` 要求片段版本与通道一致，按 `platform/arch` 去重，同一目标 SHA-256 冲突即失败。合并后的 `manifest.json` 上传到自持下载入口；后续把下载基址换到对象存储时，重新生成即可。
