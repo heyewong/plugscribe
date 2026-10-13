@@ -98,10 +98,19 @@ python packaging/update/sign_manifest.py verify --public-key <hex> --manifest re
 3. 有新版时在"关于"页显示版本；点"下载并安装"后由客户端下载该平台安装包：
    - 只接受 `https://release.0ma.ai` 的地址与纯 `.dmg` / `.exe` 文件名；
    - 流式下载到 `.part`，按清单的 `size` 与 `sha256` 校验通过后才落盘，失败删除半包并保持当前版本可用；
-   - 校验通过后交给系统默认处理程序（Windows Inno Setup 安装器、macOS 打开 DMG），不静默安装、不替换用户数据。
+   - Windows 交给系统默认处理程序（Inno Setup 安装器）；macOS 见下节原地替换，失败回退为打开 DMG。
 4. 清单里的 `announcement` 在应用顶部显示为可关闭横幅，按 `id` 去重（关闭状态持久保存），网络不可用或清单缺失时静默保持现状。
 
-不做的：不剥离 macOS 隔离属性、不绕过 Gatekeeper、不在应用内删除并替换 `/Applications/*.app`。原地热替换与静默安装留到有代码签名/公证之后再评估；当前一律走系统安装程序与用户的正常确认。
+## macOS 原地更新
+
+macOS 上"下载并安装"在签名与 SHA-256 都通过后走原地替换，不让用户拖拽：
+
+1. 只读挂载 DMG，把唯一的 `.app` 拷到应用数据目录下的 staging（与目标同卷，替换是 rename 而非拷贝）。
+2. 写入 `updates/pending-swap.json` 标记，并拉起 detached helper；helper 等**原生壳进程**退出。
+3. 后端按既有退出流程停服退出；壳读到标记即整体退出（没有标记则视为意外退出，自动重启后端，最多 5 次、逐步退避）。
+4. helper 原子换包（旧包先改名保留）→ 重启新版 → 15 秒内没起来就回滚并重启旧版；成功后才删旧包与标记。
+
+护栏：仅当签名 `verified`、`size`/`sha256` 匹配、且**当前没有转录在进行**时执行；不剥离 quarantine、不绕过 Gatekeeper；不触碰用户数据目录；staging 或换包失败都回退到打开 DMG。转录中断不会发生（进行中会拒绝更新），任务状态仍持久保存在本地。
 
 ## 测试
 

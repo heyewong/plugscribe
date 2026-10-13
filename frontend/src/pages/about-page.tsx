@@ -95,7 +95,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
               <span className="text-xs text-muted-foreground">{updateLabel(update)}</span>
             </div>
             {downloadMessage && <p className="text-xs text-muted-foreground">{downloadMessage}</p>}
-            <p className="text-xs text-muted-foreground">{available ? "下载并校验后会自动打开安装程序；录音库与设置保留。" : "下载新版，退出后覆盖安装。录音库与设置保留。"}</p>
+            <p className="text-xs text-muted-foreground">{available ? "下载并校验后自动完成更新；录音库与设置保留。" : "下载新版，退出后覆盖安装。录音库与设置保留。"}</p>
           </div>
         </section>
         <section className="overflow-hidden rounded-2xl border border-indigo-950/10 bg-[#171b35] text-white shadow-[0_12px_36px_-16px_rgba(35,43,93,0.4)]">

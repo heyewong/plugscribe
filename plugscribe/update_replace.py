@@ -116,6 +116,7 @@ def stage_app_from_dmg(
         shutil.copytree(apps[0], staged, symlinks=True)
     finally:
         runner(["hdiutil", "detach", str(mount)])
+        shutil.rmtree(mount, ignore_errors=True)
     if not (staged / "Contents" / "MacOS").is_dir():
         raise ReplaceError("更新的应用包不可用")
     return staged
