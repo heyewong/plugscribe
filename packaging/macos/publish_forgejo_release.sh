@@ -21,7 +21,7 @@ ASSET=${PLUGSCRIBE_RELEASE_ASSET:-"$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg"}
 
 API_ROOT=${FORGEJO_API_ROOT:-http://192.168.0.111:3010/api/v1}
 REPOSITORY=${FORGEJO_REPOSITORY:-huanghe/plugscribe}
-RELEASE_BODY='macOS Apple Silicon (arm64) beta release. The installer is unsigned; macOS may require a manual confirmation before opening.'
+RELEASE_BODY='Windows x64 and macOS (Apple Silicon and Intel) beta release. Installers are unsigned; the operating system may require a manual confirmation before opening.'
 
 request() {
   curl --fail --silent --show-error \

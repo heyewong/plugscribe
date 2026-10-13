@@ -1,6 +1,6 @@
 # PlugScribe beta.6 候选
 
-发布状态（2026-10-13）：macOS Apple Silicon 候选已通过自动化、发布审计与升级/转录导出闭环验收，随本版发布。Intel 真机与 Windows 本次构建未验证，不随本版发布。
+发布状态（2026-10-13）：本版同时发布 macOS Apple Silicon、macOS Intel (x86_64) 与 Windows x64 三个安装包。macOS 包通过自动化、发布审计与升级/转录导出闭环验收；Windows 包由 win10vm 流水线构建并通过离线审计。Intel 真机与 Windows 真机闭环仍未覆盖。
 
 ## 已完成
 
@@ -8,8 +8,8 @@
 - macOS 增加整段录音本机说话人分离，首次下载模型约 32 MiB；可以指定已知说话人数。
 - 录音详情点击名字就地编辑，输入或选择已有名字后确认，作用于整份稿件；修改持久保存并同步导出，无需重新调用识别 API。隔离录音库的界面重命名与合并闭环已通过。
 - macOS 支持用户确认后的本机声纹建档和跨录音自动认人；匹配不确定时保留匿名，设置中可删除档案。真实跨录音中宝爷匹配通过，黄河按保守阈值暂未匹配。
-- 新增 Intel Mac x86_64 候选包。架构与依赖审计、隔离内置 Python 检查、真实中文 Whisper 推理和说话人分离通过 Rosetta 执行。
-- Apple Silicon 和 Intel 候选 DMG 的完整性、运行时、配置与用户资产混包审计均通过。
+- 新增 Intel Mac x86_64 安装包。架构与依赖审计、隔离内置 Python 检查、真实中文 Whisper 推理和说话人分离通过 Rosetta 执行。
+- Apple Silicon 和 Intel DMG 的完整性、运行时、配置与用户资产混包审计均通过；Windows x64 安装器由 win10vm 流水线构建并通过离线审计。
 - 全量自动化测试 174 项通过，无跳过项；前端 lint 与生产构建通过。
 - 含本次修复的候选包已重建，DMG 校验与发布审计通过；覆盖安装后录音库、设置与声纹档案保持不变，安装版内置运行时完成一条录音的本机 Whisper 转录、说话人分离与 Markdown/TXT/SRT 导出。
 - 双人录音指定人数 2 时，原漂移区的五个长发言锚点通过，两个短插话保留待确认，文字和时间戳不改写。
@@ -27,6 +27,6 @@
 - 已知限制：自动人数估计可能将双人录音分成四个标签。可以指定人数，或在录音详情选择已有名字统一归并。
 - 全新 macOS 账户下的图形界面首次安装与依赖向导尚未单独走查；本候选的安装升级与转录闭环在现有账户完成。
 - Intel 真机覆盖；当前仅有 Rosetta 验证。
-- Windows 本次构建与升级验证尚未执行。beta.5 的双平台构建和升级证据保留在此前发布记录中，不能替代本次候选验证。
+- Windows x64 安装器已完成构建与离线审计，但本候选的真机安装/升级与转录闭环尚未单独执行；beta.3 的真机证据不能替代本次候选验证。
 
-候选包保存在 `release/PlugScribe-v0.1.0-beta.6-macos-arm64` 和 `release/PlugScribe-v0.1.0-beta.6-macos-x86_64`。详细行为和真实样本结果见 [说话人标签漂移验收](DIARIZATION_LABEL_DRIFT.md)。
+三个安装包已附到 `v0.1.0-beta.6` Release；本地候选保存在 `release/PlugScribe-v0.1.0-beta.6-macos-arm64`、`release/PlugScribe-v0.1.0-beta.6-macos-x86_64`。详细行为和真实样本结果见 [说话人标签漂移验收](DIARIZATION_LABEL_DRIFT.md)。
