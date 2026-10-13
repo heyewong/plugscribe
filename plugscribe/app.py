@@ -946,7 +946,7 @@ class AppService:
                 "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
                 "supports_speakers": bool(config and config.transcription_provider == "minimax"),
             },
-            "update": self.update_checker.status(),
+            "update": self.update_status(),
         }
 
     def save_title_provider(self, values: dict[str, Any]) -> dict[str, Any]:
@@ -1340,6 +1340,21 @@ def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 876
     server = create_server(service, host=host, port=port, token=auth_token)
     service.set_dashboard_url(f"http://{host}:{server.server_port}/")
     service.start()
+
+    def stop_for_update() -> None:
+        """Stop the worker and the local server so the shell can swap the app."""
+
+        def watcher() -> None:
+            while True:
+                service.stop(timeout=0.5)
+                if getattr(service, "worker_status", "stopped") not in {"starting", "running", "stopping"}:
+                    break
+            server.shutdown()
+
+        threading.Thread(target=watcher, name="plugscribe-update-exit", daemon=True).start()
+
+    service.set_shutdown_hook(stop_for_update)
+
     url = f"http://{host}:{server.server_port}/"
     print(f"PlugScribe 应用：{url}")
     print("浏览器关闭不会停止后台处理；按 Ctrl-C 退出应用。")

@@ -207,6 +207,11 @@ class AppServiceWiringTests(unittest.TestCase):
         self.assertEqual(status["latest"], "0.1.0-beta.7")
 
 
+    def test_runtime_update_includes_download_state(self):
+        update = self.service.runtime()["update"]
+        self.assertIn("download", update)
+        self.assertIn("dismissed_announcement", update)
+
     def test_dismiss_announcement_is_persisted(self):
         service = self.service
         result = service.dismiss_announcement("2026-10-13-beta6")
