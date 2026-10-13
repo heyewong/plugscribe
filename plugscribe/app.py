@@ -15,6 +15,7 @@ from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .preflight import run_preflight
 from .startup import enabled as login_start_enabled, set_enabled as set_login_start_enabled
+from .update_check import UpdateChecker
 from .util import atomic_write_json, now_iso, short_error
 
 
@@ -91,6 +92,7 @@ class AppService:
         self._notifier = notifier or default_notifier()
         self._opener = opener or default_opener
         self._clock = clock
+        self.update_checker = UpdateChecker(release_version)
         if credential_store is None:
             from .credentials import default_credential_store, development_credential_store
             credential_store = development_credential_store() or default_credential_store()
@@ -785,6 +787,9 @@ class AppService:
                 "model_path": str(value.model_path), "model_ready": value.model_ready,
                 "bundled_tools_ready": value.bundled_tools_ready, "required_bytes": value.required_bytes}
 
+    def update_status(self, *, force: bool = False) -> dict[str, Any]:
+        return self.update_checker.status(force=force)
+
     def runtime(self) -> dict[str, Any]:
         from . import platform_support
         database = self.database
@@ -823,6 +828,7 @@ class AppService:
                 "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
                 "supports_speakers": bool(config and config.transcription_provider == "minimax"),
             },
+            "update": self.update_checker.status(),
         }
 
     def save_title_provider(self, values: dict[str, Any]) -> dict[str, Any]:

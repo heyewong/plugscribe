@@ -1,10 +1,41 @@
-import { ArrowRight, ArrowUpRight, Download, Layers3, Sparkles } from "lucide-react"
+import { useEffect, useState } from "react"
+import { ArrowRight, ArrowUpRight, Download, Layers3, RefreshCw, Sparkles } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import type { Snapshot } from "@/types"
+import { postAction } from "@/lib/api"
+import type { Snapshot, UpdateState } from "@/types"
+
+function updateLabel(update?: UpdateState): string {
+  switch (update?.state) {
+    case "available":
+      return `发现新版本 ${update.latest}`
+    case "up_to_date":
+      return "当前已是最新版本"
+    case "unavailable":
+      return update.message || "暂时无法获取更新信息"
+    case "unsupported":
+      return update.message || ""
+    default:
+      return "尚未检查更新"
+  }
+}
 
 export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
+  const [update, setUpdate] = useState<UpdateState | undefined>(snapshot.runtime?.update)
+  const [checking, setChecking] = useState(false)
+  useEffect(() => { setUpdate(snapshot.runtime?.update) }, [snapshot.runtime?.update])
+  const check = async () => {
+    setChecking(true)
+    try {
+      setUpdate(await postAction<UpdateState>("/api/actions/update-check"))
+    } catch {
+      // 检查更新失败不打断使用，保留现有状态。
+    } finally {
+      setChecking(false)
+    }
+  }
+  const available = update?.state === "available"
   return <>
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-5">
       <SidebarTrigger className="md:hidden" />
@@ -20,7 +51,11 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
           <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
           <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
           <div className="space-y-2">
-            <Button asChild><a href="https://0ma.ai/plugscribe/download"><Download />下载与更新<ArrowUpRight /></a></Button>
+            <Button asChild><a href={available && update?.download_url ? update.download_url : "https://0ma.ai/plugscribe/download"}><Download />{available ? `下载新版本 ${update?.latest}` : "下载与更新"}<ArrowUpRight /></a></Button>
+            <div className="flex items-center gap-3">
+              <Button variant="outline" size="sm" onClick={check} disabled={checking}><RefreshCw className={checking ? "animate-spin" : undefined} />{checking ? "正在检查…" : "检查更新"}</Button>
+              <span className="text-xs text-muted-foreground">{updateLabel(update)}</span>
+            </div>
             <p className="text-xs text-muted-foreground">下载新版，退出后覆盖安装。录音库与设置保留。</p>
           </div>
         </section>

@@ -95,6 +95,18 @@ export interface BatchState {
   all_supported_recordings_secured?: boolean
 }
 
+export interface UpdateState {
+  state: "unknown" | "up_to_date" | "available" | "unavailable" | "unsupported"
+  current?: string
+  latest?: string
+  download_url?: string
+  sha256?: string
+  size?: number
+  published_at?: string
+  checked_at?: string
+  message?: string
+}
+
 export interface Snapshot {
   configured: boolean
   generated_at?: string
@@ -111,6 +123,7 @@ export interface Snapshot {
     release_version?: string
     dashboard_healthy?: boolean
     worker_status?: string
+    update?: UpdateState
     platform?: {
       name?: string
       windows?: boolean

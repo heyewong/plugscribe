@@ -15,225 +15,199 @@ UPDATE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = UPDATE
 SPEC.loader.exec_module(UPDATE)
 
+RELEASE = "0.1.0-beta.6"
 
-def write_artifact(directory: Path, name: str, payload: bytes = b"installer-bytes") -> Path:
+
+def write_installer(directory: Path, name: str, payload: bytes = b"installer-bytes") -> Path:
     path = directory / name
     path.write_bytes(payload)
     return path
 
 
-class BuildNumberTests(unittest.TestCase):
-    def test_beta_versions_map_to_increasing_builds(self):
-        self.assertEqual(UPDATE.build_number("0.1.0-beta.6"), 6)
-        self.assertEqual(UPDATE.build_number("0.1.0"), 0)
-        self.assertGreater(UPDATE.build_number("0.1.0-beta.10"), UPDATE.build_number("0.1.0-beta.9"))
-
-    def test_channel_is_derived_from_the_version(self):
-        self.assertEqual(UPDATE.channel_for("0.1.0-beta.6"), "beta")
-        self.assertEqual(UPDATE.channel_for("0.1.0"), "stable")
-
-    def test_unsupported_versions_are_rejected(self):
-        for version in ("beta.6", "0.1", "0.1.0-beta"):
-            with self.assertRaises(UPDATE.ManifestError):
-                UPDATE.build_number(version)
-
-
-class RenderTests(unittest.TestCase):
-    def test_render_hashes_each_artifact_and_builds_https_urls(self):
+class BuildTests(unittest.TestCase):
+    def test_build_matches_public_contract_with_content_addressed_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            arm = write_artifact(root, "PlugScribe-unsigned-arm64.dmg", b"arm")
-            x86 = write_artifact(root, "PlugScribe-unsigned-x86_64.dmg", b"intel")
-            manifest = UPDATE.render(
-                version="0.1.0-beta.6",
-                artifacts=[
-                    UPDATE.Artifact("macos", "arm64", arm, "13.0", "https://0ma.ai/plugscribe/downloads/0.1.0-beta.6"),
-                    UPDATE.Artifact("macos", "x86_64", x86, "13.0", "https://0ma.ai/plugscribe/downloads/0.1.0-beta.6"),
-                ],
-                url_base="https://0ma.ai/plugscribe/downloads/0.1.0-beta.6",
-                published_at="2026-10-13T18:00:00+00:00",
+            arm = write_installer(root, "PlugScribe-unsigned-arm64.dmg", b"arm")
+            x86 = write_installer(root, "PlugScribe-unsigned-x86_64.dmg", b"intel")
+            win = write_installer(root, f"PlugScribe-v{RELEASE}-windows-x64.exe", b"win")
+            manifest = UPDATE.build_manifest(
+                release=RELEASE,
+                desktop={"darwin-arm64": arm, "darwin-x86_64": x86, "windows-x64": win},
+                published_at="2026-10-13T11:23:01Z",
             )
-            self.assertEqual(manifest["schema"], "plugscribe.update-manifest/1")
-            self.assertEqual(manifest["channel"], "beta")
-            self.assertEqual(manifest["build"], 6)
-            self.assertIsNone(manifest["signature"])
-            self.assertEqual([entry["arch"] for entry in manifest["entries"]], ["arm64", "x86_64"])
-            first = manifest["entries"][0]
-            self.assertEqual(first["url"], f"https://0ma.ai/plugscribe/downloads/0.1.0-beta.6/{arm.name}")
-            self.assertEqual(first["size"], 3)
-            self.assertEqual(first["sha256"], UPDATE.sha256_file(arm))
-            self.assertIsNone(first["signature"])
+            self.assertEqual(set(manifest), {"schema", "product", "channel", "release", "published_at", "desktop"})
+            self.assertEqual((manifest["schema"], manifest["product"], manifest["channel"]), (1, "plugscribe", "beta"))
+            self.assertEqual(manifest["published_at"], "2026-10-13T11:23:01Z")
+            self.assertEqual(set(manifest["desktop"]), {"darwin-arm64", "darwin-x86_64", "windows-x64"})
+            entry = manifest["desktop"]["darwin-arm64"]
+            self.assertEqual(entry["sha256"], UPDATE.sha256_file(arm))
+            self.assertEqual(entry["size"], 3)
+            self.assertEqual(
+                entry["url"],
+                f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{UPDATE.sha256_file(arm)}/{arm.name}",
+            )
             UPDATE.validate(manifest)
 
-    def test_render_rejects_missing_files_and_plain_http(self):
+    def test_default_published_at_is_utc_seconds(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            artifact = UPDATE.Artifact("macos", "arm64", root / "missing.dmg", "13.0", "https://0ma.ai/x")
-            with self.assertRaises(UPDATE.ManifestError):
-                UPDATE.render(version="0.1.0-beta.6", artifacts=[artifact], url_base="https://0ma.ai/x")
+            dmg = write_installer(Path(directory), "PlugScribe-unsigned-arm64.dmg")
+            manifest = UPDATE.build_manifest(release=RELEASE, desktop={"darwin-arm64": dmg})
+            self.assertRegex(manifest["published_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
-    def test_artifact_spec_parses_and_requires_keys(self):
-        spec = "platform=windows,arch=x64,file=/tmp/app.exe,min_os=10"
-        artifact = UPDATE.parse_artifact_spec(spec, url_base="https://0ma.ai/x")
-        self.assertEqual((artifact.platform, artifact.arch, artifact.min_os), ("windows", "x64", "10"))
-        with self.assertRaises(UPDATE.ManifestError):
-            UPDATE.parse_artifact_spec("platform=windows,arch=x64", url_base="https://0ma.ai/x")
-        with self.assertRaises(UPDATE.ManifestError):
-            UPDATE.parse_artifact_spec("platform=windows,arch=x64,file", url_base="https://0ma.ai/x")
-
-    def test_unknown_platform_or_architecture_is_rejected(self):
+    def test_unsupported_platform_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            file = write_artifact(Path(directory), "app.bin")
+            linux = Path(directory) / "app.AppImage"
+            linux.write_bytes(b"x")
             with self.assertRaises(UPDATE.ManifestError):
-                UPDATE.Artifact("linux", "x64", file, "10", "https://0ma.ai/x").to_entry()
-            with self.assertRaises(UPDATE.ManifestError):
-                UPDATE.Artifact("windows", "arm64", file, "10", "https://0ma.ai/x").to_entry()
+                UPDATE.build_manifest(release=RELEASE, desktop={"linux-x64": linux})
 
 
 class ValidateTests(unittest.TestCase):
-    def valid_manifest(self) -> dict:
+    def valid(self) -> dict:
+        digest = "a" * 64
         return {
-            "schema": "plugscribe.update-manifest/1",
+            "schema": 1,
+            "product": "plugscribe",
             "channel": "beta",
-            "version": "0.1.0-beta.6",
-            "build": 6,
-            "published_at": "2026-10-13T18:00:00+00:00",
-            "notes": None,
-            "entries": [
-                {
-                    "platform": "macos",
-                    "arch": "arm64",
-                    "min_os": "13.0",
-                    "url": "https://0ma.ai/x/a.dmg",
+            "release": RELEASE,
+            "published_at": "2026-10-13T11:23:01Z",
+            "desktop": {
+                "darwin-arm64": {
+                    "filename": "PlugScribe-unsigned-arm64.dmg",
+                    "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
                     "size": 10,
-                    "sha256": "a" * 64,
-                    "signature": None,
+                    "sha256": digest,
                 }
-            ],
-            "signature": None,
+            },
         }
 
-    def test_valid_manifest_passes(self):
-        UPDATE.validate(self.valid_manifest())
+    def test_valid_passes(self):
+        UPDATE.validate(self.valid())
 
-    def test_bad_fields_are_rejected(self):
-        cases = {
-            "schema": "plugscribe.update-manifest/2",
-            "channel": "nightly",
-            "version": "0.1",
-            "build": -1,
-            "published_at": "",
-            "entries": [],
-        }
-        for field, value in cases.items():
-            manifest = self.valid_manifest()
-            manifest[field] = value
-            with self.assertRaises(UPDATE.ManifestError, msg=field):
-                UPDATE.validate(manifest)
-
-    def test_bad_entry_fields_are_rejected(self):
-        mutations = [
-            {"platform": "linux"},
-            {"arch": "sparc"},
-            {"min_os": ""},
-            {"url": "http://0ma.ai/x"},
-            {"size": 0},
-            {"sha256": "not-a-digest"},
-            {"sha256": "A" * 64},
-            {"signature": 5},
+    def test_top_level_mutations_are_rejected(self):
+        cases = [
+            lambda m: m.update(extra=1),
+            lambda m: m.pop("desktop"),
+            lambda m: m.update(schema=2),
+            lambda m: m.update(product="wxark"),
+            lambda m: m.update(channel="stable"),
+            lambda m: m.update(release="0.1.0"),
+            lambda m: m.update(release="v0.1.0-beta.6"),
+            lambda m: m.update(published_at="2026-10-13T11:23:01+00:00"),
+            lambda m: m.update(published_at="2026-10-13T11:23:01.5Z"),
+            lambda m: m.update(desktop={}),
         ]
-        for mutation in mutations:
-            manifest = self.valid_manifest()
-            manifest["entries"][0].update(mutation)
-            with self.assertRaises(UPDATE.ManifestError, msg=str(mutation)):
+        for mutate in cases:
+            manifest = self.valid()
+            mutate(manifest)
+            with self.assertRaises(UPDATE.ManifestError):
                 UPDATE.validate(manifest)
 
-    def test_duplicate_platform_arch_is_rejected(self):
-        manifest = self.valid_manifest()
-        manifest["entries"].append(dict(manifest["entries"][0]))
+    def test_platform_filename_and_url_rules(self):
+        digest = "b" * 64
+        base = self.valid()
+        base["desktop"]["windows-x64"] = {
+            "filename": f"PlugScribe-v{RELEASE}-windows-x64.exe",
+            "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-v{RELEASE}-windows-x64.exe",
+            "size": 5,
+            "sha256": digest,
+        }
+        UPDATE.validate(base)
+        # A DMG name on the Windows platform and an EXE name on macOS are both invalid.
+        for platform, filename in (("windows-x64", "installer.dmg"), ("darwin-arm64", "installer.exe")):
+            manifest = self.valid()
+            entry = manifest["desktop"].get(platform) or manifest["desktop"]["darwin-arm64"]
+            entry["filename"] = filename
+            entry["url"] = f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{entry['sha256']}/{filename}"
+            if platform == "windows-x64":
+                manifest["desktop"]["windows-x64"] = entry
+            with self.assertRaises(UPDATE.ManifestError, msg=f"{platform} {filename}"):
+                UPDATE.validate(manifest)
+
+    def test_url_must_match_platform_digest_and_filename(self):
+        digest = "a" * 64
+        mutations = [
+            f"https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.5/{digest}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/other.dmg",
+            f"http://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{'c' * 64}/PlugScribe-unsigned-arm64.dmg",
+        ]
+        for url in mutations:
+            manifest = self.valid()
+            manifest["desktop"]["darwin-arm64"]["url"] = url
+            with self.assertRaises(UPDATE.ManifestError, msg=url):
+                UPDATE.validate(manifest)
+
+    def test_large_payload_requires_content_addressed_url(self):
+        manifest = self.valid()
+        entry = manifest["desktop"]["darwin-arm64"]
+        entry["size"] = UPDATE.CONTENT_ADDRESSED_MIN_BYTES + 1
+        # The content-addressed form stays valid at any size.
+        UPDATE.validate(manifest)
+        # The legacy (digest-less) form must be rejected once the payload is large.
+        entry["url"] = f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{entry['filename']}"
         with self.assertRaises(UPDATE.ManifestError):
             UPDATE.validate(manifest)
 
+    def test_small_payload_accepts_legacy_url(self):
+        manifest = self.valid()
+        entry = manifest["desktop"]["darwin-arm64"]
+        entry["url"] = f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{entry['filename']}"
+        UPDATE.validate(manifest)
 
-class MergeTests(unittest.TestCase):
-    def fragment(self, platform: str, arch: str, digest: str, published_at: str) -> dict:
-        return {
-            "schema": "plugscribe.update-manifest/1",
-            "channel": "beta",
-            "version": "0.1.0-beta.6",
-            "build": 6,
-            "published_at": published_at,
-            "notes": None,
-            "entries": [
-                {
-                    "platform": platform,
-                    "arch": arch,
-                    "min_os": "13.0",
-                    "url": f"https://0ma.ai/x/{arch}",
-                    "size": 10,
-                    "sha256": digest,
-                    "signature": None,
-                }
-            ],
-            "signature": None,
-        }
+    def test_bad_entry_fields_are_rejected(self):
+        mutations = [{"size": 0}, {"size": True}, {"sha256": "A" * 64}, {"sha256": "short"}, {"filename": "../evil.dmg"}]
+        for mutation in mutations:
+            manifest = self.valid()
+            manifest["desktop"]["darwin-arm64"].update(mutation)
+            with self.assertRaises(UPDATE.ManifestError, msg=str(mutation)):
+                UPDATE.validate(manifest)
 
-    def test_merge_combines_platform_fragments(self):
-        macos = self.fragment("macos", "arm64", "a" * 64, "2026-10-13T18:00:00+00:00")
-        windows = self.fragment("windows", "x64", "b" * 64, "2026-10-13T18:05:00+00:00")
-        merged = UPDATE.merge([macos, windows])
-        self.assertEqual([(e["platform"], e["arch"]) for e in merged["entries"]],
-                         [("macos", "arm64"), ("windows", "x64")])
-        self.assertEqual(merged["published_at"], "2026-10-13T18:00:00+00:00")
 
-    def test_merge_rejects_conflicting_digests_and_versions(self):
-        first = self.fragment("macos", "arm64", "a" * 64, "2026-10-13T18:00:00+00:00")
-        conflict = self.fragment("macos", "arm64", "c" * 64, "2026-10-13T18:00:00+00:00")
-        with self.assertRaises(UPDATE.ManifestError):
-            UPDATE.merge([first, conflict])
-        other_version = self.fragment("windows", "x64", "b" * 64, "2026-10-13T18:00:00+00:00")
-        other_version["version"] = "0.1.0-beta.7"
-        with self.assertRaises(UPDATE.ManifestError):
-            UPDATE.merge([first, other_version])
+class ParseSpecTests(unittest.TestCase):
+    def test_valid_spec(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmg = write_installer(Path(directory), "PlugScribe-unsigned-x86_64.dmg")
+            platform, path = UPDATE.parse_desktop_spec(f"darwin-x86_64={dmg}")
+            self.assertEqual(platform, "darwin-x86_64")
+            self.assertEqual(path, dmg)
 
-    def test_merge_requires_at_least_one_fragment(self):
-        with self.assertRaises(UPDATE.ManifestError):
-            UPDATE.merge([])
+    def test_invalid_specs_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmg = write_installer(Path(directory), "PlugScribe-unsigned-arm64.dmg")
+            for spec in ("darwin-arm64", "linux-x64=" + str(dmg), f"darwin-arm64={Path(directory) / 'missing.dmg'}"):
+                with self.assertRaises(UPDATE.ManifestError, msg=spec):
+                    UPDATE.parse_desktop_spec(spec)
 
 
 class CommandLineTests(unittest.TestCase):
-    def test_render_then_merge_then_validate(self):
+    def test_render_then_validate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            dmg = write_artifact(root, "PlugScribe-unsigned-arm64.dmg")
-            exe = write_artifact(root, "PlugScribe-v0.1.0-beta.6-windows-x64.exe")
-            macos = root / "macos.json"
-            windows = root / "windows.json"
-            merged = root / "manifest.json"
-            base = "https://0ma.ai/plugscribe/downloads/0.1.0-beta.6"
+            arm = write_installer(root, "PlugScribe-unsigned-arm64.dmg")
+            win = write_installer(root, f"PlugScribe-v{RELEASE}-windows-x64.exe")
+            output = root / "release.json"
             self.assertEqual(UPDATE.main([
-                "render", "--version", "0.1.0-beta.6", "--base-url", base,
-                "--artifact", f"platform=macos,arch=arm64,file={dmg}", "--output", str(macos),
+                "render", "--release", RELEASE,
+                "--desktop", f"darwin-arm64={arm}",
+                "--desktop", f"windows-x64={win}",
+                "--published-at", "2026-10-13T11:23:01Z",
+                "--output", str(output),
             ]), 0)
-            self.assertEqual(UPDATE.main([
-                "render", "--version", "0.1.0-beta.6", "--base-url", base,
-                "--artifact", f"platform=windows,arch=x64,file={exe}", "--output", str(windows),
-            ]), 0)
-            self.assertEqual(UPDATE.main(["merge", "--input", str(macos), "--input", str(windows), "--output", str(merged)]), 0)
-            self.assertEqual(UPDATE.main(["validate", str(merged)]), 0)
-            payload = json.loads(merged.read_text(encoding="utf-8"))
-            self.assertEqual(len(payload["entries"]), 2)
+            self.assertEqual(UPDATE.main(["validate", str(output)]), 0)
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(set(payload["desktop"]), {"darwin-arm64", "windows-x64"})
 
     def test_invalid_input_returns_non_zero(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            missing = root / "missing.exe"
             self.assertEqual(UPDATE.main([
-                "render", "--version", "0.1.0-beta.6", "--base-url", "https://0ma.ai/x",
-                "--artifact", f"platform=windows,arch=x64,file={missing}",
+                "render", "--release", RELEASE,
+                "--desktop", f"darwin-arm64={root / 'missing.dmg'}",
                 "--output", str(root / "out.json"),
             ]), 1)
-            self.assertEqual(UPDATE.main(["validate", str(root / "does-not-exist.json")]), 1)
+            self.assertEqual(UPDATE.main(["validate", str(root / "absent.json")]), 1)
 
 
 if __name__ == "__main__":

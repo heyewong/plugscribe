@@ -671,6 +671,8 @@ def make_handler(service: Any):
                 return
             if path == "/api/runtime":
                 self._json(service.runtime())
+            if path == "/api/update":
+                self._json(service.update_status())
                 return
             if path == "/api/diarization":
                 self._json(service.diarization_status())
@@ -727,6 +729,8 @@ def make_handler(service: Any):
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/actions/scan":
                     self._json(service.enqueue("scan"))
+                elif path == "/api/actions/update-check":
+                    self._json(service.update_status(force=True))
                 elif path == "/api/actions/retry":
                     self._json(service.enqueue("retry", task_id=values.get("task_id") or None))
                 elif path == "/api/actions/retranscribe":

@@ -1,86 +1,87 @@
-# 更新清单（Update Manifest）
+# 官方下载与更新清单（PlugScribe beta lane）
 
-本文件定义 PlugScribe 桌面客户端读取的更新源格式，以及发布流水线如何产出它。这是"官方分发成熟：官方页 + 应用内更新入口（自持）"的工作，不依赖仓库开源。
+PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范地址是：
 
-## 边界
+- 可变：`https://release.0ma.ai/plugscribe/beta/latest.json`
+- 不可变：`https://release.0ma.ai/plugscribe/beta/v<release>/release.json`
+- 安装包：`https://release.0ma.ai/dl/plugscribe/beta/v<release>/<sha256>/<filename>`
 
-- 更新源由官方自持（`0ma.ai` 路径，可落在对象存储上），**不以 GitHub 作为客户端更新入口**。
-- 只有下载地址、版本号和校验信息；清单本身不含源码，也不要求开放仓库。
-- 载荷防篡改先用 SHA-256；`signature` 字段保留给 Ed25519 更新签名，密钥由维护者本地生成，私钥不进仓库。
+权威契约与严格校验器在 `0ma-release` 仓库：`docs/contracts/plugscribe-beta-manifest.md`、`scripts/validate_plugscribe_manifest.py`。本仓库负责**产出**清单内容并交给该控制面，客户端只读取上面的地址。仓库是否开源与这条链路无关。
 
-## 格式
-
-`plugscribe.update-manifest/1`：
+## 清单格式
 
 ```json
 {
-  "schema": "plugscribe.update-manifest/1",
+  "schema": 1,
+  "product": "plugscribe",
   "channel": "beta",
-  "version": "0.1.0-beta.6",
-  "build": 6,
-  "published_at": "2026-10-13T18:00:00+00:00",
-  "notes": null,
-  "entries": [
-    {
-      "platform": "macos",
-      "arch": "arm64",
-      "min_os": "13.0",
-      "url": "https://0ma.ai/plugscribe/downloads/0.1.0-beta.6/PlugScribe-unsigned-arm64.dmg",
+  "release": "0.1.0-beta.6",
+  "published_at": "2026-10-13T11:23:01Z",
+  "desktop": {
+    "darwin-arm64": {
+      "filename": "PlugScribe-unsigned-arm64.dmg",
+      "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.6/<sha256>/PlugScribe-unsigned-arm64.dmg",
       "size": 50055705,
-      "sha256": "60374d82…",
-      "signature": null
+      "sha256": "60374d82…"
+    },
+    "darwin-x86_64": { "…": "…" },
+    "windows-x64": {
+      "filename": "PlugScribe-v0.1.0-beta.6-windows-x64.exe",
+      "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.6/<sha256>/PlugScribe-v0.1.0-beta.6-windows-x64.exe",
+      "size": 334142805,
+      "sha256": "9abae709…"
     }
-  ],
-  "signature": null
+  }
 }
 ```
 
-字段约定：
+约束（控制面校验器逐条强制）：
 
-- `build`：客户端比较用的单调整数。`0.1.0-beta.6` 推导为 `6`，正式版为 `0`；可显式覆盖。展示用 `version`，比较只用 `build`。
-- `channel`：`beta` / `stable`，由版本后缀推导。
-- `entries[].platform`：`macos`（`arm64` / `x86_64`）或 `windows`（`x64`）。
-- `entries[].url`：必须是 `https://` 的直链，指向本版安装包。
-- `entries[].size` / `sha256`：安装包精确字节数与 SHA-256，客户端下载后校验，失败则不更新。
-- `signature`：预留的 Ed25519 签名（清单级与条目级），当前为 `null`。
+- 顶层字段必须**恰好**是 `schema` / `product` / `channel` / `release` / `published_at` / `desktop`，没有多余字段。
+- `schema=1`、`product="plugscribe"`、`channel="beta"`；`release` 不带 `v` 前缀，形如 `0.1.0-beta.6`。
+- `published_at` 必须是 `YYYY-MM-DDTHH:MM:SSZ`（UTC，秒级，无时区偏移、无小数秒）。
+- `desktop` 的键只允许 `darwin-arm64` / `darwin-x86_64`（`.dmg`）与 `windows-x64`（`.exe`）；每项恰好是 `filename` / `url` / `size` / `sha256`。
+- `url` 用内容寻址形式 `…/v<release>/<sha256>/<filename>`；不带 sha256 段的旧形式只在安装包小于 300 MB 时被接受，大于 300 MB 的必须用内容寻址形式。
+- 通道不发布源码归档。
 
 ## 产出方式
 
-工具：`packaging/update/update_manifest.py`（仅标准库）。
+工具：`packaging/update/update_manifest.py`（仅标准库，校验规则与控制面一致）。
 
-发布作业各自产出自己平台的**片段**（只描述本次构建的产物）：
+三个平台的安装包由不同作业构建，所以清单在**三份安装包齐备后**一次性生成：
 
 ```sh
 python packaging/update/update_manifest.py render \
-  --version 0.1.0-beta.6 \
-  --base-url https://0ma.ai/plugscribe/downloads/0.1.0-beta.6 \
-  --artifact platform=macos,arch=arm64,file=…/PlugScribe-unsigned-arm64.dmg,min_os=13.0 \
-  --artifact platform=macos,arch=x86_64,file=…/PlugScribe-unsigned-x86_64.dmg,min_os=13.0 \
-  --output update-manifest-macos.json
+  --release 0.1.0-beta.6 \
+  --desktop darwin-arm64=release/PlugScribe-v0.1.0-beta.6-macos-arm64/PlugScribe-unsigned-arm64.dmg \
+  --desktop darwin-x86_64=release/PlugScribe-v0.1.0-beta.6-macos-x86_64/PlugScribe-unsigned-x86_64.dmg \
+  --desktop windows-x64=build/windows-beta3/installer/PlugScribe-v0.1.0-beta.6-windows-x64.exe \
+  --output release.json
+python packaging/update/update_manifest.py validate release.json
 ```
 
-- macOS 流水线（`packaging/macos/ci.sh`）产出 `update-manifest-macos.json`。
-- Windows 流水线（`packaging/windows/ci.ps1`）产出 `update-manifest-windows.json`。
-- 下载基址可用 `PLUGSCRIBE_UPDATE_BASE_URL` 覆盖，默认 `https://0ma.ai/plugscribe/downloads/<version>`。
+`published_at` 默认取当前 UTC 秒。生成的清单必须与 `0ma-release/public/plugscribe/beta/` 下的现有文件同构。
 
-发布时把两个片段合成对外清单：
+## 交给控制面
 
-```sh
-python packaging/update/update_manifest.py merge \
-  --input update-manifest-macos.json --input update-manifest-windows.json \
-  --output manifest.json
-python packaging/update/update_manifest.py validate manifest.json
-```
+`0ma-release` 的发布器从它自己的 `public/plugscribe/beta/` 读取清单，然后：
 
-`merge` 要求片段版本与通道一致，按 `platform/arch` 去重，同一目标 SHA-256 冲突即失败。合并后的 `manifest.json` 上传到自持下载入口；后续把下载基址换到对象存储时，重新生成即可。
+1. 校验清单；
+2. 读取本仓库 Forgejo Release `v<release>`，要求**其资产集合恰好等于清单里的 filename 集合**（多一个或少一个都会失败）；
+3. 逐一下载并核对 `size` 与 `sha256`；
+4. 把安装包上传到 R2 键 `dl/plugscribe/beta/v<release>/<sha256>/<filename>`，写 `plugscribe/beta/<release>/release.json` 与 `plugscribe/beta/latest.json`，再部署 Pages。
 
-## 客户端行为（后续步骤）
+所以落地一个 beta 的步骤是：把本次 `release.json` 放进 `0ma-release` 的 `public/plugscribe/beta/v<release>/release.json`、把同内容更新到 `latest.json`，再走控制面的发布（preview → production）。**这一步不改本仓库的 CI**：Forgejo Release 仍是构建记录，公开页面只提供控制面产出的清单与安装包。
 
-1. 读取清单，比较 `build` 与本地 `release_version`。
-2. 有新版时在"关于"页展示版本与更新说明，提供下载按钮。
-3. 下载后校验 `size` 与 `sha256`（接入签名后加 `signature`），校验失败保持当前版本可用。
-4. Windows 交给 Inno Setup 安装器覆盖安装并退出；macOS 打开 DMG 提示拖拽替换。两者都不触碰用户数据目录。
+## 客户端行为
+
+1. 读取 `https://release.0ma.ai/plugscribe/beta/latest.json`，按平台（macOS Apple Silicon / Intel、Windows x64）取条目，与本地 `release_version` 比较。
+2. 有新版时在"关于"页显示版本与下载入口；下载后按 `size` 与 `sha256` 校验，失败保持当前版本可用。
+3. 网络不可用、清单缺失或平台不在清单内时静默保持现状，不阻断使用，也不做任何在线校验。
 
 ## 测试
 
-`tests/test_update_manifest.py` 覆盖推导、渲染、校验、合并与命令行。任何字段语义变化都要同步更新 schema 文档与本清单。
+- `tests/test_update_manifest.py`：契约字段、平台/后缀、内容寻址 URL、300 MB 阈值、日期格式、非法输入与命令行。
+- `tests/test_update_check.py`：版本比较、平台选择、离线/异常容错、缓存。
+
+任何格式变更都要同步 `0ma-release` 的契约与校验器；改动前先用 `0ma-release` 的校验器双向验证一次（本仓库生成的清单要过它，线上清单要过本仓库的 `validate`）。

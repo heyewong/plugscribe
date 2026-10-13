@@ -1,5 +1,5 @@
 import { mockSnapshot } from "@/mock-data"
-import type { Recording, Snapshot, VoiceprintProfile } from "@/types"
+import type { Recording, Snapshot, UpdateState, VoiceprintProfile } from "@/types"
 
 export function isActiveRecording(recording: Recording): boolean {
   return recording.status === "running" || ["waiting", "waiting_stable", "importing", "imported", "transcribing", "exporting"].includes(recording.stage)
@@ -39,6 +39,7 @@ export async function fetchSnapshot(): Promise<Snapshot> {
     output_dir?: string
     transcription?: Snapshot["model"]
     platform?: Snapshot["runtime"] extends { platform?: infer T } ? T : never
+    update?: UpdateState
   }
   const devices = (runtimeState.devices || []).map((device) => ({
     ...device,
@@ -60,7 +61,7 @@ export async function fetchSnapshot(): Promise<Snapshot> {
     devices,
     model: runtimeState.transcription || { provider: String(settings.transcription_provider || "local"), label: "转录服务", available: true },
     output_dir: runtimeState.output_dir,
-    runtime: { release_version: runtimeState.release_version, dashboard_healthy: true, worker_status: runtimeState.worker?.status || "unknown", platform: runtimeState.platform },
+    runtime: { release_version: runtimeState.release_version, dashboard_healthy: true, worker_status: runtimeState.worker?.status || "unknown", platform: runtimeState.platform, update: runtimeState.update },
     scan: runtimeState.scan,
     batch: runtimeState.batch || null,
     current_task: tasks.find((item) => item.status === "running") || null,

@@ -27,7 +27,6 @@ steps:
       - 'Set-Content (Join-Path $ArtifactDir ($Installer.Name + ".sha256")) ("{0}  {1}" -f $Hash, $Installer.Name) -Encoding ASCII'
       - '$Report = @{ artifact = $Installer.Name; sha256 = $Hash; bytes = $Installer.Length; audit = "passed"; commit = $Commit; pipeline = $Pipeline; event = $env:CI_PIPELINE_EVENT; tag = $env:CI_COMMIT_TAG } | ConvertTo-Json'
       - 'Set-Content (Join-Path $ArtifactDir "RELEASE-CANDIDATE.json") $Report -Encoding UTF8'
-      - 'if (Test-Path (Join-Path (Split-Path $Installer.FullName) "update-manifest-windows.json")) { Copy-Item (Join-Path (Split-Path $Installer.FullName) "update-manifest-windows.json") $ArtifactDir -Force }'
       - 'Write-Host "Windows candidate staged at $ArtifactDir"'
       - 'if ($env:CI_COMMIT_TAG) { & powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/publish_forgejo_release.ps1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Host "publishing is disabled without a release tag." }'
     environment:

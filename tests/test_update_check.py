@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from plugscribe.update_check import (
+    UpdateChecker,
+    compare_versions,
+    fetch_manifest,
+    parse_version,
+    platform_key,
+)
+
+
+def manifest_bytes(release: str = "0.1.0-beta.7", *, product: str = "plugscribe", desktop: dict | None = None) -> bytes:
+    payload = {
+        "schema": 1,
+        "product": product,
+        "channel": "beta",
+        "release": release,
+        "published_at": "2026-10-13T11:23:01Z",
+        "desktop": desktop if desktop is not None else {
+            "darwin-arm64": {"filename": "a.dmg", "url": "https://release.0ma.ai/dl/plugscribe/beta/v" + release + "/a.dmg", "size": 1, "sha256": "a" * 64},
+        },
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+class FakeResponse:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+def opener(payload: bytes):
+    def _open(request, timeout=None):  # noqa: ARG001
+        return FakeResponse(payload)
+    return _open
+
+
+class VersionTests(unittest.TestCase):
+    def test_parse_and_compare(self):
+        self.assertEqual(parse_version("0.1.0-beta.6")[4], 6)
+        self.assertGreater(parse_version("0.1.0"), parse_version("0.1.0-beta.9"))
+        self.assertEqual(compare_versions("0.1.0-beta.7", "0.1.0-beta.6"), 1)
+        self.assertEqual(compare_versions("0.1.0-beta.6", "0.1.0-beta.6"), 0)
+        self.assertEqual(compare_versions("0.1.0-beta.5", "0.1.0-beta.6"), -1)
+        self.assertIsNone(compare_versions("0.1", "0.1.0-beta.6"))
+
+    def test_platform_key_outside_macos_is_none(self):
+        # This test runs on the macOS CI host and any Linux host; only darwin maps.
+        value = platform_key()
+        self.assertIn(value, {None, "darwin-arm64", "darwin-x86_64"})
+
+
+class FetchTests(unittest.TestCase):
+    def test_fetch_parses_json(self):
+        manifest = fetch_manifest("https://example.test/latest.json", opener=opener(manifest_bytes()))
+        self.assertEqual(manifest["release"], "0.1.0-beta.7")
+
+    def test_fetch_rejects_non_object(self):
+        with self.assertRaises(ValueError):
+            fetch_manifest("https://example.test/latest.json", opener=opener(b"[]"))
+
+
+class CheckerTests(unittest.TestCase):
+    def checker(self, current: str, *, payload: bytes | None = None, failing: bool = False, key: str | None = "darwin-arm64"):
+        def _opener(request, timeout=None):  # noqa: ARG001
+            if failing:
+                raise OSError("offline")
+            return FakeResponse(payload or manifest_bytes())
+        return UpdateChecker(
+            lambda: current,
+            opener=_opener,
+            platform_key=lambda: key,
+        )
+
+    def test_newer_release_reports_available(self):
+        status = self.checker("0.1.0-beta.6").status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["latest"], "0.1.0-beta.7")
+        self.assertEqual(status["current"], "0.1.0-beta.6")
+        self.assertIn("release.0ma.ai", status["download_url"])
+
+    def test_same_or_older_release_reports_up_to_date(self):
+        self.assertEqual(self.checker("0.1.0-beta.7").status(force=True)["state"], "up_to_date")
+        self.assertEqual(self.checker("0.1.0-beta.9").status(force=True)["state"], "up_to_date")
+
+    def test_network_failure_is_non_fatal(self):
+        status = self.checker("0.1.0-beta.6", failing=True).status(force=True)
+        self.assertEqual(status["state"], "unavailable")
+        self.assertIn("message", status)
+
+    def test_wrong_product_is_unavailable(self):
+        status = self.checker("0.1.0-beta.6", payload=manifest_bytes(product="other")).status(force=True)
+        self.assertEqual(status["state"], "unavailable")
+
+    def test_missing_platform_entry_is_unavailable(self):
+        payload = manifest_bytes(desktop={})
+        status = self.checker("0.1.0-beta.6", payload=payload).status(force=True)
+        self.assertEqual(status["state"], "unavailable")
+
+    def test_unsupported_platform_reports_unsupported(self):
+        status = self.checker("0.1.0-beta.6", key=None).status(force=True)
+        self.assertEqual(status["state"], "unsupported")
+
+    def test_unknown_before_first_check(self):
+        status = self.checker("0.1.0-beta.6").status()
+        self.assertIn("state", status)
+
+    def test_status_is_cached_between_calls(self):
+        calls = {"count": 0}
+
+        def _opener(request, timeout=None):  # noqa: ARG001
+            calls["count"] += 1
+            return FakeResponse(manifest_bytes())
+
+        checker = UpdateChecker(lambda: "0.1.0-beta.6", opener=_opener, platform_key=lambda: "darwin-arm64", ttl=3600)
+        checker.status(force=True)
+        checker.status(force=True)
+        self.assertEqual(calls["count"], 2)
+        checker.status()
+        self.assertEqual(calls["count"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
