@@ -31,3 +31,7 @@
 - 全新机器首次安装，含未安装 WebView2 Runtime 的离线路径。
 - macOS Intel 真机（当前只有 CI 构建与 Rosetta 验证）。
 - STT Hub 真实服务端到端（沿用 beta.3 的「发布后专项」安排）。
+
+## 升级路径说明
+
+beta.7 与 beta.8 的安装包在 tag `bbef4f3` 上构建，不含其后的 `95a4cbb`（把退出钩子接到壳实际走的 `run_app()`）。因此在 **macOS** 上，从已安装的 beta.7/beta.8 点应用内「下载并安装」会跳过原地替换、回退为打开 DMG，用户需要手动拖入 `/Applications`；Windows 不受影响。beta.9 起原地替换恢复（真机复核：已发布的 beta.8 触发更新 → 打开 DMG；替换为已发布的 beta.9 后，应用内退出 1 秒内结束整个应用）。
