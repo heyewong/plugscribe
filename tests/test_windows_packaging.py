@@ -114,5 +114,17 @@ class WindowsPackagingAuditTests(unittest.TestCase):
             self.assertTrue(any("forbidden" in error for error in errors))
             self.assertTrue(any("python source" in error for error in errors))
 
+    def test_windows_pipeline_publishes_installer_on_tag(self):
+        root = Path(__file__).parents[1]
+        workflow = (root / ".woodpecker/windows.yml").read_text(encoding="utf-8")
+        publisher = (root / "packaging/windows/publish_forgejo_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("publish_forgejo_release.ps1", workflow)
+        self.assertIn("from_secret: forgejo_release_token", workflow)
+        self.assertIn("CI_COMMIT_TAG", workflow)
+        self.assertIn("FORGEJO_RELEASE_TOKEN", publisher)
+        self.assertIn("CI_COMMIT_TAG", publisher)
+        self.assertIn("releases/tags", publisher)
+        self.assertIn("release asset upload could not be verified", publisher)
+
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,37 @@ class MacOSReleaseTests(unittest.TestCase):
         )
         self.assertTrue(all(len(value) == 64 for value in manifest["files"].values()))
 
+    def test_macos_pipeline_builds_and_publishes_both_architectures(self):
+        root = Path(__file__).parents[1]
+        script = (root / "packaging/macos/ci.sh").read_text(encoding="utf-8")
+        workflow = (root / ".woodpecker/macos.yml").read_text(encoding="utf-8")
+        publisher = (root / "packaging/macos/publish_forgejo_release.sh").read_text(encoding="utf-8")
+        manifest = json.loads((root / "packaging/macos/dependency_manifest_x86_64.json").read_text(encoding="utf-8"))
+
+        self.assertIn("prepare_dependencies.py --architecture x86_64", script)
+        self.assertIn("--architecture x86_64", script)
+        self.assertIn("PlugScribe-unsigned-x86_64.dmg", script)
+        self.assertIn('publish_forgejo_release.sh "$DMG_ARM" "$DMG_X86"', script)
+        self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64", workflow)
+        self.assertIn("PLUGSCRIBE_RELEASE_ASSETS", publisher)
+        self.assertEqual(manifest["architecture"], "x86_64")
+        self.assertEqual(
+            set(manifest["files"]),
+            {"ffmpeg", "ffprobe", "whisper-cli", "LICENSES.txt", "RUNTIME_NOTICE.txt"},
+        )
+        self.assertTrue(all(len(value) == 64 for value in manifest["files"].values()))
+
+    def test_prepare_dependencies_selects_cache_and_destination_per_architecture(self):
+        PREP_PATH = Path(__file__).parents[1] / "packaging/macos/prepare_dependencies.py"
+        spec = importlib.util.spec_from_file_location("plugscribe_prepare_deps", PREP_PATH)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.DEFAULTS["arm64"]["destination"], "local-runtime-candidate")
+        self.assertEqual(module.DEFAULTS["x86_64"]["destination"], "local-runtime-candidate-x86_64")
+        self.assertEqual(module.DEFAULTS["arm64"]["cache_env"], "PLUGSCRIBE_MACOS_BUILD_DEPS")
+        self.assertEqual(module.DEFAULTS["x86_64"]["cache_env"], "PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64")
+
 
 if __name__ == "__main__":
     unittest.main()

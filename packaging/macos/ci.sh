@@ -36,6 +36,15 @@ if [[ -z "$PYTHON" ]]; then
   exit 1
 fi
 
+# The Intel build runs the universal2 CPython 3.12 framework; the builder then
+# thins the bundled runtime to x86_64 without needing Intel hardware.
+PYTHON_UNIVERSAL="/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12"
+PYTHON_FRAMEWORK="/Library/Frameworks/Python.framework"
+if [[ ! -x "$PYTHON_UNIVERSAL" ]] || ! file "$PYTHON_UNIVERSAL" | grep -q x86_64; then
+  echo "an x86_64-capable CPython 3.12 framework is required for the Intel build" >&2
+  exit 1
+fi
+
 VERSION="0.1.0-beta.6"
 if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
   VERSION=${CI_COMMIT_TAG#v}
@@ -49,47 +58,78 @@ fi
 npm --prefix frontend ci
 npm --prefix frontend run lint
 npm --prefix frontend run build
-"$PYTHON" packaging/macos/prepare_dependencies.py
+
 DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$HOME/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"}
+
+# Apple Silicon
+"$PYTHON" packaging/macos/prepare_dependencies.py
 "$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime build/macos/local-runtime-candidate
 "$PYTHON" packaging/macos/release_self_use.py \
   --version "$VERSION" \
   --force \
   --local-runtime build/macos/local-runtime-candidate
-
-RELEASE_DIR="release/PlugScribe-v${VERSION}-macos-arm64"
-DMG="$RELEASE_DIR/PlugScribe-unsigned-arm64.dmg"
-[[ -f "$DMG" ]]
+ARM_RELEASE="release/PlugScribe-v${VERSION}-macos-arm64"
+DMG_ARM="$ARM_RELEASE/PlugScribe-unsigned-arm64.dmg"
+[[ -f "$DMG_ARM" ]]
 "$PYTHON" packaging/macos/audit_release.py \
-  "$RELEASE_DIR/PlugScribe.app" \
-  --dmg "$DMG" \
-  --verify-dmg
+  "$ARM_RELEASE/PlugScribe.app" \
+  --dmg "$DMG_ARM" \
+  --verify-dmg \
+  --architecture arm64
+
+# Intel Mac (x86_64)
+"$PYTHON" packaging/macos/prepare_dependencies.py --architecture x86_64
+"$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime build/macos/local-runtime-candidate-x86_64
+"$PYTHON_UNIVERSAL" packaging/macos/release_self_use.py \
+  --version "$VERSION" \
+  --force \
+  --architecture x86_64 \
+  --python-framework "$PYTHON_FRAMEWORK" \
+  --local-runtime build/macos/local-runtime-candidate-x86_64
+X86_RELEASE="release/PlugScribe-v${VERSION}-macos-x86_64"
+DMG_X86="$X86_RELEASE/PlugScribe-unsigned-x86_64.dmg"
+[[ -f "$DMG_X86" ]]
+"$PYTHON" packaging/macos/audit_release.py \
+  "$X86_RELEASE/PlugScribe.app" \
+  --dmg "$DMG_X86" \
+  --verify-dmg \
+  --architecture x86_64
 
 COMMIT_LOWER=$(printf '%s' "$COMMIT" | tr '[:upper:]' '[:lower:]')
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${PIPELINE}-${COMMIT_LOWER}"
-mkdir -p "$ARTIFACT_DIR"
-cp "$DMG" "$RELEASE_DIR/SHA256SUMS.txt" "$RELEASE_DIR/RELEASE_MANIFEST.json" \
-  "$RELEASE_DIR/README.txt" "$RELEASE_DIR/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/"
-DMG_NAME=$(basename "$DMG")
-DMG_SHA256=$(shasum -a 256 "$DMG" | awk '{print $1}')
-DMG_BYTES=$(stat -f '%z' "$DMG")
-export ARTIFACT_DIR DMG_NAME DMG_SHA256 DMG_BYTES VERSION COMMIT PIPELINE
+mkdir -p "$ARTIFACT_DIR/arm64" "$ARTIFACT_DIR/x86_64"
+cp "$DMG_ARM" "$DMG_X86" "$ARTIFACT_DIR/"
+cp "$ARM_RELEASE/SHA256SUMS.txt" "$ARM_RELEASE/RELEASE_MANIFEST.json" \
+  "$ARM_RELEASE/README.txt" "$ARM_RELEASE/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/arm64/"
+cp "$X86_RELEASE/SHA256SUMS.txt" "$X86_RELEASE/RELEASE_MANIFEST.json" \
+  "$X86_RELEASE/README.txt" "$X86_RELEASE/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/x86_64/"
+export ARTIFACT_DIR DMG_ARM DMG_X86 VERSION COMMIT PIPELINE
 "$PYTHON" - <<'PY'
 import json
 import os
 from pathlib import Path
 
+def describe(path: str, platform: str) -> dict:
+    file = Path(path)
+    import hashlib
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    return {"name": file.name, "sha256": digest, "bytes": file.stat().st_size, "platform": platform}
+
+artifacts = [
+    describe(os.environ["DMG_ARM"], "darwin/arm64"),
+    describe(os.environ["DMG_X86"], "darwin/x86_64"),
+]
 report = {
-    "artifact": os.environ["DMG_NAME"],
-    "sha256": os.environ["DMG_SHA256"],
-    "bytes": int(os.environ["DMG_BYTES"]),
+    "artifacts": artifacts,
+    "artifact": artifacts[0]["name"],
+    "sha256": artifacts[0]["sha256"],
+    "bytes": artifacts[0]["bytes"],
     "audit": "passed",
     "commit": os.environ["COMMIT"],
     "pipeline": os.environ["PIPELINE"],
     "event": os.environ.get("CI_PIPELINE_EVENT", ""),
     "tag": os.environ.get("CI_COMMIT_TAG", ""),
-    "platform": "darwin/arm64",
     "version": os.environ["VERSION"],
 }
 target = Path(os.environ["ARTIFACT_DIR"]) / "RELEASE-CANDIDATE.json"
@@ -97,7 +137,7 @@ target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encod
 PY
 
 if [[ -n "${CI_COMMIT_TAG:-}${PLUGSCRIBE_RELEASE_TAG:-}" ]]; then
-  PLUGSCRIBE_RELEASE_ASSET="$DMG" bash packaging/macos/publish_forgejo_release.sh
+  bash packaging/macos/publish_forgejo_release.sh "$DMG_ARM" "$DMG_X86"
 else
   echo "macOS candidate staged at $ARTIFACT_DIR; publishing is disabled."
 fi

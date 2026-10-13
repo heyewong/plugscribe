@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "architecture": "x86_64",
+  "files": {
+    "ffmpeg": "de903b92ad25f257bfae9d614689d49bfa68c9186fa34001f9ab1d4a7b5a4508",
+    "ffprobe": "63f4e2dcc957589ffff79392d23fbeb46101733dea26fc41ef07bd0bc16c1395",
+    "whisper-cli": "f2b11bb4d206f89cff05543cc4ac92ad32abe94ba2e538892ca7fcb3a87920f7",
+    "LICENSES.txt": "8fd8b8269a97411d7c18c8a2b178826ff6d2f19ca66ca9fa80f9e705fbd405a7",
+    "RUNTIME_NOTICE.txt": "3e014374ba8ddfd032313ff02e48bb96e4fe9618b973aeebfe0495ae171c58c6"
+  }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Publish the macOS package staged by ci.sh. The token is supplied only by a
+# Publish the macOS packages staged by ci.sh. The token is supplied only by a
 # protected Woodpecker secret; it must never be committed or printed.
 : "${FORGEJO_RELEASE_TOKEN:?FORGEJO_RELEASE_TOKEN is required}"
 : "${CI_COMMIT_SHA:?CI_COMMIT_SHA is required}"
@@ -16,8 +16,20 @@ fi
 COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
-ASSET=${PLUGSCRIBE_RELEASE_ASSET:-"$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg"}
-[[ -f "$ASSET" ]]
+
+# Assets come from the command line, then PLUGSCRIBE_RELEASE_ASSETS (space
+# separated), then the default arm64 DMG. This lets one release carry the
+# Apple Silicon and Intel DMGs from the same macOS pipeline.
+ASSETS=("$@")
+if [[ ${#ASSETS[@]} -eq 0 && -n "${PLUGSCRIBE_RELEASE_ASSETS:-}" ]]; then
+  read -r -a ASSETS <<<"$PLUGSCRIBE_RELEASE_ASSETS"
+fi
+if [[ ${#ASSETS[@]} -eq 0 ]]; then
+  ASSETS=("$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg")
+fi
+for asset in "${ASSETS[@]}"; do
+  [[ -f "$asset" ]] || { echo "release asset is missing: $asset" >&2; exit 1; }
+done
 
 API_ROOT=${FORGEJO_API_ROOT:-http://192.168.0.111:3010/api/v1}
 REPOSITORY=${FORGEJO_REPOSITORY:-huanghe/plugscribe}
@@ -59,27 +71,37 @@ PY
 fi
 
 release_id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$release_json")
-asset_name=$(basename "$ASSET")
-if RELEASE_JSON="$release_json" python3 - "$asset_name" <<'PY'
+
+content_type() {
+  case "$1" in
+    *.dmg) echo 'application/x-apple-diskimage' ;;
+    *.exe) echo 'application/octet-stream' ;;
+    *) echo 'application/octet-stream' ;;
+  esac
+}
+
+for asset in "${ASSETS[@]}"; do
+  asset_name=$(basename "$asset")
+  if RELEASE_JSON="$release_json" python3 - "$asset_name" <<'PY'
 import json
 import os
 import sys
 
 name = sys.argv[1]
 release = json.loads(os.environ["RELEASE_JSON"])
-raise SystemExit(0 if any(asset.get("name") == name for asset in release.get("assets", [])) else 1)
+raise SystemExit(0 if any(item.get("name") == name for item in release.get("assets", [])) else 1)
 PY
-then
-  echo "macOS release asset already present: $asset_name"
-  exit 0
-fi
+  then
+    echo "release asset already present: $asset_name"
+    continue
+  fi
 
-request --request POST \
-  --form "attachment=@${ASSET};type=application/x-apple-diskimage" \
-  "$API_ROOT/repos/$REPOSITORY/releases/$release_id/assets?name=$asset_name" >/dev/null
+  request --request POST \
+    --form "attachment=@${asset};type=$(content_type "$asset")" \
+    "$API_ROOT/repos/$REPOSITORY/releases/$release_id/assets?name=$asset_name" >/dev/null
 
-verified=$(request "$API_ROOT/repos/$REPOSITORY/releases/$release_id")
-RELEASE_JSON="$verified" python3 - "$asset_name" "$(stat -f '%z' "$ASSET")" <<'PY'
+  verified=$(request "$API_ROOT/repos/$REPOSITORY/releases/$release_id")
+  RELEASE_JSON="$verified" python3 - "$asset_name" "$(stat -f '%z' "$asset")" <<'PY'
 import json
 import os
 import sys
@@ -87,7 +109,8 @@ import sys
 name, expected_size = sys.argv[1], int(sys.argv[2])
 for asset in json.loads(os.environ["RELEASE_JSON"]).get("assets", []):
     if asset.get("name") == name and asset.get("size") == expected_size:
-        print(f"macOS release asset published: {name}")
+        print(f"release asset published: {name}")
         raise SystemExit(0)
-raise SystemExit("macOS release asset upload could not be verified")
+raise SystemExit("release asset upload could not be verified")
 PY
+done

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -12,8 +13,21 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = Path(__file__).with_name("dependency_manifest.json")
-DESTINATION = ROOT / "build" / "macos" / "local-runtime-candidate"
+
+DEFAULTS = {
+    "arm64": {
+        "manifest": "dependency_manifest.json",
+        "cache_env": "PLUGSCRIBE_MACOS_BUILD_DEPS",
+        "cache_name": "macos-runtime",
+        "destination": "local-runtime-candidate",
+    },
+    "x86_64": {
+        "manifest": "dependency_manifest_x86_64.json",
+        "cache_env": "PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64",
+        "cache_name": "macos-runtime-x86_64",
+        "destination": "local-runtime-candidate-x86_64",
+    },
+}
 
 
 def sha256_file(path: Path) -> str:
@@ -24,17 +38,20 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def main() -> int:
+def prepare(architecture: str) -> Path:
+    settings = DEFAULTS[architecture]
+    manifest = Path(__file__).with_name(settings["manifest"])
+    destination = ROOT / "build" / "macos" / settings["destination"]
     cache = Path(
         os.environ.get(
-            "PLUGSCRIBE_MACOS_BUILD_DEPS",
-            str(Path.home() / "plugscribe-build-deps" / "macos-runtime"),
+            settings["cache_env"],
+            str(Path.home() / "plugscribe-build-deps" / settings["cache_name"]),
         )
     ).expanduser().resolve()
-    files = json.loads(MANIFEST.read_text(encoding="utf-8"))["files"]
-    if DESTINATION.exists():
-        shutil.rmtree(DESTINATION)
-    DESTINATION.mkdir(parents=True)
+    files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
     for name, expected in files.items():
         source = cache / name
         if not source.is_file():
@@ -42,16 +59,24 @@ def main() -> int:
         actual = sha256_file(source)
         if actual.lower() != str(expected).lower():
             raise SystemExit(f"SHA256 mismatch for cached macOS dependency: {name}")
-        destination = DESTINATION / name
-        shutil.copy2(source, destination)
+        target = destination / name
+        shutil.copy2(source, target)
         if name in {"ffmpeg", "ffprobe", "whisper-cli"}:
-            destination.chmod(0o755)
+            target.chmod(0o755)
     subprocess.run(
-        [str(Path(__file__).with_name("verify_local_runtime.sh")), str(DESTINATION)],
+        [str(Path(__file__).with_name("verify_local_runtime.sh")), str(destination), architecture],
         cwd=ROOT,
         check=True,
     )
-    print(f"verified and staged macOS build dependencies from {cache}")
+    print(f"verified and staged {architecture} macOS build dependencies from {cache}")
+    return destination
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=("arm64", "x86_64"), default="arm64")
+    args = parser.parse_args()
+    prepare(args.architecture)
     return 0
 
 
