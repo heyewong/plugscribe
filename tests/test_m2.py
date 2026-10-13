@@ -12,6 +12,7 @@ from pathlib import Path
 
 from plugscribe.app import AppService
 from plugscribe.config import Config
+from plugscribe.credentials import MemoryCredentialStore
 from plugscribe.pipeline import Pipeline
 from plugscribe.preflight import run_preflight
 
@@ -31,6 +32,9 @@ class FakeTranscriber:
 
 class M2Tests(unittest.TestCase):
     def setUp(self):
+        credentials = patch("plugscribe.credentials.default_credential_store", return_value=MemoryCredentialStore())
+        credentials.start()
+        self.addCleanup(credentials.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.source = self.root / "source"
