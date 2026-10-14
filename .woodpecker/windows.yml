@@ -28,11 +28,22 @@ steps:
       - '$Report = @{ artifact = $Installer.Name; sha256 = $Hash; bytes = $Installer.Length; audit = "passed"; commit = $Commit; pipeline = $Pipeline; event = $env:CI_PIPELINE_EVENT; tag = $env:CI_COMMIT_TAG } | ConvertTo-Json'
       - 'Set-Content (Join-Path $ArtifactDir "RELEASE-CANDIDATE.json") $Report -Encoding UTF8'
       - 'Write-Host "Windows candidate staged at $ArtifactDir"'
-      - 'if ($env:CI_COMMIT_TAG) { & powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/publish_forgejo_release.ps1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Host "publishing is disabled without a release tag." }'
     environment:
       UV_LINK_MODE: copy
       UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
       PLUGSCRIBE_BUILD_DEPS: C:\Users\huanghe\plugscribe-build-deps
+      PLUGSCRIBE_CI_ARTIFACTS: C:\Users\huanghe\plugscribe-ci-artifacts
+  # The release token is a protected secret allowed only for tag and manual
+  # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
+  # full test and package path instead of being rejected before they start.
+  publish-release:
+    image: powershell
+    depends_on: [windows-test-and-package]
+    when:
+      - event: [tag]
+    commands:
+      - '& powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/publish_forgejo_release.ps1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+    environment:
       PLUGSCRIBE_CI_ARTIFACTS: C:\Users\huanghe\plugscribe-ci-artifacts
       FORGEJO_RELEASE_TOKEN:
         from_secret: forgejo_release_token

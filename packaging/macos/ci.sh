@@ -45,7 +45,9 @@ if [[ ! -x "$PYTHON_UNIVERSAL" ]] || ! file "$PYTHON_UNIVERSAL" | grep -q x86_64
   exit 1
 fi
 
-VERSION="0.1.0-beta.6"
+# The release version must come from the tag; the fallback only labels
+# unpublished local or push builds. Keep it on the latest released version.
+VERSION="0.1.0-beta.9"
 if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
   VERSION=${CI_COMMIT_TAG#v}
 fi
@@ -136,8 +138,7 @@ target = Path(os.environ["ARTIFACT_DIR"]) / "RELEASE-CANDIDATE.json"
 target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
 
-if [[ -n "${CI_COMMIT_TAG:-}${PLUGSCRIBE_RELEASE_TAG:-}" ]]; then
-  bash packaging/macos/publish_forgejo_release.sh "$DMG_ARM" "$DMG_X86"
-else
-  echo "macOS candidate staged at $ARTIFACT_DIR; publishing is disabled."
-fi
+# Publishing is a separate, tag-only pipeline step: the release token is a
+# protected secret and referencing it here would make every push pipeline fail
+# before it starts.
+echo "macOS candidate staged at $ARTIFACT_DIR; publishing runs in the tag-only publish step."

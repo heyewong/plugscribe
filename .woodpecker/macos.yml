@@ -27,5 +27,24 @@ steps:
       PLUGSCRIBE_DIARIZATION_ARCHIVE: /Users/huanghe/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2
       PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
       PLUGSCRIBE_NODE_BIN_DIR: /Users/huanghe/.local/bin
+  # The release token is a protected secret allowed only for tag and manual
+  # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
+  # full test and package path instead of being rejected before they start.
+  publish-release:
+    image: bash
+    depends_on: [macos-test-and-package]
+    when:
+      - event: [tag]
+    commands:
+      - |
+        set -euo pipefail
+        ARTIFACT_ROOT="${PLUGSCRIBE_CI_ARTIFACTS:-$HOME/plugscribe-ci-artifacts}"
+        COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
+        DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
+        bash packaging/macos/publish_forgejo_release.sh \
+          "$DIR/PlugScribe-unsigned-arm64.dmg" \
+          "$DIR/PlugScribe-unsigned-x86_64.dmg"
+    environment:
+      PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
       FORGEJO_RELEASE_TOKEN:
         from_secret: forgejo_release_token

@@ -1,4 +1,4 @@
-param([string]$Version = '0.1.0-beta.6')
+param([string]$Version = '0.1.0-beta.9')
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-beta\.\d+)?$') { throw 'Invalid release version' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
