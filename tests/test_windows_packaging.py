@@ -67,10 +67,12 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertNotIn("credentials", workflow.lower())
         self.assertNotIn("tar", workflow.lower())
         # Publishing is a separate tag-gated step so ordinary pushes never
-        # reference the protected release token.
+        # reference the protected release token; the clone uses its own
+        # read-only secret.
+        self.assertIn("from_secret: plugscribe_clone_token", workflow)
         self.assertIn("publish-release:", workflow)
         before, _, after = workflow.partition("publish-release:")
-        self.assertNotIn("from_secret", before)
+        self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
         self.assertIn("publish_forgejo_release.ps1", after)

@@ -7,6 +7,15 @@ labels:
 clone:
   - name: git
     image: woodpeckerci/plugin-git
+    # The clone runs with a workspace-scoped HOME, so the agent's own ~/.netrc
+    # is not visible to git. Supply a read-only token from a repo secret so the
+    # clone works for every event, not only the events the server injects auth
+    # into.
+    environment:
+      CI_NETRC_MACHINE: 192.168.0.111
+      CI_NETRC_USERNAME: huanghe
+      CI_NETRC_PASSWORD:
+        from_secret: plugscribe_clone_token
     settings:
       partial: false
       tags: true

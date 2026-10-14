@@ -61,9 +61,12 @@ class MacOSReleaseTests(unittest.TestCase):
         # The build step must not touch the protected release token: otherwise
         # every push pipeline would be rejected before it runs.
         self.assertNotIn("publish_forgejo_release.sh", script)
+        # The clone carries its own read-only secret; the protected release token
+        # stays confined to the tag-gated publish step.
+        self.assertIn("from_secret: plugscribe_clone_token", workflow)
         self.assertIn("publish-release:", workflow)
         before, _, after = workflow.partition("publish-release:")
-        self.assertNotIn("from_secret", before)
+        self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
