@@ -52,13 +52,20 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("npm --prefix frontend run lint", script)
         self.assertIn("unittest discover", script)
         self.assertIn("audit_release.py", script)
-        self.assertIn("publishing is disabled", script)
         self.assertIn("RELEASE-CANDIDATE.json", script)
         self.assertIn('ARTIFACT_DIR="$ARTIFACT_ROOT/macos/', script)
         self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", script)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", workflow)
         self.assertIn("PLUGSCRIBE_NODE_BIN_DIR", workflow)
         self.assertIn("Node.js 20.19 or newer is required", script)
+        # The build step must not touch the protected release token: otherwise
+        # every push pipeline would be rejected before it runs.
+        self.assertNotIn("publish_forgejo_release.sh", script)
+        self.assertIn("publish-release:", workflow)
+        before, _, after = workflow.partition("publish-release:")
+        self.assertNotIn("from_secret", before)
+        self.assertIn("from_secret: forgejo_release_token", after)
+        self.assertIn("event: [tag]", after)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
         self.assertIn("SHA256 mismatch", preparation)
         self.assertEqual(
@@ -77,7 +84,12 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("prepare_dependencies.py --architecture x86_64", script)
         self.assertIn("--architecture x86_64", script)
         self.assertIn("PlugScribe-unsigned-x86_64.dmg", script)
-        self.assertIn('publish_forgejo_release.sh "$DMG_ARM" "$DMG_X86"', script)
+        # Publishing moved to a tag-gated step that hands both DMGs to the
+        # publisher; the build script only stages them.
+        self.assertNotIn("publish_forgejo_release.sh", script)
+        self.assertIn("publish_forgejo_release.sh", workflow)
+        self.assertIn("PlugScribe-unsigned-arm64.dmg", workflow)
+        self.assertIn("PlugScribe-unsigned-x86_64.dmg", workflow)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64", workflow)
         self.assertIn("PLUGSCRIBE_RELEASE_ASSETS", publisher)
         self.assertEqual(manifest["architecture"], "x86_64")

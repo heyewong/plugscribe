@@ -66,6 +66,14 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("image: powershell", workflow)
         self.assertNotIn("credentials", workflow.lower())
         self.assertNotIn("tar", workflow.lower())
+        # Publishing is a separate tag-gated step so ordinary pushes never
+        # reference the protected release token.
+        self.assertIn("publish-release:", workflow)
+        before, _, after = workflow.partition("publish-release:")
+        self.assertNotIn("from_secret", before)
+        self.assertIn("from_secret: forgejo_release_token", after)
+        self.assertIn("event: [tag]", after)
+        self.assertIn("publish_forgejo_release.ps1", after)
         ci = (root / "packaging/windows/ci.ps1").read_text()
         self.assertIn("uv venv --clear --python 3.12 .ci-venv", ci)
         self.assertIn("pyinstaller==6.22.3", ci)
