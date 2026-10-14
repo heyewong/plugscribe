@@ -62,6 +62,15 @@ python packaging/update/update_manifest.py validate release.json
 
 `published_at` 默认取当前 UTC 秒。生成的清单必须与 `0ma-release/public/plugscribe/beta/` 下的现有文件同构。
 
+## CI 与发布步骤
+
+两个 Woodpecker 配置（`.woodpecker/macos.yml`、`.woodpecker/windows.yml`）在 `push`、`manual`、`tag` 上都触发，但结构上区分「验证」与「发布」：
+
+- **构建步骤**（`macos-test-and-package`、`windows-test-and-package`）不引用任何受保护 secret，所以普通 push 也会跑整套测试、打包与审计，只是不上传；受保护 secret 若出现在整条流水线里，Woodpecker 会在流水线创建阶段直接拒绝该事件。
+- **发布步骤**（`publish-release`）只在 `tag` 事件运行，引用受保护 secret `forgejo_release_token`（该 secret 本身只允许 `manual`/`tag` 事件），负责把已暂存的安装包上传到 Forgejo Release。
+- **clone 步骤**自带只读仓库令牌 secret `plugscribe_clone_token`：clone 在隔离的 HOME 下执行，读不到 agent 的 `~/.netrc`，不显式提供凭据时私有仓库的 push 流水线会在 fetch 阶段失败。
+- 发布版本一律来自 tag（`CI_COMMIT_TAG`）；打包脚本里的默认版本只用于本地或推送构建打标签，改动时跟着最新发布版本更新。
+
 ## 交给控制面
 
 `0ma-release` 的发布器从它自己的 `public/plugscribe/beta/` 读取清单，然后：
