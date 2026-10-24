@@ -48,7 +48,9 @@ steps:
       - |
         set -euo pipefail
         ARTIFACT_ROOT="${PLUGSCRIBE_CI_ARTIFACTS:-$HOME/plugscribe-ci-artifacts}"
-        COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
+        # The tag pipeline does not always expose CI_COMMIT_SHA to a separate
+        # publish step; the clone is checked out at the tagged commit.
+        COMMIT=$(printf '%s' "${CI_COMMIT_SHA:-$(git rev-parse HEAD)}" | tr '[:upper:]' '[:lower:]')
         DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
         bash packaging/macos/publish_forgejo_release.sh \
           "$DIR/PlugScribe-unsigned-arm64.dmg" \

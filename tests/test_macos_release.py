@@ -69,6 +69,7 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
+        self.assertIn("git rev-parse HEAD", after)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
         self.assertIn("SHA256 mismatch", preparation)
         self.assertEqual(
