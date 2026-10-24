@@ -24,6 +24,10 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("Application Support/PlugScribe", readme)
         self.assertIn("whisper-cli", readme)
 
+    def test_release_artifacts_include_version_and_readable_architecture(self):
+        self.assertEqual(RELEASE.dmg_name("0.1.0-beta.10"), "PlugScribe-0.1.0-beta.10-macos-arm64.dmg")
+        self.assertEqual(RELEASE.dmg_name("0.1.0-beta.10", "x86_64"), "PlugScribe-0.1.0-beta.10-macos-intel.dmg")
+
     def test_sha256_file_matches_stdlib(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "artifact"
@@ -87,13 +91,14 @@ class MacOSReleaseTests(unittest.TestCase):
 
         self.assertIn("prepare_dependencies.py --architecture x86_64", script)
         self.assertIn("--architecture x86_64", script)
-        self.assertIn("PlugScribe-unsigned-x86_64.dmg", script)
+        self.assertIn("PlugScribe-${VERSION}-macos-intel.dmg", script)
         # Publishing moved to a tag-gated step that hands both DMGs to the
         # publisher; the build script only stages them.
         self.assertNotIn("publish_forgejo_release.sh", script)
         self.assertIn("publish_forgejo_release.sh", workflow)
-        self.assertIn("PlugScribe-unsigned-arm64.dmg", workflow)
-        self.assertIn("PlugScribe-unsigned-x86_64.dmg", workflow)
+        self.assertIn("PlugScribe-${VERSION}-macos-arm64.dmg", workflow)
+        self.assertIn("PlugScribe-${VERSION}-macos-intel.dmg", workflow)
+        self.assertIn("CI_COMMIT_SHA:=$(git rev-parse HEAD)", publisher)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64", workflow)
         self.assertIn("PLUGSCRIBE_RELEASE_ASSETS", publisher)
         self.assertEqual(manifest["architecture"], "x86_64")

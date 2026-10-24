@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     render = commands.add_parser("render", help="emit the PlugScribe beta release manifest")
     render.add_argument("--release", required=True, help="e.g. 0.1.0-beta.6 (no v prefix)")
     render.add_argument("--desktop", action="append", required=True,
-                        help="darwin-arm64=/path/PlugScribe-unsigned-arm64.dmg")
+                        help="darwin-arm64=/path/PlugScribe-<version>-macos-arm64.dmg")
     render.add_argument("--published-at", help="YYYY-MM-DDTHH:MM:SSZ (defaults to now UTC)")
     render.add_argument("--output", type=Path, required=True)
 

@@ -51,10 +51,11 @@ steps:
         # The tag pipeline does not always expose CI_COMMIT_SHA to a separate
         # publish step; the clone is checked out at the tagged commit.
         COMMIT=$(printf '%s' "${CI_COMMIT_SHA:-$(git rev-parse HEAD)}" | tr '[:upper:]' '[:lower:]')
+        VERSION=${CI_COMMIT_TAG#v}
         DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
         bash packaging/macos/publish_forgejo_release.sh \
-          "$DIR/PlugScribe-unsigned-arm64.dmg" \
-          "$DIR/PlugScribe-unsigned-x86_64.dmg"
+          "$DIR/PlugScribe-${VERSION}-macos-arm64.dmg" \
+          "$DIR/PlugScribe-${VERSION}-macos-intel.dmg"
     environment:
       PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
       FORGEJO_RELEASE_TOKEN:

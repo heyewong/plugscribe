@@ -4,7 +4,7 @@ set -euo pipefail
 # Publish the macOS packages staged by ci.sh. The token is supplied only by a
 # protected Woodpecker secret; it must never be committed or printed.
 : "${FORGEJO_RELEASE_TOKEN:?FORGEJO_RELEASE_TOKEN is required}"
-: "${CI_COMMIT_SHA:?CI_COMMIT_SHA is required}"
+: "${CI_COMMIT_SHA:=$(git rev-parse HEAD)}"
 : "${CI_PIPELINE_NUMBER:?CI_PIPELINE_NUMBER is required}"
 
 TAG=${CI_COMMIT_TAG:-${PLUGSCRIBE_RELEASE_TAG:-}}
@@ -14,6 +14,7 @@ if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z]+\.[0-9]+)?$ ]]; then
 fi
 
 COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
+VERSION=${TAG#v}
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
 
@@ -25,7 +26,7 @@ if [[ ${#ASSETS[@]} -eq 0 && -n "${PLUGSCRIBE_RELEASE_ASSETS:-}" ]]; then
   read -r -a ASSETS <<<"$PLUGSCRIBE_RELEASE_ASSETS"
 fi
 if [[ ${#ASSETS[@]} -eq 0 ]]; then
-  ASSETS=("$ARTIFACT_DIR/PlugScribe-unsigned-arm64.dmg")
+  ASSETS=("$ARTIFACT_DIR/PlugScribe-${VERSION}-macos-arm64.dmg")
 fi
 for asset in "${ASSETS[@]}"; do
   [[ -f "$asset" ]] || { echo "release asset is missing: $asset" >&2; exit 1; }

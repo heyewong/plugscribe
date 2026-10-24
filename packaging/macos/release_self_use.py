@@ -23,7 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_ROOT = ROOT / "release"
 APP_NAME = "PlugScribe.app"
-DMG_NAME = "PlugScribe-unsigned-arm64.dmg"
 DEFAULT_LOCAL_RUNTIME = ROOT / "build" / "macos" / "local-runtime-candidate"
 
 
@@ -36,6 +35,11 @@ def release_name(version: str, architecture: str = "arm64") -> str:
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z]+\.\d+)?", version):
         raise ValueError(f"版本必须形如 0.1.0 或 0.1.0-beta.1：{version}")
     return f"PlugScribe-v{version}-macos-{architecture}"
+
+
+def dmg_name(version: str, architecture: str = "arm64") -> str:
+    """Public installer name: version, platform, and user-facing architecture."""
+    return f"PlugScribe-{version}-macos-{'intel' if architecture == 'x86_64' else 'arm64'}.dmg"
 
 
 def sha256_file(path: Path) -> str:
@@ -55,7 +59,7 @@ def render_readme(version: str, *, local_runtime: bool = False, architecture: st
     return f"""PlugScribe {version} · macOS {architecture} 本地候选版
 
 安装
-1. 双击 PlugScribe-unsigned-{architecture}.dmg。
+1. 双击 {dmg_name(version, architecture)}。
 2. 将 PlugScribe.app 拖到 Applications。
 3. 首次打开若 macOS 提示未验证开发者：右键应用，选择“打开”。
 
@@ -133,7 +137,7 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
     version = version or f"{project_version()}-beta.1"
     if architecture not in {"arm64", "x86_64"}:
         raise ValueError("不支持的架构")
-    dmg_name = f"PlugScribe-unsigned-{architecture}.dmg"
+    artifact = dmg_name(version, architecture)
     target = _safe_release_target(version, architecture)
     if target.exists():
         if not force:
@@ -150,7 +154,7 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
     subprocess.run(command, check=True, cwd=ROOT)
 
     app = target / APP_NAME
-    dmg = target / dmg_name
+    dmg = target / artifact
     if not app.is_dir() or not dmg.is_file():
         raise SystemExit("构建完成但缺少 .app 或 .dmg 产物")
 
@@ -166,7 +170,7 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
 
     digest = sha256_file(dmg)
     (target / "SHA256SUMS.txt").write_text(
-        f"# Verify with: shasum -a 256 -c SHA256SUMS.txt\n{digest}  {dmg_name}\n",
+        f"# Verify with: shasum -a 256 -c SHA256SUMS.txt\n{digest}  {artifact}\n",
         encoding="utf-8",
     )
     (target / "README.txt").write_text(render_readme(version, local_runtime=True, architecture=architecture), encoding="utf-8")
@@ -180,7 +184,7 @@ def build_release(*, version: str | None = None, force: bool = False, local_runt
         "signed": False,
         "artifacts": {
             "app": APP_NAME,
-            "dmg": dmg_name,
+            "dmg": artifact,
             "readme": "README.txt",
             "third_party_notices": "THIRD_PARTY_NOTICES.txt",
             "sha256sums": "SHA256SUMS.txt",

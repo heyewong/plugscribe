@@ -341,6 +341,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
         raise SystemExit("PlugScribe macOS 打包只能在 macOS 上执行")
     if architecture not in {"arm64", "x86_64"}:
         raise SystemExit(f"不支持的 macOS 架构：{architecture}")
+    version = version or read_version()
     framework_source = framework or Path(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX") or "") / "Python.framework"
     if not framework_source.is_dir():
         # Homebrew CPython exposes its framework through sys.prefix.
@@ -363,7 +364,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     bundle_local_runtime(resources, local_runtime)
     build_icon(resources)
     python_binary = bundle_framework(contents, framework_source)
-    write_info(contents, version or read_version(), architecture)
+    write_info(contents, version, architecture)
 
     launcher = contents / "MacOS" / "PlugScribe"
     # AppKit/WKWebView thin shell: the Python service is a child process and
@@ -394,7 +395,8 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     dmg: Path | None = None
     if not skip_dmg:
         dmg_root = output / ".dmg-root"
-        dmg = output / f"PlugScribe-unsigned-{architecture}.dmg"
+        label = "intel" if architecture == "x86_64" else "arm64"
+        dmg = output / f"PlugScribe-{version}-macos-{label}.dmg"
         try:
             dmg_root.mkdir()
             shutil.copytree(app, dmg_root / APP_NAME, symlinks=True)

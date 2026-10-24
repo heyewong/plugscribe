@@ -19,8 +19,8 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
   "published_at": "2026-10-13T11:23:01Z",
   "desktop": {
     "darwin-arm64": {
-      "filename": "PlugScribe-unsigned-arm64.dmg",
-      "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.6/<sha256>/PlugScribe-unsigned-arm64.dmg",
+      "filename": "PlugScribe-0.1.0-beta.6-macos-arm64.dmg",
+      "url": "https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.6/<sha256>/PlugScribe-0.1.0-beta.6-macos-arm64.dmg",
       "size": 50055705,
       "sha256": "60374d82…"
     },
@@ -53,8 +53,8 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
 ```sh
 python packaging/update/update_manifest.py render \
   --release 0.1.0-beta.6 \
-  --desktop darwin-arm64=release/PlugScribe-v0.1.0-beta.6-macos-arm64/PlugScribe-unsigned-arm64.dmg \
-  --desktop darwin-x86_64=release/PlugScribe-v0.1.0-beta.6-macos-x86_64/PlugScribe-unsigned-x86_64.dmg \
+  --desktop darwin-arm64=release/PlugScribe-v0.1.0-beta.6-macos-arm64/PlugScribe-0.1.0-beta.6-macos-arm64.dmg \
+  --desktop darwin-x86_64=release/PlugScribe-v0.1.0-beta.6-macos-x86_64/PlugScribe-0.1.0-beta.6-macos-intel.dmg \
   --desktop windows-x64=build/windows-beta3/installer/PlugScribe-v0.1.0-beta.6-windows-x64.exe \
   --output release.json
 python packaging/update/update_manifest.py validate release.json

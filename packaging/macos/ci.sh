@@ -71,7 +71,7 @@ DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$HOME/plugscribe-build-de
   --force \
   --local-runtime build/macos/local-runtime-candidate
 ARM_RELEASE="release/PlugScribe-v${VERSION}-macos-arm64"
-DMG_ARM="$ARM_RELEASE/PlugScribe-unsigned-arm64.dmg"
+DMG_ARM="$ARM_RELEASE/PlugScribe-${VERSION}-macos-arm64.dmg"
 [[ -f "$DMG_ARM" ]]
 "$PYTHON" packaging/macos/audit_release.py \
   "$ARM_RELEASE/PlugScribe.app" \
@@ -89,7 +89,7 @@ DMG_ARM="$ARM_RELEASE/PlugScribe-unsigned-arm64.dmg"
   --python-framework "$PYTHON_FRAMEWORK" \
   --local-runtime build/macos/local-runtime-candidate-x86_64
 X86_RELEASE="release/PlugScribe-v${VERSION}-macos-x86_64"
-DMG_X86="$X86_RELEASE/PlugScribe-unsigned-x86_64.dmg"
+DMG_X86="$X86_RELEASE/PlugScribe-${VERSION}-macos-intel.dmg"
 [[ -f "$DMG_X86" ]]
 "$PYTHON" packaging/macos/audit_release.py \
   "$X86_RELEASE/PlugScribe.app" \
