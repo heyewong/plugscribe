@@ -26,7 +26,7 @@ Source: "PlugScribe.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Type: filesandordirs; Name: "{app}\backend\_internal\plugscribe\static"
 [Icons]
 Name: "{group}\PlugScribe"; Filename: "{app}\shell\PlugScribe.Shell.exe"; IconFilename: "{app}\assets\PlugScribe.ico"
-Name: "{commondesktop}\PlugScribe"; Filename: "{app}\shell\PlugScribe.Shell.exe"; IconFilename: "{app}\assets\PlugScribe.ico"; Tasks: desktopicon
+Name: "{userdesktop}\PlugScribe"; Filename: "{app}\shell\PlugScribe.Shell.exe"; IconFilename: "{app}\assets\PlugScribe.ico"; Tasks: desktopicon
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Run]

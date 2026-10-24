@@ -32,6 +32,11 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("windows-beta3", installer)
         self.assertIn("OutputDir=", installer)
         self.assertIn("ArchitecturesInstallIn64BitMode=x64compatible", installer)
+        # The installer runs unelevated, so shortcuts must stay in per-user
+        # locations; writing to the Public Desktop fails with access denied.
+        self.assertIn("PrivilegesRequired=lowest", installer)
+        self.assertIn("{userdesktop}", installer)
+        self.assertNotIn("{commondesktop}", installer)
         self.assertNotIn("windows-backend", shell)
         self.assertIn("uv python find 3.12", build)
         self.assertIn("PLUGSCRIBE_BUILD_PYTHON", build)
