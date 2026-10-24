@@ -1,6 +1,6 @@
 #define AppName "PlugScribe"
 #ifndef AppVersion
-#define AppVersion "0.1.0-beta.9"
+#define AppVersion "0.1.0-beta.10"
 #endif
 [Setup]
 AppId={{9C7DE0B7-6D25-4A7D-BE3F-6E5A5E3B3E01}}
