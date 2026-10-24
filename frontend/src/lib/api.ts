@@ -7,6 +7,16 @@ export function isActiveRecording(recording: Recording): boolean {
 
 const useDemo = import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo")
 
+export class ApiError extends Error {
+  readonly payload: Record<string, unknown>
+
+  constructor(message: string, payload: Record<string, unknown>) {
+    super(message)
+    this.name = "ApiError"
+    this.payload = payload
+  }
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   let payload: unknown
   try {
@@ -15,8 +25,9 @@ async function parseResponse<T>(response: Response): Promise<T> {
     throw new Error("本地服务返回了无法读取的结果")
   }
   if (!response.ok || (payload && typeof payload === "object" && (payload as { accepted?: boolean }).accepted === false)) {
-    const error = payload as { error?: string; message?: string }
-    throw new Error(error.error || error.message || "操作失败")
+    const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {}
+    const error = body as { error?: string; message?: string }
+    throw new ApiError(error.error || error.message || "操作失败", body)
   }
   return payload as T
 }

@@ -408,8 +408,10 @@ class AppService:
             values = merged
         result = self.preflight(values, preserve_existing=preserve_existing)
         if not result["ok"]:
+            details = [f"{item['label']}：{item['message']}" for item in result["items"] if item["status"] == "error"]
             return {"accepted": False, "action_id": None, "task_id": None,
-                    "message": "预检未通过，设置尚未保存", "error": "请先处理标记为错误的项目",
+                    "message": "预检未通过，设置尚未保存",
+                    "error": "预检未通过：" + "；".join(details) if details else "请先处理标记为错误的项目",
                     "preflight": result}
         config = Config.from_dict(values, base_dir=self.config_path.parent)
         atomic_write_json(self.config_path, config.to_dict())

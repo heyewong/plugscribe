@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
-import { fetchVoiceprints, postAction } from "@/lib/api"
+import { ApiError, fetchVoiceprints, postAction } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { Snapshot, VoiceprintProfile } from "@/types"
 
@@ -125,6 +125,36 @@ function settingsFrom(snapshot: Snapshot): FormValues {
 function editableSettings({ title_credentials_configured: _titleConfigured, minimax_api_key_configured: _minimaxConfigured, minimax_credential_source: _minimaxSource, stt_hub_api_key_configured: _hubConfigured, ...editable }: FormValues) {
   void _titleConfigured; void _minimaxConfigured; void _minimaxSource; void _hubConfigured
   return editable
+}
+
+interface PreflightItem {
+  key: string
+  label: string
+  message: string
+  next_step: string
+}
+
+function preflightErrors(error: unknown): PreflightItem[] {
+  if (!(error instanceof ApiError)) return []
+  const preflight = error.payload.preflight
+  if (!preflight || typeof preflight !== "object") return []
+  const items = (preflight as { items?: unknown }).items
+  if (!Array.isArray(items)) return []
+  return items.flatMap((item): PreflightItem[] => {
+    if (!item || typeof item !== "object") return []
+    const value = item as Record<string, unknown>
+    if (value.status !== "error" || typeof value.message !== "string") return []
+    return [{
+      key: typeof value.key === "string" ? value.key : "",
+      label: typeof value.label === "string" ? value.label : "设置",
+      message: value.message,
+      next_step: typeof value.next_step === "string" ? value.next_step : "",
+    }]
+  })
+}
+
+function paneForPreflight(item: PreflightItem): Pane {
+  return ["source", "output", "app_data", "path_boundary", "config"].includes(item.key) ? "files" : "transcription"
 }
 
 export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
@@ -241,7 +271,25 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       allowSnapshotReset.current = true
       onSaved()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败")
+      const failures = preflightErrors(error)
+      if (failures.length) {
+        setPane(paneForPreflight(failures[0]))
+        toast.error("设置未保存", {
+          description: (
+            <ul className="mt-1 list-disc space-y-1 pl-4 text-left">
+              {failures.map((item, index) => (
+                <li key={`${item.key}-${index}`}>
+                  {item.label}：{item.message}
+                  {item.next_step && <span className="text-muted-foreground">（{item.next_step}）</span>}
+                </li>
+              ))}
+            </ul>
+          ),
+          duration: 10000,
+        })
+      } else {
+        toast.error(error instanceof Error ? error.message : "保存失败")
+      }
     } finally {
       setSaving(false)
     }

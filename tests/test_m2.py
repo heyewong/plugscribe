@@ -122,6 +122,15 @@ class M2Tests(unittest.TestCase):
         self.assertEqual(service.worker_start_count, 1)
         service.stop()
 
+    def test_settings_save_reports_the_failing_preflight_item(self):
+        config_path = self.root / "config.json"
+        service = AppService(config_path, pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()), notifier=lambda *args: None)
+        result = service.save_configuration(self.values(output=self.source / "results"))
+        self.assertFalse(result["accepted"])
+        self.assertIn("目录边界", result["error"])
+        self.assertIn("来源目录不能包含输出目录", result["error"])
+        self.assertFalse(config_path.exists())
+
     def test_single_worker_lifecycle_and_batch_notification_are_idempotent(self):
         (self.source / "memo.mp3").write_bytes(b"recording")
         notifications: list[tuple[str, str, str | None]] = []
