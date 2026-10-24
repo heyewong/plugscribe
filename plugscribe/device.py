@@ -7,9 +7,20 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Callable
 from xml.etree import ElementTree
+
+# A mounted volume keeps its model for as long as it stays attached, so a short
+# cache stops the two-second scanner and the three-second status page from
+# launching a fresh PowerShell process on every poll.
+_DISK_MODEL_TTL_SECONDS = 60.0
+_disk_model_cache: dict[str, tuple[float, str | None]] = {}
+
+# The desktop shell and the pipeline both run without a console of their own, so
+# every console child would otherwise open its own window.
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def volume_root_for(source_dir: PurePath | str, *, platform: str | None = None) -> PurePath:
@@ -58,11 +69,7 @@ def _read_capability(capability_path: Path) -> tuple[str | None, str | None]:
     return model, manufacturer
 
 
-def _windows_disk_model(root: PurePath) -> str | None:
-    """Return the read-only USB disk model associated with a Windows volume."""
-    drive = PureWindowsPath(root).drive
-    if not re.fullmatch(r"[A-Za-z]:", drive or ""):
-        return None
+def _query_windows_disk_model(drive: str) -> str | None:
     script = (
         f"$drive='{drive}';"
         "$logical=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='$drive'\";"
@@ -77,12 +84,27 @@ def _windows_disk_model(root: PurePath) -> str | None:
             text=True,
             check=False,
             timeout=5,
+            creationflags=_CREATE_NO_WINDOW,
         )
         payload = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     model = payload.get("model") if isinstance(payload, dict) else None
     return str(model).strip() or None if model else None
+
+
+def _windows_disk_model(root: PurePath, *, ttl: float = _DISK_MODEL_TTL_SECONDS) -> str | None:
+    """Return the read-only USB disk model associated with a Windows volume."""
+    drive = PureWindowsPath(root).drive
+    if not re.fullmatch(r"[A-Za-z]:", drive or ""):
+        return None
+    now = time.monotonic()
+    cached = _disk_model_cache.get(drive)
+    if cached is not None and ttl > 0 and now - cached[0] < ttl:
+        return cached[1]
+    model = _query_windows_disk_model(drive)
+    _disk_model_cache[drive] = (now, model)
+    return model
 
 
 def _capability_paths(root: PurePath, *, platform: str) -> tuple[Path, ...]:

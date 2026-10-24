@@ -1,10 +1,12 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path, PureWindowsPath
 
+from plugscribe import device
 from plugscribe.device import _read_capability, _windows_disk_model, device_info, volume_name, volume_root_for
 
 
@@ -69,6 +71,44 @@ class WindowsDeviceIdentityTests(unittest.TestCase):
             )
             self.assertEqual(volume_root_for(Path("/Volumes/SONY/PRIVATE/SONY/REC_FILE")), Path("/Volumes/SONY"))
             self.assertEqual(_read_capability(capability), ("PX470", "Sony"))
+
+
+class WindowsDiskModelQueryTests(unittest.TestCase):
+    """The recorder status page polls every 3s and the scanner every 2s."""
+
+    def setUp(self):
+        device._disk_model_cache.clear()
+
+    def tearDown(self):
+        device._disk_model_cache.clear()
+
+    def test_disk_model_query_does_not_open_a_console_window(self):
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        with patch("plugscribe.device.subprocess.run", return_value=response) as run:
+            _windows_disk_model(PureWindowsPath("G:/"))
+        self.assertEqual(run.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def test_repeated_lookups_do_not_relaunch_powershell(self):
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        with patch("plugscribe.device.subprocess.run", return_value=response) as run:
+            first = _windows_disk_model(PureWindowsPath("G:/"))
+            second = _windows_disk_model(PureWindowsPath("G:/"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual((first, second), ("PX470", "PX470"))
+
+    def test_expired_cache_queries_again(self):
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        with patch("plugscribe.device.subprocess.run", return_value=response) as run:
+            _windows_disk_model(PureWindowsPath("G:/"))
+            _windows_disk_model(PureWindowsPath("G:/"), ttl=0)
+        self.assertEqual(run.call_count, 2)
+
+    def test_failed_lookup_is_cached_to_avoid_polling_a_broken_query(self):
+        response = SimpleNamespace(returncode=1, stdout="")
+        with patch("plugscribe.device.subprocess.run", return_value=response) as run:
+            self.assertIsNone(_windows_disk_model(PureWindowsPath("G:/")))
+            self.assertIsNone(_windows_disk_model(PureWindowsPath("G:/")))
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":
