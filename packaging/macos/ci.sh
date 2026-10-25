@@ -47,7 +47,7 @@ fi
 
 # The release version must come from the tag; the fallback only labels
 # unpublished local or push builds. Keep it on the latest released version.
-VERSION="0.1.0-beta.10"
+VERSION="0.1.0-beta.11"
 if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
   VERSION=${CI_COMMIT_TAG#v}
 fi
