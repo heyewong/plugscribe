@@ -560,9 +560,10 @@ function TitlesPane({ form, set, apiKey, setApiKey, checking, onCheck }: { form:
 
 function FilesPane({ form, set, choose, addSource, removeSource, devices }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][] }) {
   return <>
-    <PaneTitle title="文件与设备" />
+    <PaneTitle title="文件与设备" description="录音来源会被持续扫描，新录音自动导入本机并转录；来源文件只读。" />
     <section className="overflow-hidden rounded-xl border bg-card">
       <div className="flex items-center justify-between px-5 py-4"><div className="text-sm font-medium">录音来源</div><Button size="sm" variant="outline" onClick={addSource}><Plus />添加</Button></div>
+      <p className="px-5 pb-4 text-xs leading-5 text-muted-foreground">扫描目录及其子目录中的 WAV / MP3 / M4A。文件稳定后自动导入、去重并转录；不会删除或移动来源文件。</p>
       {form.sources.length > 0 ? form.sources.map((path) => (
         <div key={path} className="flex items-center gap-3 border-t px-5 py-3">
           <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
