@@ -87,7 +87,7 @@ python packaging/update/update_manifest.py validate release.json
 清单可携带两个可选顶层字段（控制面契约已支持）：
 
 - `signature`：`{"algorithm":"ed25519","key_id","value"}`，签的是**规范字节**——去掉 `signature` 字段、键排序、紧凑分隔符、ASCII 转义的 JSON。
-- `announcement`：`{"id","level","title","body","url"}`，发布时公告；只出现在可变的 `latest.json`，不可变 `release.json` 不带。
+- `announcement`：`{"id","level","title","body","url"}`，发布时公告；只出现在可变的 `latest.json`，不可变 `release.json` 不带。`info` 级公告只在新版本可用时展示；`warning` / `critical` 级对已是最新版的客户端也展示，用于服务或安全通知。
 
 签发（私钥由维护者保管，仓库与安装包都不含私钥）：
 
@@ -108,7 +108,7 @@ python packaging/update/sign_manifest.py verify --public-key <hex> --manifest re
    - 只接受 `https://release.0ma.ai` 的地址与纯 `.dmg` / `.exe` 文件名；
    - 流式下载到 `.part`，按清单的 `size` 与 `sha256` 校验通过后才落盘，失败删除半包并保持当前版本可用；
    - Windows 交给系统默认处理程序（Inno Setup 安装器）；macOS 见下节原地替换，失败回退为打开 DMG。
-4. 清单里的 `announcement` 在应用顶部显示为可关闭横幅，按 `id` 去重（关闭状态持久保存），网络不可用或清单缺失时静默保持现状。
+4. 清单里的 `announcement` 在应用顶部显示为可关闭横幅，按 `id` 去重（关闭状态持久保存）。客户端版本已不低于清单版本时，`info` 级公告不再展示，避免“已升级却仍收到同一版本推送”；`warning` / `critical` 级仍展示。网络不可用或清单缺失时静默保持现状。
 
 ## macOS 原地更新
 

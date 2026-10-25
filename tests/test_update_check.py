@@ -173,6 +173,20 @@ class CheckerTests(unittest.TestCase):
         status = self.checker("0.1.0-beta.6", payload=json.dumps(payload).encode()).status(force=True)
         self.assertEqual(status["announcement"]["id"], "a1")
 
+    def test_info_announcement_is_hidden_when_already_up_to_date(self):
+        payload = json.loads(manifest_bytes())
+        payload["announcement"] = {"id": "release-0.1.0-beta.7", "level": "info", "title": "t", "body": "b", "url": None}
+        status = self.checker("0.1.0-beta.7", payload=json.dumps(payload).encode()).status(force=True)
+        self.assertEqual(status["state"], "up_to_date")
+        self.assertIsNone(status["announcement"])
+
+    def test_warning_announcement_reaches_up_to_date_clients(self):
+        payload = json.loads(manifest_bytes())
+        payload["announcement"] = {"id": "service-notice", "level": "warning", "title": "t", "body": "b", "url": None}
+        status = self.checker("0.1.0-beta.7", payload=json.dumps(payload).encode()).status(force=True)
+        self.assertEqual(status["state"], "up_to_date")
+        self.assertEqual(status["announcement"]["id"], "service-notice")
+
 
 class AppServiceWiringTests(unittest.TestCase):
     def setUp(self):

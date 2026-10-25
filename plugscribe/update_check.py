@@ -156,6 +156,15 @@ class UpdateChecker:
         comparison = compare_versions(latest, current)
         if comparison is None:
             return {**base, "state": "unavailable", "message": "版本号无法比较"}
+        announcement = manifest.get("announcement")
+        if not isinstance(announcement, dict):
+            announcement = None
+        elif comparison <= 0 and announcement.get("level") not in {"warning", "critical"}:
+            # Release announcements describe the update itself. Repeating an
+            # informational one after the user already installed that release
+            # looks like a fresh notification. Warnings still reach every
+            # client so service or security notices are not tied to an update.
+            announcement = None
         result = {
             **base,
             "state": "available" if comparison > 0 else "up_to_date",
@@ -166,6 +175,6 @@ class UpdateChecker:
             "size": entry.get("size"),
             "published_at": manifest.get("published_at"),
             "signature": signature_state,
-            "announcement": manifest.get("announcement"),
+            "announcement": announcement,
         }
         return result
