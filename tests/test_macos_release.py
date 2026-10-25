@@ -73,7 +73,6 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
-        self.assertIn("git rev-parse HEAD", after)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", preparation)
         self.assertIn("SHA256 mismatch", preparation)
         self.assertEqual(
@@ -96,9 +95,11 @@ class MacOSReleaseTests(unittest.TestCase):
         # publisher; the build script only stages them.
         self.assertNotIn("publish_forgejo_release.sh", script)
         self.assertIn("publish_forgejo_release.sh", workflow)
-        self.assertIn("PlugScribe-${VERSION}-macos-arm64.dmg", workflow)
-        self.assertIn("PlugScribe-${VERSION}-macos-intel.dmg", workflow)
-        self.assertIn("CI_COMMIT_SHA:=$(git rev-parse HEAD)", publisher)
+        # Woodpecker substitutes $VAR at compile time, so the workflow must
+        # not compute shell paths; the publisher owns versioned asset names.
+        self.assertNotIn("${VERSION}", workflow)
+        self.assertIn("PlugScribe-${VERSION}-macos-arm64.dmg", publisher)
+        self.assertIn("PlugScribe-${VERSION}-macos-intel.dmg", publisher)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64", workflow)
         self.assertIn("PLUGSCRIBE_RELEASE_ASSETS", publisher)
         self.assertEqual(manifest["architecture"], "x86_64")

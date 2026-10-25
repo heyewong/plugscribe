@@ -26,7 +26,10 @@ if [[ ${#ASSETS[@]} -eq 0 && -n "${PLUGSCRIBE_RELEASE_ASSETS:-}" ]]; then
   read -r -a ASSETS <<<"$PLUGSCRIBE_RELEASE_ASSETS"
 fi
 if [[ ${#ASSETS[@]} -eq 0 ]]; then
-  ASSETS=("$ARTIFACT_DIR/PlugScribe-${VERSION}-macos-arm64.dmg")
+  ASSETS=(
+    "$ARTIFACT_DIR/PlugScribe-${VERSION}-macos-arm64.dmg"
+    "$ARTIFACT_DIR/PlugScribe-${VERSION}-macos-intel.dmg"
+  )
 fi
 for asset in "${ASSETS[@]}"; do
   [[ -f "$asset" ]] || { echo "release asset is missing: $asset" >&2; exit 1; }
