@@ -1,6 +1,5 @@
-param([string]$Version = '0.1.0-beta.11')
+param([string]$Version = '')
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+(?:-beta\.\d+)?$') { throw 'Invalid release version' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $Frontend = Join-Path $Root 'frontend'
 $Build = Join-Path $Root 'build/windows-beta3'
@@ -15,6 +14,14 @@ if ($Python -and -not (Test-Path $Python)) { throw "PLUGSCRIBE_BUILD_PYTHON does
 if (-not $Python) { $Python = (Get-Command python.exe -ErrorAction SilentlyContinue).Source }
 if (-not $Python) { $Python = (& uv python find 3.12).Trim() }
 if (-not $Python) { throw 'Python 3.12 or uv is required' }
+
+# The release version is never written into this script; callers pass -Version
+# or it is resolved from the tag by the shared resolver.
+if (-not $Version) {
+  $Version = (& $Python (Join-Path $Root 'packaging/release_version.py') | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $Version) { throw 'release version resolution failed' }
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+(?:-beta\.\d+)?$') { throw "Invalid release version: $Version" }
 $Npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
 if (-not $Npm) { throw 'npm.cmd is required' }
 $Dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source

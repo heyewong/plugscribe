@@ -1,6 +1,6 @@
 #define AppName "PlugScribe"
 #ifndef AppVersion
-#define AppVersion "0.1.0-beta.11"
+#error AppVersion must be supplied by build.ps1 (ISCC /DAppVersion=<version>)
 #endif
 [Setup]
 AppId={{9C7DE0B7-6D25-4A7D-BE3F-6E5A5E3B3E01}}

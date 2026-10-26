@@ -55,8 +55,14 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("CI_PIPELINE_NUMBER", script)
         self.assertIn("npm --prefix frontend run lint", script)
         self.assertIn("unittest discover", script)
-        self.assertIn("audit_release.py", script)
-        self.assertIn("RELEASE-CANDIDATE.json", script)
+        # The release gate and the candidate report moved into the staging step;
+        # the build script keeps no copy of either.
+        staging = (root / "packaging/macos/stage_candidate.py").read_text(encoding="utf-8")
+        self.assertIn("audit_release.py", staging)
+        self.assertIn("--verify-dmg", staging)
+        self.assertIn("RELEASE-CANDIDATE.json", staging)
+        self.assertIn("stage_candidate.py", script)
+        self.assertNotIn("audit_release.py", script)
         self.assertIn('ARTIFACT_DIR="$ARTIFACT_ROOT/macos/', script)
         self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", script)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", workflow)
@@ -88,9 +94,13 @@ class MacOSReleaseTests(unittest.TestCase):
         publisher = (root / "packaging/macos/publish_forgejo_release.sh").read_text(encoding="utf-8")
         manifest = json.loads((root / "packaging/macos/dependency_manifest_x86_64.json").read_text(encoding="utf-8"))
 
-        self.assertIn("prepare_dependencies.py --architecture x86_64", script)
-        self.assertIn("--architecture x86_64", script)
-        self.assertIn("PlugScribe-${VERSION}-macos-intel.dmg", script)
+        self.assertIn("for arch in arm64 x86_64", script)
+        self.assertIn("prepare_dependencies.py --architecture \"$arch\"", script)
+        self.assertIn("--architecture \"$arch\"", script)
+        # Asset names come from release_self_use.dmg_name() (covered above), not
+        # from a second copy of the naming rule inside the shell script.
+        self.assertNotIn("macos-intel.dmg", script)
+        self.assertIn("stage_candidate.py", script)
         # Publishing moved to a tag-gated step that hands both DMGs to the
         # publisher; the build script only stages them.
         self.assertNotIn("publish_forgejo_release.sh", script)

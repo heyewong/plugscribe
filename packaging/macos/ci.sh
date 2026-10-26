@@ -45,16 +45,9 @@ if [[ ! -x "$PYTHON_UNIVERSAL" ]] || ! file "$PYTHON_UNIVERSAL" | grep -q x86_64
   exit 1
 fi
 
-# The release version must come from the tag; the fallback only labels
-# unpublished local or push builds. Keep it on the latest released version.
-VERSION="0.1.0-beta.11"
-if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
-  VERSION=${CI_COMMIT_TAG#v}
-fi
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z]+\.[0-9]+)?$ ]]; then
-  echo "unsupported release version: $VERSION" >&2
-  exit 1
-fi
+# One version, one source: the tag for a release, the newest reachable tag for
+# a push build. No lane writes a version into a script.
+VERSION=$("$PYTHON" packaging/release_version.py)
 
 "$PYTHON" -m unittest discover -v
 npm --prefix frontend ci
@@ -63,80 +56,53 @@ npm --prefix frontend run build
 
 DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$HOME/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"}
 
-# Apple Silicon
-"$PYTHON" packaging/macos/prepare_dependencies.py
-"$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime build/macos/local-runtime-candidate
-"$PYTHON" packaging/macos/release_self_use.py \
-  --version "$VERSION" \
-  --force \
-  --local-runtime build/macos/local-runtime-candidate
-ARM_RELEASE="release/PlugScribe-v${VERSION}-macos-arm64"
-DMG_ARM="$ARM_RELEASE/PlugScribe-${VERSION}-macos-arm64.dmg"
-[[ -f "$DMG_ARM" ]]
-"$PYTHON" packaging/macos/audit_release.py \
-  "$ARM_RELEASE/PlugScribe.app" \
-  --dmg "$DMG_ARM" \
-  --verify-dmg \
-  --architecture arm64
+build_release() {
+  arch=$1
+  case "$arch" in
+    arm64)
+      builder=$PYTHON
+      runtime=build/macos/local-runtime-candidate
+      framework=""
+      ;;
+    x86_64)
+      builder=$PYTHON_UNIVERSAL
+      runtime=build/macos/local-runtime-candidate-x86_64
+      framework=$PYTHON_FRAMEWORK
+      ;;
+  esac
+  "$PYTHON" packaging/macos/prepare_dependencies.py --architecture "$arch"
+  "$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime "$runtime"
+  # The universal framework is only needed for the Intel lane; passing an empty
+  # argument list keeps one invocation shape for both architectures.
+  if [[ -n "$framework" ]]; then set -- --python-framework "$framework"; else set --; fi
+  "$builder" packaging/macos/release_self_use.py \
+    --version "$VERSION" \
+    --force \
+    --architecture "$arch" \
+    "$@" \
+    --local-runtime "$runtime"
+}
 
-# Intel Mac (x86_64)
-"$PYTHON" packaging/macos/prepare_dependencies.py --architecture x86_64
-"$PYTHON" packaging/macos/prepare_diarization_runtime.py --archive "$DIARIZATION_ARCHIVE" --runtime build/macos/local-runtime-candidate-x86_64
-"$PYTHON_UNIVERSAL" packaging/macos/release_self_use.py \
-  --version "$VERSION" \
-  --force \
-  --architecture x86_64 \
-  --python-framework "$PYTHON_FRAMEWORK" \
-  --local-runtime build/macos/local-runtime-candidate-x86_64
-X86_RELEASE="release/PlugScribe-v${VERSION}-macos-x86_64"
-DMG_X86="$X86_RELEASE/PlugScribe-${VERSION}-macos-intel.dmg"
-[[ -f "$DMG_X86" ]]
-"$PYTHON" packaging/macos/audit_release.py \
-  "$X86_RELEASE/PlugScribe.app" \
-  --dmg "$DMG_X86" \
-  --verify-dmg \
-  --architecture x86_64
+for arch in arm64 x86_64; do
+  build_release "$arch"
+done
 
 COMMIT_LOWER=$(printf '%s' "$COMMIT" | tr '[:upper:]' '[:lower:]')
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${PIPELINE}-${COMMIT_LOWER}"
-mkdir -p "$ARTIFACT_DIR/arm64" "$ARTIFACT_DIR/x86_64"
-cp "$DMG_ARM" "$DMG_X86" "$ARTIFACT_DIR/"
-cp "$ARM_RELEASE/SHA256SUMS.txt" "$ARM_RELEASE/RELEASE_MANIFEST.json" \
-  "$ARM_RELEASE/README.txt" "$ARM_RELEASE/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/arm64/"
-cp "$X86_RELEASE/SHA256SUMS.txt" "$X86_RELEASE/RELEASE_MANIFEST.json" \
-  "$X86_RELEASE/README.txt" "$X86_RELEASE/THIRD_PARTY_NOTICES.txt" "$ARTIFACT_DIR/x86_64/"
-export ARTIFACT_DIR DMG_ARM DMG_X86 VERSION COMMIT PIPELINE
-"$PYTHON" - <<'PY'
-import json
-import os
-from pathlib import Path
 
-def describe(path: str, platform: str) -> dict:
-    file = Path(path)
-    import hashlib
-    digest = hashlib.sha256(file.read_bytes()).hexdigest()
-    return {"name": file.name, "sha256": digest, "bytes": file.stat().st_size, "platform": platform}
-
-artifacts = [
-    describe(os.environ["DMG_ARM"], "darwin/arm64"),
-    describe(os.environ["DMG_X86"], "darwin/x86_64"),
-]
-report = {
-    "artifacts": artifacts,
-    "artifact": artifacts[0]["name"],
-    "sha256": artifacts[0]["sha256"],
-    "bytes": artifacts[0]["bytes"],
-    "audit": "passed",
-    "commit": os.environ["COMMIT"],
-    "pipeline": os.environ["PIPELINE"],
-    "event": os.environ.get("CI_PIPELINE_EVENT", ""),
-    "tag": os.environ.get("CI_COMMIT_TAG", ""),
-    "version": os.environ["VERSION"],
-}
-target = Path(os.environ["ARTIFACT_DIR"]) / "RELEASE-CANDIDATE.json"
-target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-PY
+# Staging re-runs the release gate with --verify-dmg, cross-checks the manifest
+# and checksum file against the bytes on disk, then writes RELEASE-CANDIDATE.json.
+"$PYTHON" packaging/macos/stage_candidate.py \
+  --version "$VERSION" \
+  --architecture arm64 \
+  --architecture x86_64 \
+  --release-root "$ROOT/release" \
+  --artifact-dir "$ARTIFACT_DIR" \
+  --pipeline "$PIPELINE" \
+  --commit "$COMMIT" \
+  --event "${CI_PIPELINE_EVENT:-}" \
+  --tag "${CI_COMMIT_TAG:-}"
 
 # Publishing is a separate, tag-only pipeline step: the release token is a
 # protected secret and referencing it here would make every push pipeline fail

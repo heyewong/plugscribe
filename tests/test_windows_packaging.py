@@ -88,9 +88,12 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("PLUGSCRIBE_BUILD_DEPS", workflow)
         self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", workflow)
         self.assertIn("exit $LASTEXITCODE", workflow)
-        self.assertIn("CI_PIPELINE_NUMBER", workflow)
-        self.assertIn("CI_COMMIT_SHA", workflow)
-        self.assertIn("Commit.ToLowerInvariant()", workflow)
+        # Staging moved out of the workflow and into the lane script, so the
+        # step itself is only "run ci.ps1".
+        self.assertIn("CI_PIPELINE_NUMBER", ci)
+        self.assertIn("CI_COMMIT_SHA", ci)
+        self.assertIn("Commit.ToLowerInvariant()", ci)
+        self.assertNotIn("ConvertTo-Json", workflow)
         self.assertIn("plugin-git", workflow)
         self.assertIn("partial: false", workflow)
         self.assertIn("tags: true", workflow)
@@ -104,9 +107,9 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         build_text = (root / "packaging/windows/build.ps1").read_text()
         for marker in ("npm ci failed", "npm lint failed", "PyInstaller failed", "dotnet publish failed", "Inno Setup failed", "package audit failed"):
             self.assertIn(marker, build_text)
-        for field in ("commit =", "pipeline =", "event =", "tag ="):
-            self.assertIn(field, workflow)
-        self.assertIn(".sha256", workflow)
+        for field in ("commit =", "pipeline =", "event =", "tag =", "version =", "platform = 'windows/x64'"):
+            self.assertIn(field, ci)
+        self.assertIn(".sha256", ci)
 
     def test_valid_package_passes_static_audit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,9 +136,10 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         root = Path(__file__).parents[1]
         workflow = (root / ".woodpecker/windows.yml").read_text(encoding="utf-8")
         publisher = (root / "packaging/windows/publish_forgejo_release.ps1").read_text(encoding="utf-8")
+        lane = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")
         self.assertIn("publish_forgejo_release.ps1", workflow)
         self.assertIn("from_secret: forgejo_release_token", workflow)
-        self.assertIn("CI_COMMIT_TAG", workflow)
+        self.assertIn("CI_COMMIT_TAG", lane)
         self.assertIn("FORGEJO_RELEASE_TOKEN", publisher)
         self.assertIn("CI_COMMIT_TAG", publisher)
         self.assertIn("releases/tags", publisher)
@@ -145,7 +149,12 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         root = Path(__file__).parents[1]
         ci = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")
         build = (root / "packaging/windows/build.ps1").read_text(encoding="utf-8")
-        self.assertIn("CI_COMMIT_TAG", ci)
+        resolver = (root / "packaging/release_version.py").read_text(encoding="utf-8")
+        self.assertIn("release_version.py", ci)
+        self.assertIn("release_version.py", build)
+        self.assertNotIn("0.1.0-beta", ci)
+        self.assertNotIn("0.1.0-beta", build)
+        self.assertIn("CI_COMMIT_TAG", resolver)
         self.assertIn("build.ps1 -Version $Version", ci)
         self.assertIn("param([string]$Version", build)
 

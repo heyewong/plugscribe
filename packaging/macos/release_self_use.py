@@ -15,7 +15,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,14 +25,19 @@ APP_NAME = "PlugScribe.app"
 DEFAULT_LOCAL_RUNTIME = ROOT / "build" / "macos" / "local-runtime-candidate"
 
 
-def project_version() -> str:
-    with (ROOT / "pyproject.toml").open("rb") as handle:
-        return str(tomllib.load(handle)["project"]["version"])
+def default_version() -> str:
+    """The newest reachable release tag, so a local build carries a real label."""
+    tools = str(Path(__file__).resolve().parents[1])
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from release_version import resolve
+
+    return resolve()
 
 
 def release_name(version: str, architecture: str = "arm64") -> str:
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z]+\.\d+)?", version):
-        raise ValueError(f"版本必须形如 0.1.0 或 0.1.0-beta.1：{version}")
+        raise ValueError(f"版本必须形如 X.Y.Z 或 X.Y.Z-beta.N：{version}")
     return f"PlugScribe-v{version}-macos-{architecture}"
 
 
@@ -134,7 +138,7 @@ def _safe_release_target(version: str, architecture: str = "arm64") -> Path:
 
 
 def build_release(*, version: str | None = None, force: bool = False, local_runtime: Path | None = None, architecture: str = "arm64", framework: Path | None = None) -> Path:
-    version = version or f"{project_version()}-beta.1"
+    version = version or default_version()
     if architecture not in {"arm64", "x86_64"}:
         raise ValueError("不支持的架构")
     artifact = dmg_name(version, architecture)
@@ -210,7 +214,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="构建本地 PlugScribe 自用发行目录")
     parser.add_argument("--architecture", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("--python-framework", type=Path)
-    parser.add_argument("--version", default=None, help="发行标签，默认当前项目版本的 beta.1（例如 0.1.0-beta.1）")
+    parser.add_argument("--version", default=None, help="发行标签；默认取克隆里最近可达的 vX.Y.Z 标签")
     parser.add_argument("--force", action="store_true", help="覆盖同版本本地 release 目录")
     parser.add_argument("--local-runtime", type=Path, default=None,
                         help="与目标架构匹配的 whisper-cli/ffmpeg/ffprobe 与许可清单目录；默认 build/macos/local-runtime-candidate")
