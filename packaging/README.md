@@ -26,6 +26,13 @@ and nothing else. Locally, run `git fetch --tags` first: a build is labelled
 with the newest tag your clone can see, and the resolver fails rather than
 inventing a version when there is none.
 
+A push build therefore carries the *previous* release's version string, so a
+candidate file can have the same name as a published installer while holding
+different bytes (measured: a candidate labelled `0.1.0-beta.11` differs from the
+published `0.1.0-beta.11` DMG by 26 bytes). Candidates live only in the CI
+artifact directory and publishing is tag-gated; never swap a candidate into a
+release or compare installers by filename.
+
 `release_self_use.py` with no `--version` uses the same resolver, so a local
 candidate carries the same label a push pipeline would give it.
 
