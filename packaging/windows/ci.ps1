@@ -27,10 +27,29 @@ if (-not (Test-Path $Installer)) { throw "candidate installer is missing: $Insta
 $Installer = Get-Item $Installer
 $Hash = (Get-FileHash $Installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
+# Verify the manifest the build wrote beside the installer: version,
+# architecture, name, size and digest must match the bytes on disk, the same way
+# the macOS staging step checks its release manifest.
+$ManifestPath = Join-Path $InstallerDir 'RELEASE_MANIFEST.json'
+if (-not (Test-Path $ManifestPath)) { throw "release manifest is missing: $ManifestPath" }
+$Manifest = Get-Content $ManifestPath -Raw | ConvertFrom-Json
+$Checks = [ordered]@{
+  version = @($Manifest.version, $Version)
+  architecture = @($Manifest.architecture, 'x64')
+  installer = @($Manifest.artifacts.installer, $Installer.Name)
+  installer_sha256 = @($Manifest.artifacts.installer_sha256, $Hash)
+  installer_bytes = @($Manifest.artifacts.installer_bytes, $Installer.Length)
+}
+foreach ($field in $Checks.Keys) {
+  $actual, $expected = $Checks[$field]
+  if ($actual -ne $expected) { throw "$($Installer.Name): manifest $field is '$actual', expected '$expected'" }
+}
+
 $ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $env:USERPROFILE 'plugscribe-ci-artifacts' }
 $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $Pipeline, $Commit.ToLowerInvariant())
 New-Item -ItemType Directory -Force $ArtifactDir | Out-Null
 Copy-Item $Installer.FullName (Join-Path $ArtifactDir $Installer.Name) -Force
+Copy-Item $ManifestPath (Join-Path $ArtifactDir 'RELEASE_MANIFEST.json') -Force
 Set-Content (Join-Path $ArtifactDir ($Installer.Name + '.sha256')) ("{0}  {1}" -f $Hash, $Installer.Name) -Encoding ASCII
 
 $Report = [ordered]@{

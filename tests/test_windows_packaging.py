@@ -145,6 +145,22 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("releases/tags", publisher)
         self.assertIn("release asset upload could not be verified", publisher)
 
+    def test_windows_installer_manifest_is_verified_before_staging(self):
+        root = Path(__file__).parents[1]
+        build = (root / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+        ci = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")
+        # The build writes a manifest beside the installer it audited.
+        self.assertIn("RELEASE_MANIFEST.json", build)
+        self.assertIn("installer_sha256", build)
+        self.assertIn("installer_bytes", build)
+        # Staging verifies that manifest against the bytes on disk and copies it
+        # with the installer, mirroring the macOS staging step.
+        self.assertIn("RELEASE_MANIFEST.json", ci)
+        for field in ("version", "architecture", "installer", "installer_sha256", "installer_bytes"):
+            self.assertIn(field + " = @(", ci)
+        self.assertIn("manifest $field is", ci)
+        self.assertIn("Copy-Item $ManifestPath", ci)
+
     def test_windows_build_uses_the_tagged_version(self):
         root = Path(__file__).parents[1]
         ci = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")

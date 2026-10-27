@@ -59,3 +59,32 @@ if (-not $Iscc) { throw 'Inno Setup (ISCC.exe) is required on the Windows runner
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 & $Python (Join-Path $PSScriptRoot 'audit_release.py') $Build
 if ($LASTEXITCODE -ne 0) { throw 'package audit failed' }
+
+# The installer and its manifest are written as a pair, so the staging step can
+# verify the exact bytes the audit passed instead of only that a file exists.
+$InstallerDir = Join-Path $Build 'installer'
+$Installer = Join-Path $InstallerDir "PlugScribe-v$Version-windows-x64.exe"
+if (-not (Test-Path $Installer)) { throw "installer is missing: $Installer" }
+$Installer = Get-Item $Installer
+$Digest = (Get-FileHash $Installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$Manifest = [ordered]@{
+  product = 'PlugScribe'
+  version = $Version
+  platform = 'Windows'
+  architecture = 'x64'
+  signed = $false
+  artifacts = [ordered]@{
+    installer = $Installer.Name
+    installer_sha256 = $Digest
+    installer_bytes = $Installer.Length
+    sha256sums = $Installer.Name + '.sha256'
+  }
+  build_command = 'packaging/windows/build.ps1'
+  built_at_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+$ManifestPath = Join-Path $InstallerDir 'RELEASE_MANIFEST.json'
+[System.IO.File]::WriteAllText(
+  $ManifestPath,
+  (($Manifest | ConvertTo-Json -Depth 5) + "`n"),
+  (New-Object System.Text.UTF8Encoding($false))
+)
