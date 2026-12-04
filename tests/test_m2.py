@@ -264,7 +264,7 @@ class M2Tests(unittest.TestCase):
         service.start()
         try:
             deadline = time.time() + WAIT_TIMEOUT
-            while time.time() < deadline and service.snapshot()["summary"]["completed"] < 1:
+            while time.time() < deadline and not any("转录完成" in title for title, _, _ in notifications):
                 time.sleep(0.03)
             self.assertTrue(any("转录完成" in title for title, _, _ in notifications))
         finally:
