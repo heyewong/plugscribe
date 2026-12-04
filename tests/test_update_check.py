@@ -87,7 +87,7 @@ class VersionTests(unittest.TestCase):
     def test_platform_key_outside_macos_is_none(self):
         # This test runs on the macOS CI host and any Linux host; only darwin maps.
         value = platform_key()
-        self.assertIn(value, {None, "darwin-arm64", "darwin-x86_64"})
+        self.assertIn(value, {None, "darwin-arm64", "darwin-x86_64", "windows-x64"})
 
 
 class FetchTests(unittest.TestCase):

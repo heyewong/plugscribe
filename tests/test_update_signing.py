@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,7 +95,8 @@ class CommandLineTests(unittest.TestCase):
             private = root / "signing.key"
             target = root / "release.json"
             self.assertEqual(module.main(["keygen", "--private-key", str(private)]), 0)
-            self.assertEqual(oct(private.stat().st_mode & 0o777), oct(0o600))
+            if os.name != "nt":
+                self.assertEqual(oct(private.stat().st_mode & 0o777), oct(0o600))
             public_hex = ed25519.public_key(bytes.fromhex(private.read_text().strip())).hex()
             target.write_text(json.dumps(manifest()), encoding="utf-8")
             self.assertEqual(module.main(["sign", "--private-key", str(private), "--key-id", "k1", "--manifest", str(target)]), 0)

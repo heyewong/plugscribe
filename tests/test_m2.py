@@ -15,6 +15,7 @@ from plugscribe.config import Config
 from plugscribe.credentials import MemoryCredentialStore
 from plugscribe.pipeline import Pipeline
 from plugscribe.preflight import run_preflight
+from plugscribe import platform_support
 
 
 # CI shares a busy desktop with the developer; wait for the observed state
@@ -54,8 +55,11 @@ class M2Tests(unittest.TestCase):
         for executable in (self.ffmpeg, self.whisper):
             executable.write_text("#!/bin/sh\n", encoding="utf-8")
             executable.chmod(0o755)
+        self.minimax_key = self.root / "minimax.key"
+        self.minimax_key.write_text("test-key", encoding="utf-8")
 
     def config(self) -> Config:
+        remote_only = platform_support.is_windows()
         return Config(
             source_dir=self.source,
             output_dir=self.output,
@@ -66,6 +70,8 @@ class M2Tests(unittest.TestCase):
             stable_window_seconds=0,
             retry_backoff_seconds=0,
             scan_interval_seconds=60,
+            transcription_provider="minimax" if remote_only else "local",
+            minimax_api_key_file=self.minimax_key if remote_only else None,
         )
 
     def values(self, *, source: Path | None = None, output: Path | None = None) -> dict[str, object]:
@@ -75,6 +81,8 @@ class M2Tests(unittest.TestCase):
             "app_data_dir": str(config.app_data_dir), "model_path": str(config.model_path),
             "whisper_cli": config.whisper_cli, "ffmpeg": config.ffmpeg, "language": "zh",
             "scan_interval_seconds": 60, "stable_window_seconds": 0, "retry_backoff_seconds": 0, "threads": 1,
+            "transcription_provider": config.transcription_provider,
+            "minimax_api_key_file": str(config.minimax_api_key_file) if config.minimax_api_key_file else "",
         }
 
     def test_preflight_allows_unplugged_device_and_rejects_directory_containment(self):
@@ -379,6 +387,7 @@ class M2Tests(unittest.TestCase):
         self.assertIn("模型仍不可用", action["error"])
         service.stop()
 
+    @unittest.skipUnless(platform_support.is_macos(), "launchd is macOS-only")
     def test_login_start_only_creates_and_removes_its_own_launch_agent(self):
         from plugscribe import startup
 

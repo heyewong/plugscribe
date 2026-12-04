@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import time
@@ -402,6 +403,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(transcript.segments[0].start, 0.5)
         self.assertEqual(transcript.segments[0].end, 2.3)
 
+    @unittest.skipIf(os.name == "nt", "local whisper adapter is not shipped on Windows")
     def test_whisper_adapter_decodes_audio_and_normalizes_engine_output(self):
         audio_file = self.source / "adapter.wav"
         with wave.open(str(audio_file), "wb") as handle:

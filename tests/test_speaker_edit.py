@@ -52,7 +52,7 @@ class SpeakerEditTests(unittest.TestCase):
         # User selects the already named speaker, rather than editing sentences.
         with patch("plugscribe.export.atomic_copy_verified", side_effect=AssertionError("must not copy audio")):
             self.service.edit_recording_speaker("recording", {"speaker": "S3", "target": "S1"})
-        loaded = json.loads(self.result.read_text())
+        loaded = json.loads(self.result.read_text(encoding="utf-8"))
         self.assertEqual([s["speaker"] for s in loaded["segments"]], ["S1"] * 3)
         self.assertEqual(loaded["speaker_names"], {"S1": "宝爷"})
         self.assertEqual(loaded["segments"][1]["original_speaker"], "S3")
@@ -68,7 +68,7 @@ class SpeakerEditTests(unittest.TestCase):
         task = self.service.database.task_by_id("recording")
         for kind in ("markdown", "txt", "srt"):
             path = Path(task[f"{kind}_path"])
-            self.assertEqual(path.read_text().count("宝爷"), 3)
+            self.assertEqual(path.read_text(encoding="utf-8").count("宝爷"), 3)
             self.assertEqual(file_hash(path), task[f"{kind}_hash"])
         self.assertEqual(file_hash(self.result), task["result_hash"])
         reloaded = AppService(self.root / "config.json", initial_config=self.config,
@@ -95,13 +95,13 @@ class SpeakerEditTests(unittest.TestCase):
         self.service.edit_recording_speaker("recording", {"speaker": "S1", "name": "黄河"})
         task = self.service.database.task_by_id("recording")
         for kind in ("markdown", "txt", "srt"):
-            content = Path(task[f"{kind}_path"]).read_text()
+            content = Path(task[f"{kind}_path"]).read_text(encoding="utf-8")
             self.assertIn("原话保留。", content)
             self.assertIn("黄河", content)
             self.assertNotIn("待确认", content)
-        stored = json.loads(self.result.read_text())
+        stored = json.loads(self.result.read_text(encoding="utf-8"))
         self.assertEqual(stored["segments"][-1], unknown)
-        self.assertIn("00:00:09,100 --> 00:00:09,400", Path(task["srt_path"]).read_text())
+        self.assertIn("00:00:09,100 --> 00:00:09,400", Path(task["srt_path"]).read_text(encoding="utf-8"))
 
     def test_user_edited_markdown_is_preserved(self):
         old = Path(self.service.database.task_by_id("recording")["markdown_path"])
@@ -109,8 +109,8 @@ class SpeakerEditTests(unittest.TestCase):
         self.service.edit_recording_speaker("recording", {"speaker": "S1", "name": "宝爷"})
         new = Path(self.service.database.task_by_id("recording")["markdown_path"])
         self.assertNotEqual(old, new)
-        self.assertEqual(old.read_text(), "用户手工修改的稿件")
-        self.assertIn("宝爷", new.read_text())
+        self.assertEqual(old.read_text(encoding="utf-8"), "用户手工修改的稿件")
+        self.assertIn("宝爷", new.read_text(encoding="utf-8"))
 
     def test_export_failure_keeps_correction_and_allows_export_retry(self):
         with patch.object(Exporter, "rewrite", side_effect=ExportError("disk full")):
@@ -118,11 +118,11 @@ class SpeakerEditTests(unittest.TestCase):
                 self.service.edit_recording_speaker("recording", {"speaker": "S1", "name": "宝爷"})
         task = self.service.database.task_by_id("recording")
         self.assertEqual(task["failed_stage"], "export")
-        self.assertEqual(json.loads(self.result.read_text())["speaker_names"], {"S1": "宝爷"})
+        self.assertEqual(json.loads(self.result.read_text(encoding="utf-8"))["speaker_names"], {"S1": "宝爷"})
         self.service._pipeline.retry("recording")
         task = self.service.database.task_by_id("recording")
         self.assertEqual(task["stage"], "completed")
-        self.assertIn("宝爷", Path(task["markdown_path"]).read_text())
+        self.assertIn("宝爷", Path(task["markdown_path"]).read_text(encoding="utf-8"))
 
     def test_active_transcription_cannot_be_edited(self):
         self.service.database.update_task("recording", stage="transcribing", status="running")

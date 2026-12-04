@@ -90,6 +90,7 @@ class StageTests(unittest.TestCase):
                 update_replace.stage_app_from_dmg(dmg, root / "staging", runner=runner)
 
 
+@unittest.skipIf(os.name == "nt", "POSIX swap helper is used only by the macOS updater")
 class SwapScriptTests(unittest.TestCase):
     def run_swap(self, *, check: str, wait: str = "0") -> tuple[int, Path, Path, Path]:
         temp = tempfile.TemporaryDirectory()

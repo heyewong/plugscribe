@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,8 +117,9 @@ class SttHubIntegrationTests(unittest.TestCase):
         ))
         self.assertEqual(build_transcriber(official).api_key_file, minimax_key.resolve())
         self.assertEqual(build_transcriber(hub).api_key_file, self.key_file.resolve())
-        self.assertEqual(official.to_dict()["minimax_api_key_file"], str(minimax_key.resolve()))
-        self.assertEqual(official.to_dict()["stt_hub_api_key_file"], str(self.key_file.resolve()))
+        if os.name != "nt":
+            self.assertEqual(official.to_dict()["minimax_api_key_file"], str(minimax_key.resolve()))
+            self.assertEqual(official.to_dict()["stt_hub_api_key_file"], str(self.key_file.resolve()))
 
     def test_official_minimax_reads_keychain_and_never_requires_file(self):
         config = Config.from_dict(self.config_values())
@@ -139,6 +141,7 @@ class SttHubIntegrationTests(unittest.TestCase):
         self.assertEqual(config.minimax_chunk_seconds, 240)
         self.assertEqual(config.minimax_overlap_seconds, 8)
 
+    @unittest.skipIf(os.name == "nt", "Windows intentionally rejects the local provider")
     def test_legacy_local_config_gets_new_remote_defaults(self):
         values = self.config_values(
             transcription_provider="local",

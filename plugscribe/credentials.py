@@ -84,6 +84,8 @@ class DevelopmentFileCredentialStore:
     def get(self, name: str = "deepseek") -> str | None:
         del name
         stat = self.path.stat()
+        if os.name == "nt":
+            raise PermissionError("研发凭据文件只支持 POSIX 权限检查；Windows 请使用 Credential Manager")
         if stat.st_uid != os.getuid() or stat.st_mode & 0o077:
             raise PermissionError("研发凭据文件必须由当前用户拥有且权限不宽于 0600")
         value = self.path.read_text(encoding="utf-8").strip()

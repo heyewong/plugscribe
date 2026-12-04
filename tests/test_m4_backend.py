@@ -185,13 +185,14 @@ class M4BackendTests(unittest.TestCase):
             parse_title_json('{"title":"太短"}')
         store = MemoryCredentialStore({"deepseek": "test-key"})
         self.assertEqual(store.get("deepseek"), "test-key")
-        key = Path(self.tmp.name) / "key"
-        key.write_text("test-key\n", encoding="utf-8")
-        key.chmod(0o600)
-        self.assertEqual(DevelopmentFileCredentialStore(key).get(), "test-key")
-        key.chmod(0o644)
-        with self.assertRaises(PermissionError):
-            DevelopmentFileCredentialStore(key).get()
+        if os.name != "nt":
+            key = Path(self.tmp.name) / "key"
+            key.write_text("test-key\n", encoding="utf-8")
+            key.chmod(0o600)
+            self.assertEqual(DevelopmentFileCredentialStore(key).get(), "test-key")
+            key.chmod(0o644)
+            with self.assertRaises(PermissionError):
+                DevelopmentFileCredentialStore(key).get()
 
     def test_public_settings_are_write_only_and_enable_title_pipeline(self):
         root = Path(self.tmp.name)
@@ -236,6 +237,7 @@ class M4BackendTests(unittest.TestCase):
         key_file = root / "hub-token"; key_file.write_text("legacy-token", encoding="utf-8")
         config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
                         model_path=root / "model.bin", stt_hub_api_key_file=key_file,
+                        transcription_provider="minimax",
                         minimax_endpoint_profile="stt-hub",
                         minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text")
         store = MemoryCredentialStore()

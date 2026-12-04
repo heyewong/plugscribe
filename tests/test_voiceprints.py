@@ -66,7 +66,7 @@ class VoiceprintTests(unittest.TestCase):
         self.payload["speaker_names"]["S2"] = "宝爷"
         with self.assertRaisesRegex(ValueError, "差异"):
             self.voices.enroll(self.payload, "S2")
-        data = json.loads(self.voices.registry.read_text())
+        data = json.loads(self.voices.registry.read_text(encoding="utf-8"))
         data["embedding_model"] = "different"
         atomic_write_json(self.voices.registry, data)
         with self.assertRaisesRegex(ValueError, "模型"):
