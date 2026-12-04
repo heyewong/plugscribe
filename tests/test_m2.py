@@ -125,11 +125,13 @@ class M2Tests(unittest.TestCase):
     def test_settings_save_is_atomic_and_starts_worker_on_first_launch(self):
         config_path = self.root / "config.json"
         service = AppService(config_path, pipeline_factory=lambda c: Pipeline(c, transcriber=FakeTranscriber()), notifier=lambda *args: None)
-        result = service.save_configuration(self.values())
-        self.assertTrue(result["accepted"])
-        self.assertEqual(service.config, Config.load(config_path))
-        self.assertEqual(service.worker_start_count, 1)
-        service.stop()
+        try:
+            result = service.save_configuration(self.values())
+            self.assertTrue(result["accepted"], result)
+            self.assertEqual(service.config.to_dict(), Config.load(config_path).to_dict())
+            self.assertEqual(service.worker_start_count, 1)
+        finally:
+            service.stop()
 
     def test_settings_save_reports_the_failing_preflight_item(self):
         config_path = self.root / "config.json"

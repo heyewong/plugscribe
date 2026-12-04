@@ -67,7 +67,7 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("Get-FileHash", prep)
         self.assertIn("packaging/windows/ci.ps1", workflow)
         self.assertIn("platform: windows/amd64", workflow)
-        self.assertIn("host: win10vm", workflow)
+        self.assertNotIn("host:", workflow)
         self.assertIn("image: powershell", workflow)
         self.assertNotIn("credentials", workflow.lower())
         self.assertNotIn("tar", workflow.lower())
