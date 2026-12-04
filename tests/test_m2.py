@@ -52,7 +52,8 @@ class M2Tests(unittest.TestCase):
         self.model.write_bytes(b"model")
         self.ffmpeg = self.root / "ffmpeg"
         self.whisper = self.root / "whisper-cli"
-        for executable in (self.ffmpeg, self.whisper):
+        self.ffprobe = self.root / ("ffprobe.exe" if platform_support.is_windows() else "ffprobe")
+        for executable in (self.ffmpeg, self.whisper, self.ffprobe):
             executable.write_text("#!/bin/sh\n", encoding="utf-8")
             executable.chmod(0o755)
         self.minimax_key = self.root / "minimax.key"

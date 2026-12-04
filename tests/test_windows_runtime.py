@@ -15,6 +15,7 @@ class WindowsRuntimeTests(unittest.TestCase):
                 with lock.SingleInstanceLock(Path(td) / "x.lock"):
                     self.assertIsNotNone(fake)
 
+    @unittest.skipUnless(os.name == "nt", "Windows runtime only")
     def test_windows_defaults(self):
         import plugscribe.app as app
         with patch.object(app.os, "name", "nt"):
@@ -23,6 +24,7 @@ class WindowsRuntimeTests(unittest.TestCase):
                 app.default_opener(Path("C:/x"))
                 start.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "Windows runtime only")
     def test_windows_chooser_cancel_and_success(self):
         from plugscribe.app import AppService
         service = object.__new__(AppService)
@@ -39,6 +41,7 @@ class WindowsRuntimeTests(unittest.TestCase):
             run.return_value = types.SimpleNamespace(returncode=1, stdout="")
             self.assertFalse(service.choose_path("source_dir")["accepted"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows runtime only")
     def test_startup_windows_registry(self):
         import plugscribe.startup as startup
         values = {}

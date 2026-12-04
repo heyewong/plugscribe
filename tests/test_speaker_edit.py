@@ -105,7 +105,7 @@ class SpeakerEditTests(unittest.TestCase):
 
     def test_user_edited_markdown_is_preserved(self):
         old = Path(self.service.database.task_by_id("recording")["markdown_path"])
-        old.write_text("用户手工修改的稿件")
+        old.write_text("用户手工修改的稿件", encoding="utf-8")
         self.service.edit_recording_speaker("recording", {"speaker": "S1", "name": "宝爷"})
         new = Path(self.service.database.task_by_id("recording")["markdown_path"])
         self.assertNotEqual(old, new)
