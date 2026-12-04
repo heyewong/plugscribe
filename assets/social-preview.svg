@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="PlugScribe — 插上普通录音笔，转录和整理好的笔记自己出来">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1220"/>
+      <stop offset="0.55" stop-color="#0d1728"/>
+      <stop offset="1" stop-color="#111d31"/>
+    </linearGradient>
+    <linearGradient id="icon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3865e8"/>
+      <stop offset="1" stop-color="#2446ac"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <style>
+      .sans { font-family: "Source Han Sans CN", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+      .ink { fill: #f7f9fc; }
+      .muted { fill: #aab6c8; }
+      .faint { fill: #7d8aa0; }
+      .accent { fill: #ff7a45; }
+      .paper-ink { fill: #2d3339; }
+      .paper-muted { fill: #5f6873; }
+      .line { fill: none; stroke: #2d3339; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      .line-thin { fill: none; stroke: #2d3339; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .orange-line { fill: none; stroke: #d9480f; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      .green-line { fill: none; stroke: #2b8a3e; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+      .dash { fill: none; stroke: #c9bfae; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 8; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+
+  <g transform="translate(64 54) scale(0.09375)">
+    <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#icon)"/>
+    <g transform="translate(128 128) scale(32)" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7.25 3.75v4.5M11.25 3.75v4.5"/>
+      <path d="M5.25 8.25h8v1.5a4 4 0 0 1-4 4 4 4 0 0 1-4-4v-1.5Z"/>
+      <path d="M9.25 13.75v3.5c0 1.1.9 2 2 2h1.25"/>
+      <path d="M14.25 17.25c.7-1.35 1.55-2.05 2.55-2.05 1.15 0 1.7 1.3 2.95 1.3"/>
+      <path d="M14.25 20.25c.7-1.35 1.55-2.05 2.55-2.05 1.15 0 1.7 1.3 2.95 1.3"/>
+    </g>
+  </g>
+  <text x="180" y="112" class="sans ink" font-size="46" font-weight="900" letter-spacing="0.2">PlugScribe</text>
+  <text x="182" y="142" class="sans muted" font-size="17" letter-spacing="0.4">READ-ONLY AUDIO IMPORTER FOR VOICE RECORDERS</text>
+
+  <g>
+    <rect x="950" y="64" width="266" height="44" rx="22" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.18"/>
+    <text x="1083" y="92" class="sans muted" font-size="17" text-anchor="middle">Open source · Apache-2.0</text>
+  </g>
+
+  <text x="64" y="272" class="sans ink" font-size="64" font-weight="900">把传统录音笔</text>
+  <text x="64" y="352" class="sans ink" font-size="64" font-weight="900">变成 <tspan class="accent">AI 录音卡</tspan>。</text>
+  <text x="66" y="398" class="sans muted" font-size="23">插上普通录音笔，转录与整理好的笔记自己出来。</text>
+  <text x="1216" y="390" class="sans faint" font-size="18" text-anchor="end">github.com/heyewong/plugscribe</text>
+
+  <rect x="64" y="420" width="1152" height="186" rx="26" fill="#fff9f2" stroke="#e8ded0" stroke-width="2"/>
+  <rect x="64" y="420" width="1152" height="186" rx="26" fill="#d9480f" fill-opacity="0.035"/>
+
+  <g transform="translate(96 430)">
+    <circle cx="14" cy="14" r="14" fill="#d9480f"/>
+    <text x="14" y="20" class="sans" fill="#ffffff" font-size="15" font-weight="700" text-anchor="middle">1</text>
+    <g transform="translate(0 38)">
+      <rect x="10" y="4" width="34" height="54" rx="8" class="line"/>
+      <rect x="17" y="12" width="20" height="12" rx="2" class="line-thin"/>
+      <circle cx="21" cy="34" r="5" class="orange-line"/>
+      <circle cx="33" cy="34" r="4" class="line-thin"/>
+      <path d="M18 46h18" class="line-thin"/>
+      <path d="M27 58v7h-9" class="line-thin"/>
+      <path d="M18 65h-4v5h8v-5" class="line-thin"/>
+    </g>
+    <text x="0" y="132" class="sans paper-ink" font-size="21" font-weight="700">插入录音笔</text>
+    <text x="0" y="156" class="sans paper-muted" font-size="14">USB 或文件夹来源</text>
+  </g>
+
+  <g transform="translate(368 430)">
+    <circle cx="14" cy="14" r="14" fill="#d9480f"/>
+    <text x="14" y="20" class="sans" fill="#ffffff" font-size="15" font-weight="700" text-anchor="middle">2</text>
+    <g transform="translate(0 38)">
+      <rect x="8" y="4" width="44" height="30" rx="4" class="line"/>
+      <path d="M3 42h54l-5 9H8Z" class="line"/>
+      <path d="M26 42h8" class="line-thin"/>
+      <path d="M50 24h14" class="orange-line"/>
+      <path d="M58 18l6 6-6 6" class="orange-line"/>
+    </g>
+    <text x="0" y="132" class="sans paper-ink" font-size="21" font-weight="700">安全导入</text>
+    <text x="0" y="156" class="sans paper-muted" font-size="14">自动发现 · 哈希去重</text>
+  </g>
+
+  <g transform="translate(640 430)">
+    <circle cx="14" cy="14" r="14" fill="#d9480f"/>
+    <text x="14" y="20" class="sans" fill="#ffffff" font-size="15" font-weight="700" text-anchor="middle">3</text>
+    <g transform="translate(0 38)">
+      <rect x="6" y="4" width="52" height="38" rx="5" class="line"/>
+      <path d="M16 34V22M24 34V16M32 34V26M40 34V13M48 34V21" class="orange-line"/>
+      <rect x="4" y="48" width="27" height="14" rx="7" class="line-thin"/>
+      <text x="17.5" y="58" class="sans paper-ink" font-size="7" font-weight="700" text-anchor="middle">SPK 1</text>
+      <rect x="35" y="48" width="27" height="14" rx="7" class="line-thin"/>
+      <text x="48.5" y="58" class="sans paper-ink" font-size="7" font-weight="700" text-anchor="middle">SPK 2</text>
+    </g>
+    <text x="0" y="132" class="sans paper-ink" font-size="21" font-weight="700">转录与分段</text>
+    <text x="0" y="156" class="sans paper-muted" font-size="14">跨分片对齐说话人</text>
+  </g>
+
+  <g transform="translate(912 430)">
+    <circle cx="14" cy="14" r="14" fill="#d9480f"/>
+    <text x="14" y="20" class="sans" fill="#ffffff" font-size="15" font-weight="700" text-anchor="middle">4</text>
+    <g transform="translate(0 38)">
+      <path d="M10 4h34l10 10v44H10Z" class="line"/>
+      <path d="M44 4v10h10" class="line"/>
+      <path d="M19 24h26M19 32h26M19 40h18" class="line-thin"/>
+      <path d="M20 50l6 6 14-14" class="green-line"/>
+    </g>
+    <text x="0" y="132" class="sans paper-ink" font-size="21" font-weight="700">本地笔记</text>
+    <text x="0" y="156" class="sans paper-muted" font-size="14">Markdown · TXT · SRT</text>
+  </g>
+
+  <g class="dash">
+    <path d="M330 474h18"/>
+    <path d="M602 474h18"/>
+    <path d="M874 474h18"/>
+  </g>
+</svg>
