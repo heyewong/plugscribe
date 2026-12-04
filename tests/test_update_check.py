@@ -58,12 +58,31 @@ def opener(payload: bytes):
 
 class VersionTests(unittest.TestCase):
     def test_parse_and_compare(self):
-        self.assertEqual(parse_version("0.1.0-beta.6")[4], 6)
-        self.assertGreater(parse_version("0.1.0"), parse_version("0.1.0-beta.9"))
+        self.assertEqual(parse_version("0.1.0-beta.6").prerelease, ("beta", "6"))
+        self.assertGreater(compare_versions("0.1.0", "0.1.0-beta.9"), 0)
         self.assertEqual(compare_versions("0.1.0-beta.7", "0.1.0-beta.6"), 1)
         self.assertEqual(compare_versions("0.1.0-beta.6", "0.1.0-beta.6"), 0)
         self.assertEqual(compare_versions("0.1.0-beta.5", "0.1.0-beta.6"), -1)
         self.assertIsNone(compare_versions("0.1", "0.1.0-beta.6"))
+
+    def test_semver_precedence_chain(self):
+        chain = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        ]
+        for left, right in zip(chain, chain[1:]):
+            with self.subTest(left=left, right=right):
+                self.assertLess(compare_versions(left, right), 0)
+
+    def test_build_metadata_does_not_change_precedence(self):
+        self.assertEqual(compare_versions("1.0.0+001", "1.0.0+exp.sha.5114f85"), 0)
+        self.assertEqual(compare_versions("1.0.0-rc.1+build.5", "1.0.0-rc.1"), 0)
 
     def test_platform_key_outside_macos_is_none(self):
         # This test runs on the macOS CI host and any Linux host; only darwin maps.

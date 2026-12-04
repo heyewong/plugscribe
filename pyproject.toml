@@ -5,11 +5,26 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "plugscribe"
 version = "0.1.0"
-description = "Reliable local audio import and transcription pipeline for macOS"
+description = "Read-only audio import, transcription, and speaker diarization for ordinary voice recorders"
 requires-python = ">=3.11"
 readme = "README.md"
-license = { text = "MIT" }
-authors = [{ name = "PlugScribe" }]
+license = { text = "Apache-2.0" }
+authors = [{ name = "heyewong" }]
+keywords = ["audio", "transcription", "whisper", "diarization", "dictaphone"]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/heyewong/plugscribe"
+Repository = "https://github.com/heyewong/plugscribe"
+Issues = "https://github.com/heyewong/plugscribe/issues"
+Changelog = "https://github.com/heyewong/plugscribe/blob/main/CHANGELOG.md"
 
 [project.scripts]
 plugscribe = "plugscribe.cli:main"

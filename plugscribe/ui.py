@@ -252,7 +252,7 @@ PAGE = PAGE.replace(
 )
 PAGE = PAGE.replace(
     "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();settingsDirty=true});",
-    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://100.74.232.3:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p];settingsDirty=true});",
+    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://localhost:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p];settingsDirty=true});",
 )
 PAGE = PAGE.replace(
     "function providerChanged(){const p=document.querySelector('#transcription_provider').value;document.querySelectorAll('.local-only').forEach(e=>e.style.display=p==='local'?'block':'none');document.querySelectorAll('.minimax-only').forEach(e=>e.style.display=p==='minimax'?'block':'none');document.querySelector('#provider-help').textContent=p==='minimax'?'MiniMax 支持长录音分段和多人说话人信息。':'音频留在本机，使用已安装的 whisper.cpp。'}",
@@ -400,11 +400,11 @@ SETUP_PAGE = SETUP_PAGE.replace(
 )
 SETUP_PAGE = SETUP_PAGE.replace(
     "d.transcription_provider=document.querySelector('#transcription_provider').value;d.output_formats=",
-    "const selectedProvider=document.querySelector('#transcription_provider').value;d.transcription_provider=selectedProvider==='stt-hub'?'minimax':selectedProvider;d.minimax_endpoint_profile=selectedProvider==='stt-hub'?'stt-hub':'minimax';d.minimax_endpoint=d.minimax_endpoint||(selectedProvider==='stt-hub'?'http://100.74.232.3:8188/v1/speech_to_text':'https://api.minimaxi.com/v1/speech_to_text');d.output_formats=",
+    "const selectedProvider=document.querySelector('#transcription_provider').value;d.transcription_provider=selectedProvider==='stt-hub'?'minimax':selectedProvider;d.minimax_endpoint_profile=selectedProvider==='stt-hub'?'stt-hub':'minimax';d.minimax_endpoint=d.minimax_endpoint||(selectedProvider==='stt-hub'?'http://localhost:8188/v1/speech_to_text':'https://api.minimaxi.com/v1/speech_to_text');d.output_formats=",
 )
 SETUP_PAGE = SETUP_PAGE.replace(
     "document.querySelector('#transcription_provider').addEventListener('change',providerChanged);",
-    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://100.74.232.3:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p]});",
+    "document.querySelector('#transcription_provider').addEventListener('change',()=>{providerChanged();const p=document.querySelector('#transcription_provider').value;const defaults={minimax:'https://api.minimaxi.com/v1/speech_to_text','stt-hub':'http://localhost:8188/v1/speech_to_text'};if(defaults[p])document.querySelector('#minimax_endpoint').value=defaults[p]});",
 )
 for fragment in (
     '<div class="field minimax-only"><label>长录音分段（秒）</label><input id="minimax_chunk_seconds" type="number" min="30" max="480" value="120"></div>',

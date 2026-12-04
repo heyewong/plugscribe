@@ -1,20 +1,20 @@
 # PlugScribe beta.8 候选与 Windows 真机验收
 
-发布状态（2026-10-14）：beta.8 已发布到 `release.0ma.ai` 与 `0ma.ai` 下载页，三端齐全（macOS Apple 芯片 / macOS Intel / Windows x64），`latest.json` 带 Ed25519 签名与公告。macOS 侧已完成应用内原地更新真机闭环；本页记录 **Windows x64 在 gen8 Windows 10 LTSC 真机上的验收结果**，门槛沿用 [`WINDOWS_BETA3.md`](./WINDOWS_BETA3.md) 的「gen8 真机门槛」。
+发布状态（2026-10-14）：beta.8 已发布到 `release.0ma.ai` 与 `0ma.ai` 下载页，三端齐全（macOS Apple 芯片 / macOS Intel / Windows x64），`latest.json` 带 Ed25519 签名与公告。macOS 侧已完成应用内原地更新真机闭环；本页记录 **Windows x64 在 Windows 10 LTSC 测试机上的验收结果**，门槛沿用 [`WINDOWS_BETA3.md`](./WINDOWS_BETA3.md) 的「Windows 真机门槛」。
 
-验收中发现的两个问题（发现 A、B）已在 `ff70521` 修复并在真机复核；这些修复只存在于 `main`，已发布的 beta.8 安装包不含它们，因此发布面仍是 beta.8。复核用的构建为 `PlugScribe-v0.1.0-beta.9-windows-x64.exe`（334,171,017 bytes，SHA-256 `1e6c0eae442c3ad33f0f48ea73dabd73f70b5d6af2ce87246c665a2f601b32d8`，测试机 `C:\Users\huanghe\plugscribe-verify` 下按 CI 同流程构建），仅用于验证，未发布。
+验收中发现的两个问题（发现 A、B）已在 `ff70521` 修复并在真机复核；这些修复只存在于 `main`，已发布的 beta.8 安装包不含它们，因此发布面仍是 beta.8。复核用的构建为 `PlugScribe-v0.1.0-beta.9-windows-x64.exe`（334,171,017 bytes，SHA-256 `1e6c0eae442c3ad33f0f48ea73dabd73f70b5d6af2ce87246c665a2f601b32d8`，在测试机 `%USERPROFILE%\plugscribe-verify` 下按 CI 同流程构建），仅用于验证，未发布。
 
 ## 验收对象与环境
 
 - 候选包：`PlugScribe-v0.1.0-beta.8-windows-x64.exe`，334,168,753 bytes，SHA-256 `abe8f4e1b1403a8c573655de4f0fee966aeed3806a4b093c2f2b76362551ea68`。
   - 与线上 `https://release.0ma.ai/plugscribe/beta/latest.json` 的 `desktop["windows-x64"]` 条目逐字节一致；测试机上的流水线产物（`plugscribe-ci-artifacts/windows/77-bbef4f37…`）同哈希。
-- 测试机：`DESKTOP-8PR8VPG`（gen8 `win10lstc` / `win10vm`），Windows 10 Enterprise LTSC x64 build 19044，交互桌面会话（RDP）用户 `huanghe`。
+- 测试机：Windows 10 Enterprise LTSC x64 build 19044，Windows CI runner，交互桌面会话（RDP）测试用户。
 - 安装前状态：已安装 `0.1.0-beta.6`；`%LOCALAPPDATA%\PlugScribe` 已有 `config.json` 与 `plugscribe.sqlite3`；`Documents\PlugScribe` 有 1 条既有录音。
 - 平台边界不变：Windows 只使用 MiniMax / STT Hub，不做本地 Whisper、不探测 CUDA（沿用 beta.3 的「明确不做」）。
 
 ## 结果
 
-| # | gen8 真机门槛 | 结果 |
+| # | Windows 真机门槛 | 结果 |
 |---|---|---|
 | 1 | Windows 10 LTSC x64 上安装和首次启动，不预装 Python、Node.js、FFmpeg 或开发工具 | 部分通过（见下） |
 | 2 | 应用在自己的窗口打开；关闭窗口后托盘可重新打开；退出后进程和本地端口消失 | 通过 |

@@ -25,6 +25,15 @@ class MacOSConfigImportTests(unittest.TestCase):
     def test_beta_release_maps_to_numeric_macos_plist_versions(self):
         self.assertEqual(BUILD_APP.macos_bundle_versions("0.1.0-beta.1"), ("0.1.0", "0.1.0.1"))
 
+    def test_other_semver_prereleases_and_build_metadata_are_supported(self):
+        self.assertEqual(BUILD_APP.macos_bundle_versions("1.2.3-rc.4"), ("1.2.3", "1.2.3.4"))
+        self.assertEqual(BUILD_APP.macos_bundle_versions("1.2.3+sha.abc"), ("1.2.3", "1.2.3"))
+        self.assertEqual(BUILD_APP.macos_bundle_versions("1.2.3-alpha"), ("1.2.3", "1.2.3.0"))
+
+    def test_invalid_release_version_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            BUILD_APP.macos_bundle_versions("1.2")
+
     def test_import_strips_credential_values_and_does_not_move_data(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

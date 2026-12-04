@@ -57,10 +57,30 @@ class ResolveVersionTests(unittest.TestCase):
         self.assertEqual(release_version.resolve("1.2.3"), "1.2.3")
 
     def test_malformed_version_is_rejected(self):
-        for value in ("0.1.0-beta", "v1", "1.2.3.4", "1.2.3-rc1"):
+        for value in ("0.1.0-", "v1", "1.2.3.4", "01.2.3", "1.2.3-beta.01"):
             with self.subTest(value=value):
                 with self.assertRaises(release_version.VersionError):
                     release_version.resolve(value, None, lambda: "v9.9.9")
+
+    def test_semver_prerelease_and_build_metadata_are_accepted(self):
+        self.assertEqual(release_version.resolve("1.2.3-rc.1", None), "1.2.3-rc.1")
+        self.assertEqual(release_version.resolve("v1.2.3-beta.2+sha.abc", None), "1.2.3-beta.2+sha.abc")
+
+    def test_newest_tag_uses_semver_precedence_not_listing_order(self):
+        result = SimpleNamespace(
+            returncode=0,
+            stdout="v0.1.0-beta.9\nv0.1.0-beta.11\nv0.1.0-beta.10\nv0.1.0\n",
+            stderr="",
+        )
+        self.assertEqual(release_version.newest_tag(lambda *args, **kwargs: result), "v0.1.0")
+
+    def test_newest_tag_ignores_non_semver_tags(self):
+        result = SimpleNamespace(
+            returncode=0,
+            stdout="v0.1.0-beta.9\nvnext\nrelease-notes\nv0.1.0-beta.11\n",
+            stderr="",
+        )
+        self.assertEqual(release_version.newest_tag(lambda *args, **kwargs: result), "v0.1.0-beta.11")
 
     def test_missing_tag_fails_instead_of_inventing_a_version(self):
         with self.assertRaises(release_version.VersionError) as caught:

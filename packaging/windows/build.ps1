@@ -21,7 +21,8 @@ if (-not $Version) {
   $Version = (& $Python (Join-Path $Root 'packaging/release_version.py') | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or -not $Version) { throw 'release version resolution failed' }
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+(?:-beta\.\d+)?$') { throw "Invalid release version: $Version" }
+$Version = (& $Python (Join-Path $Root 'packaging/release_version.py') --version $Version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $Version) { throw "Invalid release version: $Version" }
 $Npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
 if (-not $Npm) { throw 'npm.cmd is required' }
 $Dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source

@@ -1,0 +1,41 @@
+name: 功能建议
+description: 提出一个可验证的使用场景
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请描述要解决的问题，而不只是实现方式。涉及新设备、云服务或依赖时，请说明隐私、费用和许可证影响。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与问题
+      description: 谁在什么情况下遇到什么困难？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已考虑的替代方案
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: 约束确认
+      options:
+        - label: 方案保持设备原件只读，不包含删除、移动或重命名设备文件。
+          required: true
+        - label: 方案不会把真实录音、API Key 或 Token 放入仓库或日志。
+          required: true

@@ -237,7 +237,7 @@ class M4BackendTests(unittest.TestCase):
         config = Config(source_dir=source, output_dir=root / "output", app_data_dir=root / "app-data",
                         model_path=root / "model.bin", stt_hub_api_key_file=key_file,
                         minimax_endpoint_profile="stt-hub",
-                        minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text")
+                        minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text")
         store = MemoryCredentialStore()
         service = AppService(root / "config.json", initial_config=config, credential_store=store,
                              pipeline_factory=lambda value: Pipeline(value, transcriber=object()))

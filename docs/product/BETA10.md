@@ -12,7 +12,7 @@
 
 - 自动化：`tests.test_windows_packaging`、`test_windows_device`、`test_m2` 新增/相关用例通过；前端 `npm run lint`、`tsc -b`、`npm run build` 通过；0ma-release `make test` 90 项 Python + 11 项 Pages Function 通过。
 - CI：Woodpecker push #97（commit `4c3b399`）Windows/macOS 构建通过；tag #99 构建通过并上传 Windows 安装包。macOS 发布步骤因 `CI_COMMIT_SHA` 在该步骤为空未找到暂存目录，已用同一发布脚本从 `99-4c3b399…` 手工补传两份 DMG，并在下载后按 SHA-256 核对清单。工作流已加入 `git rev-parse HEAD` 回退。
-- Windows 真机（gen8 Windows 10 LTSC）：静默覆盖安装 beta.10 成功；`%USERPROFILE%\Desktop\PlugScribe.lnk` 创建且目标正确，`C:\Users\Public\Desktop` 无快捷方式；安装版本元数据 `0.1.0-beta.10`；既有录音库 2 项保留。
+- Windows 真机（Windows 10 LTSC 测试机）：静默覆盖安装 beta.10 成功；`%USERPROFILE%\Desktop\PlugScribe.lnk` 创建且目标正确，`C:\Users\Public\Desktop` 无快捷方式；安装版本元数据 `0.1.0-beta.10`；既有录音库 2 项保留。
 - 预检 API：目录边界冲突时返回具体错误，并同时列出 MiniMax Key 缺失项。
 
 ## 安装包

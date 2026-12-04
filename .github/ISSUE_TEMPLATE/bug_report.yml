@@ -1,0 +1,76 @@
+name: Bug 报告
+description: 报告可复现的缺陷
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先移除真实录音、API Key、Token、个人路径和内网地址。安全问题不要在这里报告，请使用 SECURITY.md 的私下渠道。
+
+  - type: input
+    id: version
+    attributes:
+      label: PlugScribe 版本
+      placeholder: "0.1.0-beta.11"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      options:
+        - macOS Apple Silicon
+        - macOS Intel
+        - Windows x64
+        - 从源码运行
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: 转录引擎
+      options:
+        - 本机 Whisper
+        - MiniMax
+        - STT Hub
+        - 未涉及转录
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从插入设备或启动应用开始，写到问题出现为止。
+      placeholder: |
+        1. 插入 ...
+        2. 打开 ...
+        3. 看到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附脱敏日志或截图；不要包含真实录音与凭据。
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 其他环境信息
+      description: 录音笔型号、文件格式、系统版本、是否首次安装等。
+    validations:
+      required: false

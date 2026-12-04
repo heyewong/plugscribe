@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 410" role="img" aria-labelledby="title desc">
+  <title id="title">PlugScribe 工作流程</title>
+  <desc id="desc">插入普通录音笔，PlugScribe 自动安全导入并转录，最后生成本地 Markdown、TXT 和 SRT 笔记。</desc>
+  <style>
+    .bg { fill: #fbfaf7; }
+    .panel { fill: #ffffff; stroke: #d8d3c7; stroke-width: 2; }
+    .ink { fill: none; stroke: #2d3339; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .thin { fill: none; stroke: #2d3339; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .text { fill: #2d3339; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+    .muted { fill: #6f767d; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+    .accent { fill: none; stroke: #d9480f; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .accent-fill { fill: #d9480f; }
+    .accent-soft { fill: #fff0e6; stroke: #d9480f; stroke-width: 2; }
+    .green { fill: none; stroke: #2b8a3e; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .green-fill { fill: #2b8a3e; }
+    .paper { fill: #ffffff; stroke: #2d3339; stroke-width: 3; stroke-linejoin: round; }
+    .arrow { fill: none; stroke: #b3aa98; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 9; }
+    .num { fill: #d9480f; }
+    .num-text { fill: #ffffff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 15px; font-weight: 700; }
+    .label { font-size: 19px; font-weight: 700; }
+    .caption { font-size: 13px; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink, .thin, .paper { stroke: #e6edf3; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #8b949e; }
+      .accent { stroke: #ff8a4c; }
+      .accent-fill { fill: #ff8a4c; }
+      .accent-soft { fill: #2b1a10; stroke: #ff8a4c; }
+      .green { stroke: #56d364; }
+      .green-fill { fill: #56d364; }
+      .paper { fill: #0d1117; }
+      .arrow { stroke: #484f58; }
+      .num { fill: #ff8a4c; }
+      .num-text { fill: #0d1117; }
+    }
+  </style>
+
+  <rect class="bg" width="1080" height="410" rx="18"/>
+
+  <!-- 1. Recorder -->
+  <g>
+    <rect class="panel" x="38" y="54" width="200" height="286" rx="18"/>
+    <circle class="num" cx="70" cy="86" r="15"/>
+    <text class="num-text" x="70" y="91" text-anchor="middle">1</text>
+    <rect class="ink" x="83" y="116" width="110" height="164" rx="18"/>
+    <rect class="thin" x="97" y="132" width="82" height="44" rx="6"/>
+    <path class="thin" d="M107 148h28M107 158h48" />
+    <circle class="accent" cx="118" cy="205" r="12"/>
+    <circle class="thin" cx="152" cy="205" r="9"/>
+    <circle class="thin" cx="152" cy="231" r="9"/>
+    <path class="thin" d="M110 253h56" />
+    <rect class="ink" x="128" y="280" width="20" height="18" rx="4"/>
+    <text class="text label" x="138" y="331" text-anchor="middle">普通录音笔</text>
+    <text class="muted caption" x="138" y="354" text-anchor="middle">USB 大容量存储</text>
+  </g>
+
+  <path class="arrow" d="M250 197h42"/>
+  <path class="arrow" d="M285 191l7 6-7 6"/>
+
+  <!-- 2. Plug in -->
+  <g>
+    <rect class="panel" x="300" y="54" width="200" height="286" rx="18"/>
+    <circle class="num" cx="332" cy="86" r="15"/>
+    <text class="num-text" x="332" y="91" text-anchor="middle">2</text>
+    <rect class="ink" x="354" y="132" width="94" height="60" rx="7"/>
+    <path class="thin" d="M374 192v26h54v-26" />
+    <path class="ink" d="M338 222h146l18 24H320z"/>
+    <path class="thin" d="M392 236h38" />
+    <path class="thin" d="M402 222v-14h18v14" />
+    <rect class="accent" x="420" y="176" width="34" height="18" rx="4"/>
+    <path class="accent" d="M454 181h8v8h-8" />
+    <path class="thin" d="M454 181v-10h8" />
+    <text class="text label" x="400" y="281" text-anchor="middle">插入电脑</text>
+    <text class="muted caption" x="400" y="304" text-anchor="middle">自动发现新录音</text>
+  </g>
+
+  <path class="arrow" d="M516 197h42"/>
+  <path class="arrow" d="M551 191l7 6-7 6"/>
+
+  <!-- 3. Transcription -->
+  <g>
+    <rect class="panel" x="566" y="54" width="200" height="286" rx="18"/>
+    <circle class="num" cx="598" cy="86" r="15"/>
+    <text class="num-text" x="598" y="91" text-anchor="middle">3</text>
+    <rect class="ink" x="594" y="126" width="144" height="82" rx="10"/>
+    <path class="accent" d="M612 178v-14M628 178v-30M644 178v-46M660 178v-22M676 178v-38M692 178v-12M708 178v-26M724 178v-8"/>
+    <rect class="accent-soft" x="600" y="220" width="52" height="19" rx="9"/>
+    <text class="accent-fill" x="626" y="234" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700">SPK 1</text>
+    <rect class="accent-soft" x="660" y="220" width="52" height="19" rx="9"/>
+    <text class="accent-fill" x="686" y="234" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700">SPK 2</text>
+    <path class="thin" d="M600 252h130"/>
+    <path class="thin" d="M600 265h98"/>
+    <text class="text label" x="666" y="281" text-anchor="middle">转录与分段</text>
+    <text class="muted caption" x="666" y="304" text-anchor="middle">本地或云端引擎</text>
+    <text class="muted caption" x="666" y="322" text-anchor="middle">说话人跨段对齐</text>
+  </g>
+
+  <path class="arrow" d="M782 197h42"/>
+  <path class="arrow" d="M817 191l7 6-7 6"/>
+
+  <!-- 4. Output -->
+  <g>
+    <rect class="panel" x="832" y="54" width="200" height="286" rx="18"/>
+    <circle class="num" cx="864" cy="86" r="15"/>
+    <text class="num-text" x="864" y="91" text-anchor="middle">4</text>
+    <path class="paper" d="M867 118h70l24 24v102h-94z"/>
+    <path class="thin" d="M937 118v24h24"/>
+    <path class="thin" d="M883 160h58M883 176h58M883 192h38"/>
+    <text class="muted" x="883" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">00:12:04</text>
+    <path class="green" d="M883 232l7 7 13-15"/>
+    <text class="text label" x="902" y="281" text-anchor="middle">本地笔记</text>
+    <text class="muted caption" x="902" y="304" text-anchor="middle">Markdown · TXT · SRT</text>
+    <text class="muted caption" x="902" y="322" text-anchor="middle">Obsidian 可直接打开</text>
+  </g>
+
+  <text class="muted" x="540" y="382" text-anchor="middle" font-size="13">安全导入在后台自动完成；设备原件始终只读：不删除、不移动、不重命名。</text>
+</svg>

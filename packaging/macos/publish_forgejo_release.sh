@@ -35,8 +35,8 @@ for asset in "${ASSETS[@]}"; do
   [[ -f "$asset" ]] || { echo "release asset is missing: $asset" >&2; exit 1; }
 done
 
-API_ROOT=${FORGEJO_API_ROOT:-http://192.168.0.111:3010/api/v1}
-REPOSITORY=${FORGEJO_REPOSITORY:-huanghe/plugscribe}
+API_ROOT=${FORGEJO_API_ROOT:?FORGEJO_API_ROOT is required}
+REPOSITORY=${FORGEJO_REPOSITORY:?FORGEJO_REPOSITORY is required}
 RELEASE_BODY='Windows x64 and macOS (Apple Silicon and Intel) beta release. Installers are unsigned; the operating system may require a manual confirmation before opening.'
 
 request() {

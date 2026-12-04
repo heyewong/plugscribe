@@ -11,7 +11,7 @@
 ## 验收
 
 - 自动化：253 项测试通过（含新增的用户退出标记用例）。
-- Windows 真机（gen8 Windows 10 LTSC）：内退出后 1 秒内 0 进程 0 监听、无残留标记；托盘菜单退出同样 0 进程 0 监听；强杀后端后壳 2 秒内自愈；覆盖安装后静态资源由 4 个写入批次收敛为 1 个批次，`config.json` SHA-256、sqlite 字节数与录音库不变。
+- Windows 真机（Windows 10 LTSC 测试机）：内退出后 1 秒内 0 进程 0 监听、无残留标记；托盘菜单退出同样 0 进程 0 监听；强杀后端后壳 2 秒内自愈；覆盖安装后静态资源由 4 个写入批次收敛为 1 个批次，`config.json` SHA-256、sqlite 字节数与录音库不变。
 - macOS 真机：应用内退出 1 秒内整应用退出（修复前同一操作会重启后端）。
 - 发布链：tag `v0.1.0-beta.9`（commit `3775a2c`）→ Woodpecker 流水线 #84（audit passed）→ Forgejo Release 资产 → 0ma-release 清单签名 → candidate/promote。
 

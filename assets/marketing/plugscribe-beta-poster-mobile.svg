@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f8faff"/><stop offset="1" stop-color="#edf2fa"/></linearGradient>
+    <clipPath id="app"><rect x="60" y="754" width="960" height="675" rx="20"/></clipPath>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="26" stdDeviation="34" flood-color="#1b335f" flood-opacity=".13"/></filter>
+  </defs>
+  <rect width="1080" height="1920" fill="url(#paper)"/>
+  <rect x="66" y="92" width="58" height="58" rx="15" fill="#3562db"/>
+  <path d="M83 113v9m9-9v9m-14 0h19v2a9.5 9.5 0 0 1-19 0zm9 11v9q0 3 4 3h3m0-5q5-5 10 0m-10 8q5-5 10 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="146" y="137" fill="#1d2a3f" font-family="-apple-system,BlinkMacSystemFont,Arial,sans-serif" font-size="40" font-weight="650">PlugScribe</text>
+  <text x="66" y="320" fill="#142139" font-family="PingFang SC,Heiti SC,Noto Sans CJK SC,sans-serif" font-size="83" font-weight="650">把 USB 录音笔，</text>
+  <text x="66" y="432" fill="#142139" font-family="PingFang SC,Heiti SC,Noto Sans CJK SC,sans-serif" font-size="83" font-weight="650">变成 <tspan fill="#3562db">AI 录音卡。</tspan></text>
+  <rect x="66" y="511" width="208" height="54" rx="27" fill="#e7edfc"/>
+  <text x="170" y="547" fill="#3562db" text-anchor="middle" font-family="PingFang SC,Heiti SC,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="600">macOS 内测中</text>
+  <rect x="60" y="754" width="960" height="675" rx="20" fill="#fff" filter="url(#shadow)"/>
+  <g clip-path="url(#app)">
+    <image x="-22.5" y="249.625" width="1125" height="1406.25" xlink:href="plugscribe-beta-poster.png"/>
+  </g>
+  <text x="66" y="1551" fill="#2e405b" font-family="PingFang SC,Heiti SC,Noto Sans CJK SC,sans-serif" font-size="31" font-weight="600">扫码参与免费内测</text>
+  <text x="66" y="1602" fill="#718096" font-family="-apple-system,BlinkMacSystemFont,Arial,sans-serif" font-size="28">0ma.ai/plugscribe</text>
+  <rect x="768" y="1495" width="252" height="252" rx="18" fill="#fff"/>
+  <image x="786" y="1513" width="216" height="216" xlink:href="plugscribe-qr.png"/>
+  <line x1="66" y1="1812" x2="1018" y2="1812" stroke="#d8e0ec" stroke-width="2"/>
+  <text x="66" y="1858" fill="#8b99ad" font-family="PingFang SC,Heiti SC,Noto Sans CJK SC,sans-serif" font-size="23">录音笔兼容范围与安装说明见产品页</text>
+</svg>

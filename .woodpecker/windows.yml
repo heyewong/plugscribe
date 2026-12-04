@@ -11,8 +11,10 @@ clone:
     # clone works for every event, not only the events the server injects auth
     # into.
     environment:
-      CI_NETRC_MACHINE: 192.168.0.111
-      CI_NETRC_USERNAME: huanghe
+      CI_NETRC_MACHINE:
+        from_secret: plugscribe_forgejo_host
+      CI_NETRC_USERNAME:
+        from_secret: plugscribe_forgejo_user
       CI_NETRC_PASSWORD:
         from_secret: plugscribe_clone_token
     settings:
@@ -28,8 +30,10 @@ steps:
     environment:
       UV_LINK_MODE: copy
       UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
-      PLUGSCRIBE_BUILD_DEPS: C:\Users\huanghe\plugscribe-build-deps
-      PLUGSCRIBE_CI_ARTIFACTS: C:\Users\huanghe\plugscribe-ci-artifacts
+      PLUGSCRIBE_BUILD_DEPS:
+        from_secret: plugscribe_windows_build_deps
+      PLUGSCRIBE_CI_ARTIFACTS:
+        from_secret: plugscribe_windows_ci_artifacts
   # The release token is a protected secret allowed only for tag and manual
   # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
   # full test and package path instead of being rejected on the way in.
@@ -41,6 +45,11 @@ steps:
     commands:
       - '& powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/publish_forgejo_release.ps1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
     environment:
-      PLUGSCRIBE_CI_ARTIFACTS: C:\Users\huanghe\plugscribe-ci-artifacts
+      PLUGSCRIBE_CI_ARTIFACTS:
+        from_secret: plugscribe_windows_ci_artifacts
+      FORGEJO_API_ROOT:
+        from_secret: plugscribe_forgejo_api_root
+      FORGEJO_REPOSITORY:
+        from_secret: plugscribe_forgejo_repository
       FORGEJO_RELEASE_TOKEN:
         from_secret: forgejo_release_token

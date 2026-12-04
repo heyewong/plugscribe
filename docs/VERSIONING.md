@@ -1,0 +1,57 @@
+# 版本规范
+
+PlugScribe 使用 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
+
+## 版本格式
+
+```text
+vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
+```
+
+- Git tag 带 `v` 前缀，例如 `v0.1.0-beta.11`。
+- 安装包、更新清单和界面显示的版本不带 `v`，例如 `0.1.0-beta.11`。
+- 预发布标识使用点分隔，例如 `beta.1`、`beta.11`、`rc.1`。
+- 构建元数据（`+` 之后）可以出现在 tag 与解析器中，但不参与优先级比较，也不用于判断“是否有新版本”。
+
+## 0.x 阶段
+
+当前仍处于 `0.x` 公测阶段：
+
+- `MINOR` 升级可能包含不兼容的配置或数据变更，发布说明必须写明迁移方式。
+- `PATCH` 只用于向后兼容的修复。
+- beta 之间按 `beta.1 < beta.2 < beta.11` 的数字顺序比较，不按字符串排序。
+- 只有准备冻结公开 API 和配置格式时才进入 `1.0.0`。
+
+## 唯一版本来源
+
+发布版本的唯一来源是 Git tag。构建脚本不写死版本号：
+
+1. 显式传入 `--version` 或 `PLUGSCRIBE_VERSION`。
+2. tag 流水线使用 `CI_COMMIT_TAG`。
+3. 普通构建读取仓库中优先级最高的 SemVer tag。
+
+没有可用 tag 时构建失败，不会用 `pyproject.toml` 里的开发基线冒充发布版本。
+
+`pyproject.toml` 和 `plugscribe.__version__` 表示开发基线，不决定安装包版本。安装包实际版本来自 tag，并写入安装元数据、更新清单和界面。
+
+## 一致性要求
+
+同一个版本必须在三处一致：
+
+- Git tag：`v0.1.0-beta.11`
+- Release / 更新清单：`0.1.0-beta.11`
+- 安装包文件名与内部版本：`PlugScribe-0.1.0-beta.11-...`
+
+发布前检查：
+
+```bash
+python3 packaging/release_version.py --version 0.1.0-beta.11
+python3 -m unittest tests.test_versioning tests.test_packaging_release_version tests.test_update_check -v
+```
+
+## 兼容性说明
+
+- 更新检查按 SemVer 优先级比较，忽略 build metadata。
+- macOS 的 `CFBundleShortVersionString` 使用 `MAJOR.MINOR.PATCH`；预发布版本把最后一个数字标识写入 `CFBundleVersion`。
+- Windows 安装器直接使用完整 SemVer 字符串作为显示版本。
+- 不要移动或复用已发布的 tag；需要修复时发布新的 `PATCH` 或新的预发布序号。

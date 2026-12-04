@@ -12,8 +12,10 @@ clone:
     # clone works for every event, not only the events the server injects auth
     # into.
     environment:
-      CI_NETRC_MACHINE: 192.168.0.111
-      CI_NETRC_USERNAME: huanghe
+      CI_NETRC_MACHINE:
+        from_secret: plugscribe_forgejo_host
+      CI_NETRC_USERNAME:
+        from_secret: plugscribe_forgejo_user
       CI_NETRC_PASSWORD:
         from_secret: plugscribe_clone_token
     settings:
@@ -31,11 +33,16 @@ steps:
       HTTP_PROXY: http://127.0.0.1:7897
       HTTPS_PROXY: http://127.0.0.1:7897
       NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16
-      PLUGSCRIBE_MACOS_BUILD_DEPS: /Users/huanghe/plugscribe-build-deps/macos-runtime
-      PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64: /Users/huanghe/plugscribe-build-deps/macos-runtime-x86_64
-      PLUGSCRIBE_DIARIZATION_ARCHIVE: /Users/huanghe/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2
-      PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
-      PLUGSCRIBE_NODE_BIN_DIR: /Users/huanghe/.local/bin
+      PLUGSCRIBE_MACOS_BUILD_DEPS:
+        from_secret: plugscribe_macos_build_deps
+      PLUGSCRIBE_MACOS_BUILD_DEPS_X86_64:
+        from_secret: plugscribe_macos_build_deps_x86_64
+      PLUGSCRIBE_DIARIZATION_ARCHIVE:
+        from_secret: plugscribe_diarization_archive
+      PLUGSCRIBE_CI_ARTIFACTS:
+        from_secret: plugscribe_macos_ci_artifacts
+      PLUGSCRIBE_NODE_BIN_DIR:
+        from_secret: plugscribe_node_bin_dir
   # The release token is a protected secret allowed only for tag and manual
   # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
   # full test and package path instead of being rejected before they start.
@@ -51,6 +58,11 @@ steps:
         # variables and paths stay inside the publisher script.
         bash packaging/macos/publish_forgejo_release.sh
     environment:
-      PLUGSCRIBE_CI_ARTIFACTS: /Users/huanghe/plugscribe-ci-artifacts
+      PLUGSCRIBE_CI_ARTIFACTS:
+        from_secret: plugscribe_macos_ci_artifacts
+      FORGEJO_API_ROOT:
+        from_secret: plugscribe_forgejo_api_root
+      FORGEJO_REPOSITORY:
+        from_secret: plugscribe_forgejo_repository
       FORGEJO_RELEASE_TOKEN:
         from_secret: forgejo_release_token

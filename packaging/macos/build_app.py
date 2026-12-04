@@ -14,7 +14,6 @@ import json
 import os
 import plistlib
 import py_compile
-import re
 import shutil
 import struct
 import subprocess
@@ -22,8 +21,12 @@ import sys
 import sysconfig
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from plugscribe import versioning  # noqa: E402
+
 DEFAULT_OUTPUT = ROOT / "build" / "macos"
 APP_NAME = "PlugScribe.app"
 FRAMEWORK_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -292,13 +295,13 @@ def validate_macho_architecture(app: Path, architecture: str) -> None:
 
 
 def macos_bundle_versions(version: str) -> tuple[str, str]:
-    """Map PEP 440-ish release labels to macOS numeric plist versions."""
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.(\d+))?", version)
-    if not match:
-        raise SystemExit(f"版本必须形如 0.1.0 或 0.1.0-beta.1：{version}")
-    short = ".".join(match.group(index) for index in (1, 2, 3))
-    channel, build = match.group(4), match.group(5)
-    bundle = f"{short}.{build}" if channel and build else short
+    """Map a SemVer release to macOS plist versions."""
+    parsed = versioning.parse(version)
+    if parsed is None:
+        raise SystemExit(f"版本必须是合法的 SemVer：{version}")
+    short = parsed.core
+    numbers = [identifier for identifier in parsed.prerelease if identifier.isdigit()]
+    bundle = f"{short}.{numbers[-1] if numbers else 0}" if parsed.prerelease else short
     return short, bundle
 
 
@@ -377,7 +380,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     # Fail the build if source-only or user-secret material accidentally
     # entered the bundle.  Generic source mentions of config/key APIs are not
     # sensitive; these checks target concrete developer/user artifacts.
-    forbidden = ("deepseek-api-key", "/Users/huanghe")
+    forbidden = ("deepseek-api-key", "/Users/")
     source_files = (resources / "app").rglob("*")
     for file in source_files:
         if not file.is_file() or file.is_symlink():

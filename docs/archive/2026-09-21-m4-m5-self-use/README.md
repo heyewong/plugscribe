@@ -4,7 +4,6 @@
 
 - [`M4_PRD.md`](./M4_PRD.md)：录音库产品目标与验收标准。
 - [`M4_UI_SPEC.md`](./M4_UI_SPEC.md)：React/shadcn 界面设计规格。
-- [`LUNA_HANDOFF.md`](./LUNA_HANDOFF.md)：M4 非 UI 开发交接边界。
 - [`M4_IMPLEMENTATION.md`](./M4_IMPLEMENTATION.md)：实现和 PX470 实机验收。
 - [`M5_MACOS_RELEASE.md`](./M5_MACOS_RELEASE.md)：未签名 arm64 安装包研发过程、存储布局与未完成的对外发行门槛。
 

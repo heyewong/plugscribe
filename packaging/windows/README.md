@@ -10,9 +10,9 @@ download these files. Run `./packaging/windows/build.ps1`; it runs the frontend
 `npm ci`/build, creates the backend one-dir bundle, publishes the self-contained
 win-x64 shell, builds the installer, and performs the offline audit.
 
-## gen8 acceptance
+## Windows 真机验收
 
-On a clean Windows 10 LTSC x64 gen8 machine with no Python, Node, or FFmpeg,
+On a clean Windows 10 LTSC x64 test machine with no Python, Node, or FFmpeg,
 install the unsigned beta installer. Verify the offline WebView2 Runtime path, the
 native window and tray lifecycle, MiniMax/STT Hub credential persistence, USB
 recording import/deduplication, short and long remote transcription, playback

@@ -12,7 +12,7 @@
 ## 验收
 
 - tag 流水线 #106（commit `58d9fb4`）：Windows 构建与发布成功；macOS 构建成功，发布步骤因 Woodpecker 在编译期替换工作流内的 shell 变量失败，已用发布脚本从 `106-58d9fb4…` 补传两份 DMG。工作流已改为把路径计算放进发布脚本（`446618d`）。
-- gen8 Windows 10 LTSC：静默覆盖安装 beta.11 成功；用户桌面快捷方式创建、公共桌面无快捷方式；版本 `0.1.0-beta.11`；既有录音库 2 项保留。
+- Windows 10 LTSC 测试机：静默覆盖安装 beta.11 成功；用户桌面快捷方式创建、公共桌面无快捷方式；版本 `0.1.0-beta.11`；既有录音库 2 项保留。
 - 清单与安装包下载后逐字节计算 SHA-256 一致。
 - 0ma-release candidate #72 → promote #73；生产部署 `0edc7b6e-ae9e-4697-98da-53bca4625228`，canonical smoke 通过；公网 `latest.json` 验签 `verified`。
 - `0ma.ai` 下载页 commit `1c58224`，生产部署 `2317afb0.0ma-ai.pages.dev`。

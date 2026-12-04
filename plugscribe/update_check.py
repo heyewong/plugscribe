@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import platform
-import re
 import sys
 import threading
 import time
@@ -21,36 +20,21 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from urllib.request import Request, urlopen
 
+from . import versioning
 from .update_signing import verify_manifest
 
 
 MANIFEST_URL = "https://release.0ma.ai/plugscribe/beta/latest.json"
 DEFAULT_TTL_SECONDS = 6 * 60 * 60
 DEFAULT_TIMEOUT_SECONDS = 5.0
-VERSION_RE = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(?:-(?P<stage>[A-Za-z]+)\.(?P<number>\d+))?$")
 
 
-def parse_version(value: str) -> tuple[int, int, int, int, int] | None:
-    match = VERSION_RE.fullmatch(str(value).strip())
-    if not match:
-        return None
-    stage = match.group("stage")
-    return (
-        int(match.group("major")),
-        int(match.group("minor")),
-        int(match.group("patch")),
-        0 if stage else 1,
-        int(match.group("number")) if stage else 0,
-    )
+def parse_version(value: str) -> versioning.Version | None:
+    return versioning.parse(value)
 
 
 def compare_versions(left: str, right: str) -> int | None:
-    parsed_left, parsed_right = parse_version(left), parse_version(right)
-    if parsed_left is None or parsed_right is None:
-        return None
-    if parsed_left == parsed_right:
-        return 0
-    return 1 if parsed_left > parsed_right else -1
+    return versioning.compare(left, right)
 
 
 def platform_key() -> str | None:

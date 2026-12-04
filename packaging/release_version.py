@@ -17,12 +17,18 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 import sys
+from functools import cmp_to_key
+from pathlib import Path
 from typing import Callable
 
-RELEASE_RE = re.compile(r"\d+\.\d+\.\d+(?:-[A-Za-z]+\.[0-9]+)?")
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from plugscribe import versioning  # noqa: E402
+
 TAG_GLOB = "v[0-9]*"
 
 
@@ -32,25 +38,27 @@ class VersionError(RuntimeError):
 
 def normalize(value: str) -> str:
     """Return ``value`` without a leading ``v``, or raise when it is unusable."""
-    candidate = str(value).strip()
-    if candidate.startswith("v"):
-        candidate = candidate[1:]
-    if not RELEASE_RE.fullmatch(candidate):
+    candidate = versioning.normalize(str(value))
+    if candidate is None:
         raise VersionError(f"unsupported release version: {value!r}")
     return candidate
 
 
 def newest_tag(run: Callable[..., subprocess.CompletedProcess] | None = None) -> str | None:
-    """The newest reachable version tag, or None when git cannot answer."""
+    """The highest SemVer tag, or None when git cannot answer."""
     result = (run or subprocess.run)(
-        ["git", "describe", "--tags", "--abbrev=0", "--match", TAG_GLOB],
+        ["git", "tag", "--list", TAG_GLOB],
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0:
         return None
-    return result.stdout.strip() or None
+    tags = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    versions = [tag for tag in tags if versioning.parse(tag) is not None]
+    if not versions:
+        return None
+    return max(versions, key=cmp_to_key(versioning.compare))
 
 
 def resolve(
@@ -73,7 +81,7 @@ def resolve(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", help="explicit release version, e.g. 0.1.0-beta.12")
+    parser.add_argument("--version", help="explicit SemVer version, e.g. 0.1.0-beta.12")
     args = parser.parse_args(argv)
     try:
         version = resolve(args.version or os.environ.get("PLUGSCRIBE_VERSION"),

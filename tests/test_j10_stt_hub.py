@@ -55,11 +55,11 @@ class SttHubIntegrationTests(unittest.TestCase):
 
     def test_default_minimax_profile_remains_https_only(self):
         with self.assertRaisesRegex(ValueError, "必须使用 HTTPS"):
-            Config.from_dict(self.config_values(minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text"))
+            Config.from_dict(self.config_values(minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text"))
 
     def test_stt_hub_profile_allows_tailscale_http_and_round_trips(self):
         values = self.config_values(
-            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
         )
         config = Config.from_dict(values)
@@ -73,7 +73,7 @@ class SttHubIntegrationTests(unittest.TestCase):
     def test_build_transcriber_passes_explicit_stt_hub_profile(self):
         config = Config.from_dict(self.config_values(
             stt_hub_api_key_file=str(self.key_file),
-            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
             stt_hub_chunk_seconds=120,
             stt_hub_overlap_seconds=2,
@@ -88,7 +88,7 @@ class SttHubIntegrationTests(unittest.TestCase):
     def test_provider_specific_chunking_settings_are_independent(self):
         config = Config.from_dict(self.config_values(
             stt_hub_api_key_file=str(self.key_file),
-            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
             minimax_chunk_seconds=240,
             minimax_overlap_seconds=8,
@@ -111,7 +111,7 @@ class SttHubIntegrationTests(unittest.TestCase):
         hub = Config.from_dict(self.config_values(
             minimax_api_key_file=str(minimax_key),
             stt_hub_api_key_file=str(self.key_file),
-            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
         ))
         self.assertEqual(build_transcriber(official).api_key_file, minimax_key.resolve())
@@ -129,7 +129,7 @@ class SttHubIntegrationTests(unittest.TestCase):
 
     def test_legacy_remote_settings_migrate_only_to_active_profile(self):
         config = Config.from_dict(self.config_values(
-            minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             minimax_endpoint_profile="stt-hub",
             minimax_chunk_seconds=111,
             minimax_overlap_seconds=3,
@@ -161,7 +161,7 @@ class SttHubIntegrationTests(unittest.TestCase):
     def test_stt_hub_reads_store_before_legacy_file(self):
         key_file = self.temp_dir.name and Path(self.temp_dir.name) / "token"
         key_file.write_text("legacy", encoding="utf-8")
-        config = Config(**{**self.config_values(minimax_endpoint_profile="stt-hub", minimax_endpoint="http://100.74.232.3:8188/v1/speech_to_text"), "stt_hub_api_key_file": key_file})
+        config = Config(**{**self.config_values(minimax_endpoint_profile="stt-hub", minimax_endpoint="http://10.0.0.10:8188/v1/speech_to_text"), "stt_hub_api_key_file": key_file})
         transcriber = build_transcriber(config, MemoryCredentialStore({"stt-hub": "stored"}))
         self.assertEqual(transcriber._api_key(), "stored")
         fallback = build_transcriber(config, MemoryCredentialStore())
@@ -172,7 +172,7 @@ class SttHubIntegrationTests(unittest.TestCase):
             self.key_file,
             "ffmpeg",
             model="asr-1.0",
-            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             endpoint_profile="stt-hub",
         )
         captured = {}
@@ -197,7 +197,7 @@ class SttHubIntegrationTests(unittest.TestCase):
             self.key_file,
             "ffmpeg",
             model="asr-1.0",
-            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             endpoint_profile="stt-hub",
         )
         with patch.object(transcriber, "_split_audio", return_value=[(self.chunk, 0)]), \
@@ -235,7 +235,7 @@ class SttHubIntegrationTests(unittest.TestCase):
         transcriber = MiniMaxTranscriber(
             self.key_file,
             "ffmpeg",
-            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             endpoint_profile="stt-hub",
         )
         response = _Response({"base_resp": {"status_code": 400, "status_msg": "unsupported_option"}})
@@ -247,7 +247,7 @@ class SttHubIntegrationTests(unittest.TestCase):
         transcriber = MiniMaxTranscriber(
             self.key_file,
             "ffmpeg",
-            endpoint="http://100.74.232.3:8188/v1/speech_to_text",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
             endpoint_profile="stt-hub",
         )
         response = _Response({"error": {"code": "unsupported_option", "message": "model rejected"}})

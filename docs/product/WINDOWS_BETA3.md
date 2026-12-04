@@ -15,7 +15,7 @@ beta.3 的目标不是把 macOS 版原样搬到 Windows，也不是验证 Window
   → 拔出设备后仍可在录音库查看、播放和重试
 ```
 
-测试机为 gen8 上的 Windows 10 LTSC x64。首轮真机只需证明这条闭环可靠，不借 CUDA 机器可用与否扩大范围。
+测试机为 Windows 10 LTSC x64。首轮真机只需证明这条闭环可靠，不借 CUDA 机器可用与否扩大范围。
 
 ## 明确不做
 
@@ -24,7 +24,7 @@ beta.3 的目标不是把 macOS 版原样搬到 Windows，也不是验证 Window
 - 不下载或打包 Whisper 模型、whisper.cpp、faster-whisper、PyTorch、CUDA Runtime 或显卡驱动。
 - 不在 Windows 设置、首启、诊断和错误文案中显示“本机 Whisper”入口。
 - 不因为 Windows 的范围收缩而删除 macOS 已有的本地 Whisper 能力。
-- 自动化开发测试不使用真实 API Key 和真实录音；只有经用户授权的 gen8 真机验收才接触测试环境，凭据不得进入源码、日志或安装包。
+- 自动化开发测试不使用真实 API Key 和真实录音；只有经用户授权的 Windows 真机验收才接触测试环境，凭据不得进入源码、日志或安装包。
 
 FFmpeg 与 ffprobe 仍是 Windows 安装包的必要音频工具，用于识别时长、解码和长录音切片。它们不是本地 AI 转录能力，随包时必须附第三方许可并通过可重定位检查。
 
@@ -82,7 +82,7 @@ Windows 只显示：
 - 安装包包含可运行的 FFmpeg/ffprobe 和第三方许可；离线扫描不依赖开发机路径。
 - 配置和日志审计不出现真实 Key/Token。
 
-### gen8 真机门槛
+### Windows 真机门槛
 
 1. 在 Windows 10 LTSC x64 上安装和首次启动，不预装 Python、Node.js、FFmpeg 或开发工具。
 2. 应用在自己的窗口打开；关闭窗口后托盘可重新打开；退出后进程和本地端口消失。
@@ -95,13 +95,13 @@ Windows 只显示：
 
 ## 发布决策
 
-只有自动化门槛和 gen8 真机门槛全部通过，才创建 `v0.1.0-beta.3`。首个 Windows 包仍是无代码签名的测试版时，下载页必须明确系统可能出现安全提示；不得把“可手动安装”写成“已签名”或“正式支持”。公开 Release 和网站只发布安装包，不发布源码压缩包。
+只有自动化门槛和 Windows 真机门槛全部通过，才创建 `v0.1.0-beta.3`。首个 Windows 包仍是无代码签名的测试版时，下载页必须明确系统可能出现安全提示；不得把“可手动安装”写成“已签名”或“正式支持”。公开 Release 和网站只发布安装包，不发布源码压缩包。
 
 ## beta.3 之后的持续构建
 
-本次在 gen8 上的手工构建用于建立 Windows 打包基线。完成 beta.3 真机验收后，后续 Windows 安装包统一交给 Woodpecker CI/CD：
+本次在 Windows 真机上的手工构建用于建立 Windows 打包基线。完成 beta.3 真机验收后，后续 Windows 安装包统一交给 Woodpecker CI/CD：
 
-- 使用 gen8 的 Windows runner（`win10vm`）执行测试、前端构建、PyInstaller、原生壳发布、Inno Setup 打包和离线审计。
+- 使用 Windows CI runner 执行测试、前端构建、PyInstaller、原生壳发布、Inno Setup 打包和离线审计。
 - 普通提交只生成内部构建产物；版本标签还会把安装包、SHA-256 与审计结果上传到对应的 Forgejo Release。
 - 公开下载站（0ma-release / 0ma.ai）仍按发布决定人工更新，不随 CI 自动上线。
 - Release 与网站只发布 Windows 安装包，不生成或上传源码压缩包。
@@ -109,11 +109,11 @@ Windows 只显示：
 - CI 不保存或调用真实 MiniMax Key、STT Hub Token 和用户录音；服务测试使用 mock 或专用测试凭据。
 - 将来取得代码签名证书后，在上传发布站之前增加签名与签名校验步骤，不改变前面的构建和审计链路。
 
-## 2026-09-28 gen8 验收记录
+## 2026-09-28 Windows 验收记录
 
 已完成：
 
-- 在 `gen8-win10lstc` 上原生构建、审计并覆盖安装候选包。
+- 在 Windows 10 LTSC 测试机上原生构建、审计并覆盖安装候选包。
 - 通过 Windows App 进入真实 RDP 桌面，确认 PlugScribe 在自己的原生窗口中打开，WebView2 页面正常显示。
 - 点击窗口关闭后窗口隐藏，托盘图标、原生壳和后台服务继续存在；后台只监听 `127.0.0.1`。
 - 连续启动两次仍只有一个壳进程和一个后台进程，单实例唤起机制生效。

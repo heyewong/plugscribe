@@ -18,8 +18,8 @@ $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $env:CI_PIPELINE_NU
 $Installer = Get-ChildItem -Path (Join-Path $ArtifactDir 'PlugScribe-v*-windows-x64.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $Installer) { throw "release asset is missing in $ArtifactDir" }
 
-$ApiRoot = if ($env:FORGEJO_API_ROOT) { $env:FORGEJO_API_ROOT } else { 'http://192.168.0.111:3010/api/v1' }
-$Repository = if ($env:FORGEJO_REPOSITORY) { $env:FORGEJO_REPOSITORY } else { 'huanghe/plugscribe' }
+$ApiRoot = if ($env:FORGEJO_API_ROOT) { $env:FORGEJO_API_ROOT } else { throw 'FORGEJO_API_ROOT is required' }
+$Repository = if ($env:FORGEJO_REPOSITORY) { $env:FORGEJO_REPOSITORY } else { throw 'FORGEJO_REPOSITORY is required' }
 $Body = 'Windows x64 and macOS (Apple Silicon and Intel) beta release. Installers are unsigned; the operating system may require a manual confirmation before opening.'
 $Headers = @{ Authorization = "token $($env:FORGEJO_RELEASE_TOKEN)"; Accept = 'application/json' }
 

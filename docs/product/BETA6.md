@@ -1,6 +1,6 @@
 # PlugScribe beta.6 候选
 
-发布状态（2026-10-13）：本版同时发布 macOS Apple Silicon、macOS Intel (x86_64) 与 Windows x64 三个安装包。macOS 包通过自动化、发布审计与升级/转录导出闭环验收；Windows 包由 win10vm 流水线构建并通过离线审计。Intel 真机与 Windows 真机闭环仍未覆盖。
+发布状态（2026-10-13）：本版同时发布 macOS Apple Silicon、macOS Intel (x86_64) 与 Windows x64 三个安装包。macOS 包通过自动化、发布审计与升级/转录导出闭环验收；Windows 包由 Windows CI runner 构建并通过离线审计。Intel 真机与 Windows 真机闭环仍未覆盖。
 
 ## 已完成
 
@@ -9,10 +9,10 @@
 - 录音详情点击名字就地编辑，输入或选择已有名字后确认，作用于整份稿件；修改持久保存并同步导出，无需重新调用识别 API。隔离录音库的界面重命名与合并闭环已通过。
 - macOS 支持用户确认后的本机声纹建档和跨录音自动认人；匹配不确定时保留匿名，设置中可删除档案。真实跨录音中宝爷匹配通过，黄河按保守阈值暂未匹配。
 - 新增 Intel Mac x86_64 安装包。架构与依赖审计、隔离内置 Python 检查、真实中文 Whisper 推理和说话人分离通过 Rosetta 执行。
-- Apple Silicon 和 Intel DMG 的完整性、运行时、配置与用户资产混包审计均通过；Windows x64 安装器由 win10vm 流水线构建并通过离线审计。
+- Apple Silicon 和 Intel DMG 的完整性、运行时、配置与用户资产混包审计均通过；Windows x64 安装器由 Windows CI runner 构建并通过离线审计。
 - 全量自动化测试 174 项通过，无跳过项；前端 lint 与生产构建通过。
 - 含本次修复的候选包已重建，DMG 校验与发布审计通过；覆盖安装后录音库、设置与声纹档案保持不变，安装版内置运行时完成一条录音的本机 Whisper 转录、说话人分离与 Markdown/TXT/SRT 导出。
-- 版本标签流水线现在一次构建并发布 macOS arm64、macOS x86_64 与 Windows x64 三个安装包；Intel 运行时取自固定校验缓存，Windows 安装包由 `win10vm` 构建后自动上传到对应 Release。
+- 版本标签流水线现在一次构建并发布 macOS arm64、macOS x86_64 与 Windows x64 三个安装包；Intel 运行时取自固定校验缓存，Windows 安装包由 Windows CI runner 构建后自动上传到对应 Release。
 - 双人录音指定人数 2 时，原漂移区的五个长发言锚点通过，两个短插话保留待确认，文字和时间戳不改写。
 - 约 11 秒的参考字幕冲突经用户回听确认是参考误标，声纹分组与确认一致。
 
