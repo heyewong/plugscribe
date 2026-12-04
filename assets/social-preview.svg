@@ -51,7 +51,7 @@
 
   <text x="64" y="272" class="sans ink" font-size="64" font-weight="900">把传统录音笔</text>
   <text x="64" y="352" class="sans ink" font-size="64" font-weight="900">变成<tspan class="accent" dx="2">AI录音卡</tspan>。</text>
-  <text x="66" y="398" class="sans muted" font-size="23">插上普通录音笔，转录与整理好的笔记自己出来。</text>
+  <text x="66" y="398" class="sans muted" font-size="23">本地优先 · 设备只读 · 长录音说话人分段</text>
   <text x="1216" y="390" class="sans faint" font-size="18" text-anchor="end">github.com/heyewong/plugscribe</text>
 
   <rect x="64" y="420" width="1152" height="186" rx="26" fill="#fff9f2" stroke="#e8ded0" stroke-width="2"/>
