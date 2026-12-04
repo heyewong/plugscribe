@@ -83,7 +83,7 @@ def render_readme(version: str, *, local_runtime: bool = False, architecture: st
 - 日志：~/Library/Logs/PlugScribe/
 - 缓存：~/Library/Caches/PlugScribe/
 
-本包为本地验证候选包，不包含自动更新、签名或公证。说话人质量验收尚未全部通过，不作为公开发行。
+本包为公开测试版，不包含代码签名或公证；首次打开如被系统拦截，请右键应用并选择“打开”。
 """
 
 
@@ -93,7 +93,7 @@ def render_third_party_notices() -> str:
         "PlugScribe third-party notices",
         "================================",
         "",
-        "PlugScribe application code: MIT (see pyproject.toml in the source tree).",
+        "PlugScribe application code: Apache License 2.0 (see LICENSE and pyproject.toml in the source tree).",
         "CPython runtime: Python Software Foundation License 2.0.",
         "Bundled native runtime libraries:",
         "- OpenSSL 3: Apache License 2.0",

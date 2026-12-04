@@ -107,11 +107,20 @@ def absolute_external_links(app: Path) -> list[dict[str, str]]:
 
 def _python_smoke(app: Path, *, architecture: str = "arm64") -> dict[str, Any]:
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    python = app / f"Contents/Frameworks/Python.framework/Versions/{info.get('PlugScribePythonVersion', '3.14')}/bin/python3"
+    version = str(info.get("PlugScribePythonVersion", "3.14"))
+    bin_dir = app / "Contents/Frameworks/Python.framework/Versions" / version / "bin"
+    python = bin_dir / "python3"
+    if not python.is_file():
+        python = bin_dir / f"python{version}"
     prefix = ["arch", f"-{architecture}"]
     source = app / "Contents/Resources/app"
-    if not python.is_file() or not source.is_dir():
-        return {"ok": False, "error": "bundle Python 或 PlugScribe 源码目录缺失"}
+    missing = []
+    if not python.is_file():
+        missing.append(f"Python {version} 解释器")
+    if not source.is_dir():
+        missing.append("PlugScribe 应用源码目录")
+    if missing:
+        return {"ok": False, "error": "应用包缺少：" + "、".join(missing)}
     environment = os.environ.copy()
     environment.update({
         "PYTHONPATH": str(source),

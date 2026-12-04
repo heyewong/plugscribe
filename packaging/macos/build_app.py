@@ -177,6 +177,14 @@ def bundle_framework(contents: Path, framework_source: Path) -> Path:
     python_binary = framework_target / "Versions" / FRAMEWORK_VERSION / "bin" / f"python{FRAMEWORK_VERSION}"
     if not python_binary.is_file():
         raise SystemExit(f"Python.framework 中缺少匹配版本解释器：{python_binary}")
+    # Recent Homebrew framework builds ship only the versioned interpreter.
+    # The native launcher and release audit invoke ``bin/python3``, so keep
+    # that stable entry point inside the bundled runtime.
+    python3_link = python_binary.with_name("python3")
+    if python3_link.is_symlink() and not python3_link.exists():
+        python3_link.unlink()
+    if not python3_link.exists():
+        python3_link.symlink_to(python_binary.name)
     # Homebrew's interpreter records the developer's absolute framework path.
     # Repoint only the copied executable; the framework itself remains
     # self-contained beside the app.
