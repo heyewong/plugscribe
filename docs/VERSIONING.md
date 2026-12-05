@@ -68,6 +68,13 @@ python3 packaging/release_version.py --version 0.1.0-beta.11
 python3 -m unittest tests.test_versioning tests.test_packaging_release_version tests.test_update_check -v
 ```
 
+产物发布检查：
+
+- Forgejo 与 GitHub 两个 Release 都有 `v<version>`，且资产集合一致：三份安装包加
+  `SHA256SUMS.txt`，文件名、大小、SHA-256 与更新清单一致。
+- GitHub 端是 Forgejo 产物的同字节镜像，不重新构建；预发布标为 prerelease。
+- 任一远端缺失或字节不一致时，不得进入控制面 promote，也不得宣称版本已发布。
+
 ## 兼容性说明
 
 - 更新检查按 SemVer 优先级比较，忽略 build metadata。

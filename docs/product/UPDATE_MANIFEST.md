@@ -77,6 +77,20 @@ python packaging/update/update_manifest.py validate release.json --channel stabl
 - **clone 步骤**自带只读仓库令牌 secret `plugscribe_clone_token`：clone 在隔离的 HOME 下执行，读不到 agent 的 `~/.netrc`，不显式提供凭据时私有仓库的 push 流水线会在 fetch 阶段失败。
 - 发布版本一律来自 tag（`CI_COMMIT_TAG`）；打包脚本里的默认版本只用于本地或推送构建打标签，改动时跟着最新发布版本更新。
 
+## 产物镜像（双远端）
+
+每个公开版本必须把同一份构建产物同时发布到两个 Release，缺一即视为发布未完成：
+
+- **Forgejo** `huanghe/plugscribe` 的 `v<release>`：构建记录，也是 0ma-release 拉取安装包的来源。
+- **GitHub** `heyewong/plugscribe` 的 `v<release>`：开源平台镜像；预发布标为 prerelease，正式版标为 latest。
+
+两个 Release 的资产集合必须一致：三份安装包（macOS arm64 / macOS Intel / Windows x64）加
+`SHA256SUMS.txt`。文件名、大小与 SHA-256 必须和更新清单一致；GitHub 端只做同字节镜像，
+不重新构建。上传后逐项核对两份资产清单，任一远端缺失或大小不符都不得进入控制面 promote。
+
+GitHub Release 仅用于人工下载与归档，不参与客户端更新；应用内更新仍只读
+`release.0ma.ai/plugscribe/<channel>/latest.json`。
+
 ## 交给控制面
 
 `0ma-release` 的发布器从它自己的 `public/plugscribe/stable/` 与
@@ -88,7 +102,8 @@ python packaging/update/update_manifest.py validate release.json --channel stabl
 4. 把安装包上传到 R2 键 `dl/plugscribe/<channel>/v<release>/<sha256>/<filename>`，写对应通道的
    `plugscribe/<channel>/<release>/release.json` 与 `plugscribe/<channel>/latest.json`，再部署 Pages。
 
-所以落地一个版本的步骤是：把本次 `release.json` 放进 `0ma-release` 的
+所以落地一个版本的步骤是：先按「产物镜像（双远端）」把 Forgejo 与 GitHub 两个 Release
+补齐并核对一致；然后把本次 `release.json` 放进 `0ma-release` 的
 `public/plugscribe/<channel>/v<release>/release.json`，把同内容（可额外带公告）
 更新到对应通道的 `latest.json`，再走控制面的发布（preview → production）。
 **这一步不改本仓库的 CI**：Forgejo Release 仍是构建记录，公开页面只提供控制面

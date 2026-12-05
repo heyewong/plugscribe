@@ -20,6 +20,7 @@
 
 - tag `v0.1.0-beta.12`（commit `4d0638d`）已推送 GitHub 与 Forgejo；Woodpecker
   tag 流水线 #123 的 macOS 与 Windows 构建、Forgejo Release 发布均成功，三份资产齐全。
+- GitHub Release `v0.1.0-beta.12` 已按同字节镜像三份安装包与 `SHA256SUMS.txt`。
 - 本地 301 项 Python 测试、前端 lint 与 build 通过。
 - 0ma-release candidate #82（preview deployment `ab271c70-581e-422f-acc3-a9bbf1d765c7`）
   与 promote #83 成功；生产部署 `f08be428-50a5-4a45-b112-87f2ac43fc95`，reviewed

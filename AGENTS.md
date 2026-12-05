@@ -23,4 +23,5 @@
 ## PlugScribe beta 发布
 
 - `docs/product/WINDOWS_BETA3.md` 所列自动化与真机门槛是 beta.3 发布判断的权威来源。未全部通过时，不创建标签、不创建公开 Release、不更新下载站；继续完成可由执行者完成的验证。
+- 每个公开版本的安装包必须同时上传 Forgejo Release 与 GitHub Release：同字节、同一资产集合（三份安装包加 `SHA256SUMS.txt`），并逐项核对大小与 SHA-256。只完成一端不算发布。规范见 `docs/product/UPDATE_MANIFEST.md`「产物镜像（双远端）」。
 - 对录音设备保持只读。任何可能删除、移动或改名设备原件的操作均不属于常规验收。
