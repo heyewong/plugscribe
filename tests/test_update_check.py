@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
 
 from plugscribe.app import AppService, release_version
 from plugscribe.config import Config
@@ -76,13 +77,17 @@ def channel_manifest(channel: str, release: str) -> bytes:
     }).encode()
 
 
-def routed_opener(payloads: dict[str, bytes], *, failing: set[str] | None = None):
+def routed_opener(payloads: dict[str, bytes], *, failing: set[str] | None = None,
+                  missing: set[str] | None = None):
     failing = failing or set()
+    missing = missing or set()
 
     def _open(request, timeout=None):  # noqa: ARG001
         url = request.full_url
         for channel, payload in payloads.items():
             if f"/{channel}/latest.json" in url:
+                if channel in missing:
+                    raise HTTPError(url, 404, "Not Found", None, None)
                 if channel in failing:
                     raise OSError("offline")
                 return FakeResponse(payload)
@@ -103,11 +108,12 @@ class ChannelTests(unittest.TestCase):
 
 
 class MultiFeedTests(unittest.TestCase):
-    def checker(self, current: str, payloads: dict[str, bytes], *, failing=None, channel="beta"):
+    def checker(self, current: str, payloads: dict[str, bytes], *, failing=None, missing=None,
+                channel="beta"):
         return UpdateChecker(
             lambda: current,
             channel_provider=lambda: channel,
-            opener=routed_opener(payloads, failing=failing),
+            opener=routed_opener(payloads, failing=failing, missing=missing),
             platform_key=lambda: "darwin-arm64",
         )
 
@@ -157,6 +163,21 @@ class MultiFeedTests(unittest.TestCase):
             "beta": channel_manifest("beta", "1.1.0-beta.5"),
         }, failing={"stable", "beta"}).status(force=True)
         self.assertEqual(status["state"], "unavailable")
+
+    def test_missing_stable_manifest_reports_up_to_date(self):
+        status = self.checker("0.1.0-beta.11", {
+            "stable": channel_manifest("stable", "0.1.0"),
+        }, missing={"stable"}, channel="stable").status(force=True)
+        self.assertEqual(status["state"], "up_to_date")
+        self.assertIn("稳定版尚未发布", status["message"])
+
+    def test_missing_feed_does_not_hide_an_available_update(self):
+        status = self.checker("1.1.0-beta.1", {
+            "stable": channel_manifest("stable", "1.1.0"),
+            "beta": channel_manifest("beta", "1.1.0-beta.5"),
+        }, missing={"stable"}).status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["feed"], "beta")
 
 
 class VersionTests(unittest.TestCase):

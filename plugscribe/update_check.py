@@ -16,6 +16,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from . import channels, versioning
@@ -150,9 +151,15 @@ class UpdateChecker:
 
         candidates: list[dict[str, Any]] = []
         invalid_signature = False
-        for feed, url in self._feeds(channel):
+        feeds = self._feeds(channel)
+        missing_feeds = 0
+        for feed, url in feeds:
             try:
                 manifest = fetch_manifest(url, timeout=self.timeout, opener=self.opener)
+            except HTTPError as error:
+                if error.code == 404:
+                    missing_feeds += 1
+                continue
             except Exception:  # noqa: BLE001 - any network/parse failure is non-fatal
                 continue
             if manifest.get("schema") != 1 or manifest.get("product") != "plugscribe":
@@ -190,6 +197,13 @@ class UpdateChecker:
             if invalid_signature:
                 result["signature"] = "invalid"
                 result["message"] = "更新信息签名校验失败"
+            elif missing_feeds == len(feeds):
+                result = {
+                    **base,
+                    "state": "up_to_date",
+                    "message": "当前已是最新版本（稳定版尚未发布）" if channel == "stable"
+                    else "当前已是最新版本（所选通道暂无已发布版本）",
+                }
             return result
 
         # Feeds are already ordered from most to least stable. A later
