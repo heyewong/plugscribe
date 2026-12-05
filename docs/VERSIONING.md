@@ -59,7 +59,9 @@ stable，不会被更高的 beta 再次拉回。新增通道只需增加 tag 与
 
 - Git tag：`v0.1.0-beta.11`
 - Release / 更新清单：`0.1.0-beta.11`
-- 安装包文件名与内部版本：`PlugScribe-0.1.0-beta.11-...`
+- 安装包文件名统一为 `PlugScribe-<version>-<platform>.<ext>`，版本前不带 `v`，例如：
+  `PlugScribe-0.1.0-beta.11-macos-arm64.dmg`、
+  `PlugScribe-0.1.0-beta.11-windows-x64.exe`
 
 发布前检查：
 

@@ -11,7 +11,7 @@ DefaultGroupName={#AppName}
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=lowest
-OutputBaseFilename=PlugScribe-v{#AppVersion}-windows-x64
+OutputBaseFilename=PlugScribe-{#AppVersion}-windows-x64
 OutputDir=..\..\build\windows-beta3\installer
 Uninstallable=yes
 [Files]

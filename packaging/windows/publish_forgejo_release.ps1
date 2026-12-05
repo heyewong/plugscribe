@@ -12,12 +12,13 @@ if ($Tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z]+\.\d+)?$') {
 }
 
 $Commit = $env:CI_COMMIT_SHA.ToLowerInvariant()
+$Version = $Tag.Substring(1)
 $IsPrerelease = $Tag.Substring(1) -match '-'
 $Channel = if ($IsPrerelease) { ($Tag.Substring(1) -split '-', 2)[1].Split('.')[0] } else { 'stable' }
 $ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $env:USERPROFILE 'plugscribe-ci-artifacts' }
 $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $env:CI_PIPELINE_NUMBER, $Commit)
 
-$Installer = Get-ChildItem -Path (Join-Path $ArtifactDir 'PlugScribe-v*-windows-x64.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
+$Installer = Get-Item (Join-Path $ArtifactDir "PlugScribe-$Version-windows-x64.exe") -ErrorAction SilentlyContinue
 if (-not $Installer) { throw "release asset is missing in $ArtifactDir" }
 
 $ApiRoot = if ($env:FORGEJO_API_ROOT) { $env:FORGEJO_API_ROOT } else { throw 'FORGEJO_API_ROOT is required' }

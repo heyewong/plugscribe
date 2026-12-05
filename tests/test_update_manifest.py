@@ -30,7 +30,7 @@ class BuildTests(unittest.TestCase):
             root = Path(directory)
             arm = write_installer(root, "PlugScribe-unsigned-arm64.dmg", b"arm")
             x86 = write_installer(root, "PlugScribe-unsigned-x86_64.dmg", b"intel")
-            win = write_installer(root, f"PlugScribe-v{RELEASE}-windows-x64.exe", b"win")
+            win = write_installer(root, f"PlugScribe-{RELEASE}-windows-x64.exe", b"win")
             manifest = UPDATE.build_manifest(
                 release=RELEASE,
                 desktop={"darwin-arm64": arm, "darwin-x86_64": x86, "windows-x64": win},
@@ -123,8 +123,8 @@ class ValidateTests(unittest.TestCase):
         digest = "b" * 64
         base = self.valid()
         base["desktop"]["windows-x64"] = {
-            "filename": f"PlugScribe-v{RELEASE}-windows-x64.exe",
-            "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-v{RELEASE}-windows-x64.exe",
+            "filename": f"PlugScribe-{RELEASE}-windows-x64.exe",
+            "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-{RELEASE}-windows-x64.exe",
             "size": 5,
             "sha256": digest,
         }
@@ -201,7 +201,7 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             arm = write_installer(root, "PlugScribe-unsigned-arm64.dmg")
-            win = write_installer(root, f"PlugScribe-v{RELEASE}-windows-x64.exe")
+            win = write_installer(root, f"PlugScribe-{RELEASE}-windows-x64.exe")
             output = root / "release.json"
             self.assertEqual(UPDATE.main([
                 "render", "--release", RELEASE,

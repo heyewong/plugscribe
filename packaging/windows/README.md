@@ -8,7 +8,8 @@ installer at `third_party/webview2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe`
 The script does not
 download these files. Run `./packaging/windows/build.ps1`; it runs the frontend
 `npm ci`/build, creates the backend one-dir bundle, publishes the self-contained
-win-x64 shell, builds the installer, and performs the offline audit.
+win-x64 shell, builds `PlugScribe-<version>-windows-x64.exe`, and performs the
+offline audit.
 
 ## Windows 真机验收
 

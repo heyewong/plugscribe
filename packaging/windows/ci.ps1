@@ -22,7 +22,7 @@ if ($Commit -notmatch '^[0-9a-fA-F]{40}$') { throw 'CI_COMMIT_SHA must be 40 hex
 if ($Pipeline -notmatch '^[0-9]+$') { throw 'CI_PIPELINE_NUMBER must be numeric' }
 
 $InstallerDir = (Resolve-Path 'build/windows-beta3/installer').Path
-$Installer = Join-Path $InstallerDir "PlugScribe-v$Version-windows-x64.exe"
+$Installer = Join-Path $InstallerDir "PlugScribe-$Version-windows-x64.exe"
 if (-not (Test-Path $Installer)) { throw "candidate installer is missing: $Installer" }
 $Installer = Get-Item $Installer
 $Hash = (Get-FileHash $Installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -97,6 +97,17 @@ class ResolveVersionTests(unittest.TestCase):
 
 
 class PackagingLaneTests(unittest.TestCase):
+    def test_windows_installer_uses_the_canonical_artifact_name(self):
+        expectations = {
+            "packaging/windows/build.ps1": '"PlugScribe-$Version-windows-x64.exe"',
+            "packaging/windows/ci.ps1": '"PlugScribe-$Version-windows-x64.exe"',
+            "packaging/windows/installer.iss": "OutputBaseFilename=PlugScribe-{#AppVersion}-windows-x64",
+            "packaging/windows/publish_forgejo_release.ps1": '"PlugScribe-$Version-windows-x64.exe"',
+        }
+        for relative, expected in expectations.items():
+            with self.subTest(lane=relative):
+                self.assertIn(expected, (ROOT / relative).read_text(encoding="utf-8"))
+
     def test_no_lane_carries_its_own_release_version(self):
         for relative in LANES:
             with self.subTest(lane=relative):

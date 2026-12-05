@@ -30,8 +30,8 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
     },
     "darwin-x86_64": { "…": "…" },
     "windows-x64": {
-      "filename": "PlugScribe-v1.1.0-windows-x64.exe",
-      "url": "https://release.0ma.ai/dl/plugscribe/stable/v1.1.0/<sha256>/PlugScribe-v1.1.0-windows-x64.exe",
+      "filename": "PlugScribe-1.1.0-windows-x64.exe",
+      "url": "https://release.0ma.ai/dl/plugscribe/stable/v1.1.0/<sha256>/PlugScribe-1.1.0-windows-x64.exe",
       "size": 334142805,
       "sha256": "9abae709…"
     }
@@ -46,6 +46,7 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
 - `stable` 的 `release` 形如 `1.1.0`；`beta` 形如 `1.1.0-beta.6`。
 - `published_at` 必须是 `YYYY-MM-DDTHH:MM:SSZ`（UTC，秒级，无时区偏移、无小数秒）。
 - `desktop` 的键只允许 `darwin-arm64` / `darwin-x86_64`（`.dmg`）与 `windows-x64`（`.exe`）；每项恰好是 `filename` / `url` / `size` / `sha256`。
+- 安装包文件名统一为 `PlugScribe-<release>-<platform>.<ext>`，版本前不加 `v`。
 - `url` 用内容寻址形式 `…/v<release>/<sha256>/<filename>`；不带 sha256 段的旧形式只在安装包小于 300 MB 时被接受，大于 300 MB 的必须用内容寻址形式。
 - 通道不发布源码归档。
 
@@ -61,7 +62,7 @@ python packaging/update/update_manifest.py render \
   --release 1.1.0 \
   --desktop darwin-arm64=release/PlugScribe-v1.1.0-macos-arm64/PlugScribe-1.1.0-macos-arm64.dmg \
   --desktop darwin-x86_64=release/PlugScribe-v1.1.0-macos-x86_64/PlugScribe-1.1.0-macos-intel.dmg \
-  --desktop windows-x64=build/windows-beta3/installer/PlugScribe-v1.1.0-windows-x64.exe \
+  --desktop windows-x64=build/windows-beta3/installer/PlugScribe-1.1.0-windows-x64.exe \
   --output release.json
 python packaging/update/update_manifest.py validate release.json --channel stable
 ```

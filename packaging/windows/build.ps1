@@ -64,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'package audit failed' }
 # The installer and its manifest are written as a pair, so the staging step can
 # verify the exact bytes the audit passed instead of only that a file exists.
 $InstallerDir = Join-Path $Build 'installer'
-$Installer = Join-Path $InstallerDir "PlugScribe-v$Version-windows-x64.exe"
+$Installer = Join-Path $InstallerDir "PlugScribe-$Version-windows-x64.exe"
 if (-not (Test-Path $Installer)) { throw "installer is missing: $Installer" }
 $Installer = Get-Item $Installer
 $Digest = (Get-FileHash $Installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

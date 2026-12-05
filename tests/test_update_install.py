@@ -59,7 +59,7 @@ class ValidateEntryTests(unittest.TestCase):
         self.assertEqual(set(prepared), {"filename", "url", "size", "sha256"})
 
     def test_windows_exe_entry_is_accepted(self):
-        prepared = validate_installer_entry(entry_for(b"win", filename="PlugScribe-v0.1.0-beta.6-windows-x64.exe"))
+        prepared = validate_installer_entry(entry_for(b"win", filename="PlugScribe-0.1.0-beta.6-windows-x64.exe"))
         self.assertTrue(prepared["filename"].endswith(".exe"))
 
     def test_untrusted_entries_are_rejected(self):
