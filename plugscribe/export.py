@@ -80,6 +80,10 @@ class Exporter:
         self.language = language
         self.labels = _labels(language)
 
+    def set_language(self, language: str) -> None:
+        self.language = language
+        self.labels = _labels(language)
+
     def _read_existing_hash(self, directory: Path) -> str | None:
         result_path = directory / "transcript.json"
         try:

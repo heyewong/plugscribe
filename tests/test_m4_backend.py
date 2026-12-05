@@ -260,7 +260,11 @@ class M4BackendTests(unittest.TestCase):
         self.assertTrue(result["accepted"])
         self.assertEqual(service.config.ui_language, "en")
         self.assertEqual(service.config.language, "zh")
+        self.assertEqual(service._pipeline.config.ui_language, "en")
+        self.assertEqual(service._pipeline.exporter.language, "en")
         self.assertEqual(Config.load(root / "config.json").ui_language, "en")
+        service.set_ui_language("zh-CN")
+        self.assertEqual(service._pipeline.exporter.language, "zh-CN")
         with self.assertRaises(ValueError):
             Config.from_dict({
                 "source_dir": str(source),

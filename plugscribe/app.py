@@ -853,6 +853,12 @@ class AppService:
         atomic_write_json(self.config_path, updated.to_dict())
         with self._lock:
             self._config = updated
+            pipeline = self._pipeline
+        if pipeline is not None:
+            pipeline.config = updated
+            setter = getattr(pipeline.exporter, "set_language", None)
+            if callable(setter):
+                setter(language)
         return {"accepted": True, "ui_language": language}
 
     def dismiss_announcement(self, announcement_id: str) -> dict[str, Any]:
