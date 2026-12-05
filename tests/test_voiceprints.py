@@ -80,6 +80,12 @@ class VoiceprintTests(unittest.TestCase):
         self.assertEqual(len(windows["S1"]), 3)
         self.assertTrue(all(s >= 20 for s, _ in windows["S1"]))
 
+    def test_english_diarization_uses_stricter_cluster_threshold(self):
+        chinese = LocalDiarizer(self.voices.root.parent, "ffmpeg", language="zh")._command(Path("/tmp"))
+        english = LocalDiarizer(self.voices.root.parent, "ffmpeg", language="en")._command(Path("/tmp"))
+        self.assertIn("--clustering.cluster-threshold=1.0", chinese)
+        self.assertIn("--clustering.cluster-threshold=0.7", english)
+
     def test_cache_paths_cannot_escape_voiceprint_directory(self):
         with self.assertRaises(ValueError):
             self.voices.cache_path("../elsewhere")

@@ -159,10 +159,26 @@ def align_provider_speakers(segments: list[dict]) -> list[dict]:
 
 
 class LocalDiarizer:
-    def __init__(self, app_data: Path, ffmpeg: str, *, num_speakers: int = 0):
+    def __init__(self, app_data: Path, ffmpeg: str, *, num_speakers: int = 0, language: str = "zh"):
         self.app_data = app_data
         self.ffmpeg = ffmpeg
         self.num_speakers = num_speakers
+        # The Chinese embedding model separates Chinese speakers well with a
+        # permissive threshold. English speech needs a stricter threshold or
+        # distinct voices collapse into one cluster.
+        self.cluster_threshold = 1.0 if language.lower().startswith("zh") else 0.7
+
+    def _command(self, directory: Path) -> list[str]:
+        command = [str(runtime_executable(self.ffmpeg)),
+                   f"--segmentation.pyannote-model={directory / 'segmentation.onnx'}",
+                   f"--embedding.model={directory / 'embedding.onnx'}",
+                   "--segmentation.num-threads=2", "--embedding.num-threads=2",
+                   "--segmentation.pyannote-window-shift-ratio=0.5",
+                   f"--clustering.cluster-threshold={self.cluster_threshold}",
+                   "--clustering.compute-confidence=true"]
+        if self.num_speakers:
+            command.append(f"--clustering.num-clusters={self.num_speakers}")
+        return command
 
     def apply(self, audio_path: Path, result: dict) -> dict:
         readiness = status(self.app_data, self.ffmpeg)
@@ -176,14 +192,7 @@ class LocalDiarizer:
             subprocess.run([self.ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(audio_path),
                             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
                            check=True, capture_output=True)
-            command = [str(runtime_executable(self.ffmpeg)),
-                       f"--segmentation.pyannote-model={directory / 'segmentation.onnx'}",
-                       f"--embedding.model={directory / 'embedding.onnx'}",
-                       "--segmentation.num-threads=2", "--embedding.num-threads=2",
-                       "--segmentation.pyannote-window-shift-ratio=0.5",
-                       "--clustering.cluster-threshold=1.0", "--clustering.compute-confidence=true"]
-            if self.num_speakers:
-                command.append(f"--clustering.num-clusters={self.num_speakers}")
+            command = self._command(directory)
             output = subprocess.run(command + [str(wav)], check=True, capture_output=True, text=True)
             turns = parse_turns(output.stdout)
             from .voiceprints import Voiceprints
