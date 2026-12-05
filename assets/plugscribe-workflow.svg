@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 410" role="img" aria-labelledby="title desc">
   <title id="title">PlugScribe 工作流程</title>
-  <desc id="desc">插入普通录音笔，PlugScribe 自动安全导入并转录，最后生成本地 Markdown、TXT 和 SRT 笔记。</desc>
+  <desc id="desc">插入普通 USB 录音笔，PlugScribe 自动导入并转录，最后生成本地 Markdown、TXT 和 SRT 笔记。</desc>
   <style>
     .bg { fill: #fbfaf7; }
     .panel { fill: #ffffff; stroke: #d8d3c7; stroke-width: 2; }
@@ -52,7 +52,7 @@
     <circle class="thin" cx="152" cy="231" r="9"/>
     <path class="thin" d="M110 253h56" />
     <rect class="ink" x="128" y="280" width="20" height="18" rx="4"/>
-    <text class="text label" x="138" y="331" text-anchor="middle">普通录音笔</text>
+    <text class="text label" x="138" y="331" text-anchor="middle">普通 USB 录音笔</text>
     <text class="muted caption" x="138" y="354" text-anchor="middle">USB 大容量存储</text>
   </g>
 
@@ -115,5 +115,5 @@
     <text class="muted caption" x="902" y="322" text-anchor="middle">Obsidian 可直接打开</text>
   </g>
 
-  <text class="muted" x="540" y="382" text-anchor="middle" font-size="13">安全导入在后台自动完成；设备原件始终只读：不删除、不移动、不重命名。</text>
+  <text class="muted" x="540" y="382" text-anchor="middle" font-size="13">导入在后台自动完成；不删除、不移动、不重命名设备原件。</text>
 </svg>
