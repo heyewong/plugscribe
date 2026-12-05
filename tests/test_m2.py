@@ -282,9 +282,12 @@ class M2Tests(unittest.TestCase):
                              notifier=lambda *args: notifications.append(args))
         service.start()
         deadline = time.time() + WAIT_TIMEOUT
-        while time.time() < deadline and service.snapshot()["summary"]["failed"] < 1:
-            time.sleep(0.03)
         snapshot = service.snapshot()
+        while time.time() < deadline and (
+            snapshot["summary"]["failed"] < 1 or snapshot["batch"]["import_failed"] < 1
+        ):
+            time.sleep(0.03)
+            snapshot = service.snapshot()
         self.assertEqual(snapshot["summary"]["failed"], 1)
         self.assertEqual(snapshot["batch"]["import_failed"], 1)
         self.assertIn("重新插入后会自动重试", snapshot["tasks"][0]["last_error"])
