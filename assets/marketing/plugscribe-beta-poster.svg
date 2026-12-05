@@ -26,22 +26,22 @@
     <text x="126" y="809" font-size="18" fill="#4d5c74">需处理</text>
     <line x1="110" y1="848" x2="352" y2="848" stroke="#e7ebf1"/>
     <text x="118" y="886" font-size="16" fill="#8a94a5">设备</text>
-    <text x="126" y="929" font-size="18" fill="#4d5c74">Sony ICD-PX470</text>
+    <text x="126" y="929" font-size="18" fill="#4d5c74">USB 录音笔</text>
     <text x="407" y="598" font-size="24" font-weight="650" fill="#1d2a3f">录音库</text>
     <line x1="375" y1="623" x2="1112" y2="623" stroke="#e7ebf1" stroke-width="2"/>
     <text x="422" y="665" font-size="18" fill="#7e899c">18 条录音</text>
     <text x="422" y="710" font-size="17" fill="#8793a4">昨天</text>
     <rect x="412" y="730" width="652" height="94" rx="13" fill="#fff" stroke="#e2e7ef" stroke-width="2"/>
-    <text x="435" y="768" font-size="21" font-weight="600" fill="#1d2a3f">Obsidian AI工作台使用教学</text>
-    <text x="435" y="797" font-size="16" fill="#8490a0">260920_2223.mp3 · 1 小时 13 分钟</text>
+    <text x="435" y="768" font-size="21" font-weight="600" fill="#1d2a3f">离线场景下的录音体验</text>
+    <text x="435" y="797" font-size="16" fill="#8490a0">REC_2026-12-04_1042.mp3 · 42 分钟</text>
     <text x="422" y="862" font-size="17" fill="#8793a4">3 天前</text>
     <rect x="412" y="882" width="652" height="94" rx="13" fill="#fff" stroke="#e2e7ef" stroke-width="2"/>
-    <text x="435" y="920" font-size="21" font-weight="600" fill="#1d2a3f">AI工作台客户档案与公众号排版演示</text>
-    <text x="435" y="949" font-size="16" fill="#8490a0">260918_2046.mp3 · 36 分钟</text>
+    <text x="435" y="920" font-size="21" font-weight="600" fill="#1d2a3f">产品周会：十一月交付复盘</text>
+    <text x="435" y="949" font-size="16" fill="#8490a0">REC_2026-12-02_0930.mp3 · 36 分钟</text>
     <text x="422" y="1014" font-size="17" fill="#8793a4">5 天前</text>
     <rect x="412" y="1034" width="652" height="94" rx="13" fill="#fff" stroke="#e2e7ef" stroke-width="2"/>
-    <text x="435" y="1072" font-size="21" font-weight="600" fill="#1d2a3f">260916_1059</text>
-    <text x="435" y="1101" font-size="16" fill="#8490a0">260916_1059.mp3 · 40 分钟</text>
+    <text x="435" y="1072" font-size="21" font-weight="600" fill="#1d2a3f">工作坊：长访谈的整理方法</text>
+    <text x="435" y="1101" font-size="16" fill="#8490a0">REC_2026-11-29_1510.mp3 · 1 小时 12 分钟</text>
     <text x="422" y="1166" font-size="17" fill="#8793a4">9 月 14 日</text>
     <rect x="412" y="1186" width="652" height="94" rx="13" fill="#fff" stroke="#e2e7ef" stroke-width="2"/>
   </g>
