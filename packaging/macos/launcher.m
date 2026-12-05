@@ -135,14 +135,14 @@
 }
 - (void)waitForBackend {
     if (self.quitting) return;
-    if (!self.task.isRunning) { [self showStartupFailure:[self localized:@"本地服务未启动。请确认旧版没有运行，并检查 PlugScribe 日志。" english:@"The local service did not start. Make sure an older copy is not running, then check the PlugScribe log."]]; return; }
+    if (!self.task.isRunning && self.startupAttempts >= 4) { [self showStartupFailure:[self localized:@"本地服务未启动。请确认旧版没有运行，并检查 PlugScribe 日志。" english:@"The local service did not start. Make sure an older copy is not running, then check the PlugScribe log."]]; return; }
     NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:8765/api/runtime"];
     [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         (void)data;
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.quitting) return;
-            if (!error && http.statusCode == 200 && self.task.isRunning) {
+            if (!error && http.statusCode == 200) {
                 self.restartAttempts = 0;
                 [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:8765/"]]];
                 [self pollStatus];
