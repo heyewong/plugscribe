@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import platform_support
+from . import channels, platform_support
 
 
 SUPPORTED_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
@@ -111,11 +111,16 @@ class Config:
     title_enabled: bool = False
     title_provider: str = "deepseek"
     title_model: str = "deepseek-flash"
+    # ``None`` means the config predates channels; the app infers beta/stable
+    # from the installed version and persists the choice on first write.
+    update_channel: str | None = None
     # ``source_dir`` remains the compatibility spelling.  New configs may
     # provide ``sources``; source_dirs is normalized in __post_init__.
     sources: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.update_channel is not None:
+            object.__setattr__(self, "update_channel", channels.validate(self.update_channel))
         if not 0 <= self.diarization_num_speakers <= 20:
             raise ValueError("说话人数必须在 0–20 之间，0 表示自动估计")
         normalized = tuple(expand_path(item) for item in (self.sources or (self.source_dir,)))
@@ -181,6 +186,8 @@ class Config:
                 "minimax_api_key_file": str(self.minimax_api_key_file) if self.minimax_api_key_file else "",
                 "stt_hub_api_key_file": str(self.stt_hub_api_key_file) if self.stt_hub_api_key_file else "",
             })
+        if self.update_channel is not None:
+            values["update_channel"] = self.update_channel
         return values
 
     @classmethod
@@ -378,6 +385,11 @@ class Config:
             title_enabled=boolean("title_enabled", False),
             title_provider=title_provider,
             title_model=str(values.get("title_model", "deepseek-flash")).strip() or "deepseek-flash",
+            update_channel=(
+                channels.validate(str(values["update_channel"]))
+                if values.get("update_channel")
+                else None
+            ),
             sources=tuple(source_paths) if source_paths else (source_dir,),
         )
         if config.scan_interval_seconds <= 0:
@@ -467,6 +479,7 @@ def write_example(path: str | Path) -> Path:
         "title_enabled": False,
         "title_provider": "deepseek",
         "title_model": "deepseek-flash",
+        "update_channel": "stable",
     }
     with target.open("w", encoding="utf-8") as handle:
         json.dump(example, handle, ensure_ascii=False, indent=2)

@@ -55,6 +55,21 @@ class BuildTests(unittest.TestCase):
             manifest = UPDATE.build_manifest(release=RELEASE, desktop={"darwin-arm64": dmg})
             self.assertRegex(manifest["published_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
+    def test_stable_channel_uses_the_same_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmg = write_installer(Path(directory), "PlugScribe-1.1.0-macos-arm64.dmg")
+            manifest = UPDATE.build_manifest(
+                release="1.1.0",
+                desktop={"darwin-arm64": dmg},
+                channel="stable",
+            )
+            self.assertEqual(manifest["channel"], "stable")
+            self.assertEqual(manifest["release"], "1.1.0")
+            self.assertIn("/plugscribe/stable/v1.1.0/", manifest["desktop"]["darwin-arm64"]["url"])
+            UPDATE.validate(manifest, channel="stable")
+            with self.assertRaises(UPDATE.ManifestError):
+                UPDATE.validate(manifest, channel="beta")
+
     def test_unsupported_platform_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             linux = Path(directory) / "app.AppImage"

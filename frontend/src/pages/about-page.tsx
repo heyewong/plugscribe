@@ -21,6 +21,13 @@ function updateLabel(update?: UpdateState): string {
   }
 }
 
+const CHANNEL_LABELS: Record<string, string> = {
+  stable: "稳定版",
+  beta: "测试版",
+  alpha: "Alpha",
+  dev: "Dev",
+}
+
 function downloadLabel(download?: UpdateDownloadState): string {
   switch (download?.state) {
     case "downloading": {
@@ -32,9 +39,9 @@ function downloadLabel(download?: UpdateDownloadState): string {
     case "launching":
       return "正在启动安装程序…"
     case "restarting":
-      return "正在重启应用以完成更新…"
+      return "正在完成更新…"
     case "launched":
-      return "安装程序已启动，完成后请重新打开 PlugScribe。"
+      return "安装包已打开，请退出 PlugScribe 后按向导完成安装。"
     case "failed":
       return download.error || "更新失败，请稍后重试"
     default:
@@ -45,7 +52,9 @@ function downloadLabel(download?: UpdateDownloadState): string {
 export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
   const [update, setUpdate] = useState<UpdateState | undefined>(snapshot.runtime?.update)
   const [checking, setChecking] = useState(false)
+  const [switching, setSwitching] = useState(false)
   useEffect(() => { setUpdate(snapshot.runtime?.update) }, [snapshot.runtime?.update])
+  const channel = update?.channel || "stable"
   const check = async () => {
     setChecking(true)
     try {
@@ -63,6 +72,19 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
       // 失败状态由服务端返回并在下一次刷新中体现。
     }
   }
+  const switchChannel = async (target: "stable" | "beta") => {
+    if (target === channel) return
+    if (target === "beta" && !window.confirm("测试版会先收到新功能，也可能更不稳定。确定切换到测试版吗？")) return
+    setSwitching(true)
+    try {
+      await postAction("/api/actions/update-channel", { channel: target })
+      setUpdate(await postAction<UpdateState>("/api/actions/update-check"))
+    } catch {
+      // 切换失败时保留原通道，下一次快照会恢复真实状态。
+    } finally {
+      setSwitching(false)
+    }
+  }
   const available = update?.state === "available"
   const download = update?.download
   const installing = download?.state === "downloading" || download?.state === "launching"
@@ -77,7 +99,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
         <section className="space-y-4">
           <div className="flex items-center gap-4">
             <div className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground"><BrandMark className="size-8" /></div>
-            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">版本 {snapshot.runtime?.release_version || "未获取"}</p></div>
+            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">版本 {snapshot.runtime?.release_version || "未获取"} · {CHANNEL_LABELS[channel] || channel}</p></div>
           </div>
           <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
           <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
@@ -94,8 +116,14 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
               <Button variant="outline" size="sm" onClick={check} disabled={checking}><RefreshCw className={checking ? "animate-spin" : undefined} />{checking ? "正在检查…" : "检查更新"}</Button>
               <span className="text-xs text-muted-foreground">{updateLabel(update)}</span>
             </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>更新通道</span>
+              <Button variant={channel === "stable" ? "secondary" : "outline"} size="sm" disabled={switching} onClick={() => switchChannel("stable")}>稳定版</Button>
+              <Button variant={channel === "beta" ? "secondary" : "outline"} size="sm" disabled={switching} onClick={() => switchChannel("beta")}>测试版</Button>
+              <span>测试版可自动升级到更高的正式版。</span>
+            </div>
             {downloadMessage && <p className="text-xs text-muted-foreground">{downloadMessage}</p>}
-            <p className="text-xs text-muted-foreground">{available ? "下载并校验后自动完成更新；录音库与设置保留。" : "下载新版，退出后覆盖安装。录音库与设置保留。"}</p>
+            <p className="text-xs text-muted-foreground">{available ? "下载并校验后打开安装程序；录音库与设置保留。" : "下载新版后按系统向导完成安装。录音库与设置保留。"}</p>
           </div>
         </section>
         <section className="overflow-hidden rounded-2xl border border-indigo-950/10 bg-[#171b35] text-white shadow-[0_12px_36px_-16px_rgba(35,43,93,0.4)]">

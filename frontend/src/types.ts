@@ -100,6 +100,7 @@ export interface UpdateDownloadState {
   received?: number
   total?: number
   version?: string | null
+  feed?: string | null
   error?: string | null
   path?: string | null
 }
@@ -115,6 +116,8 @@ export interface Announcement {
 export interface UpdateState {
   state: "unknown" | "up_to_date" | "available" | "unavailable" | "unsupported"
   current?: string
+  channel?: "stable" | "beta" | "alpha" | "dev"
+  feed?: "stable" | "beta" | "alpha" | "dev"
   latest?: string
   filename?: string
   download_url?: string

@@ -22,6 +22,25 @@ vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
 - beta 之间按 `beta.1 < beta.2 < beta.11` 的数字顺序比较，不按字符串排序。
 - 只有准备冻结公开 API 和配置格式时才进入 `1.0.0`。
 
+## Tag 与更新通道
+
+tag 的预发布标识同时决定更新通道：
+
+| Tag | 清单通道 | 说明 |
+| --- | --- | --- |
+| `v1.1.0` | stable | 正式版 |
+| `v1.1.0-beta.1` | beta | 测试版 |
+| `v1.1.0-alpha.1` | alpha（未来） | 内部预览 |
+| `v1.1.0-dev.1` | dev（未来） | 开发构建 |
+
+清单路径为 `/plugscribe/<channel>/...`。客户端的通道链按稳定度排列：
+`stable` 只读 stable；`beta` 读 stable + beta；未来 `alpha` 读
+stable + beta + alpha。候选版本必须严格高于当前版本，按 SemVer 优先级取最高者。
+
+因此 `1.1.0-beta.1` 会收到更高的 `1.1.0` 并自动转正；转正后本地通道切到
+stable，不会被更高的 beta 再次拉回。新增通道只需增加 tag 与清单路径，
+客户端不需要按通道名写分支。
+
 ## 唯一版本来源
 
 发布版本的唯一来源是 Git tag。构建脚本不写死版本号：

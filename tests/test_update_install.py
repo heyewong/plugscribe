@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import time
 import unittest
@@ -193,6 +194,33 @@ class AppServiceInstallTests(unittest.TestCase):
             public_keys={"test": ed25519.public_key(seed)},
         )
 
+    def install_stable_available(self):
+        import json
+
+        from plugscribe import ed25519
+        from plugscribe.update_check import UpdateChecker
+        from plugscribe.update_signing import sign_manifest
+
+        seed = bytes(range(32))
+        payload = sign_manifest({
+            "schema": 1, "product": "plugscribe", "channel": "stable",
+            "release": "1.1.0", "published_at": "2026-12-05T00:00:00Z",
+            "desktop": {"darwin-arm64": {"filename": "PlugScribe-1.1.0-macos-arm64.dmg",
+                                         "url": "https://release.0ma.ai/dl/plugscribe/stable/v1.1.0/" + "c" * 64 + "/PlugScribe-1.1.0-macos-arm64.dmg",
+                                         "size": 9, "sha256": "c" * 64}},
+        }, seed, key_id="test")
+
+        def opener(request, timeout=None):  # noqa: ARG001
+            return FakeStream(json.dumps(payload).encode())
+
+        self.service.update_checker = UpdateChecker(
+            lambda: "0.1.0-beta.6",
+            channel_provider=lambda: "beta",
+            opener=opener,
+            platform_key=lambda: "darwin-arm64",
+            public_keys={"test": ed25519.public_key(seed)},
+        )
+
     def wait_for_terminal(self) -> dict:
         deadline = time.time() + 5
         state = self.service.update_download_state()
@@ -248,45 +276,27 @@ class AppServiceInstallTests(unittest.TestCase):
         self.assertIn("download", status)
         self.assertEqual(status["download"]["state"], "idle")
 
-    def test_in_place_update_uses_shutdown_hook_instead_of_opening_the_dmg(self):
+    def test_stable_install_writes_pending_promotion(self):
+        self.install_stable_available()
+        self.service.set_update_channel("beta")
+        result = self.service.update_install(force=True)
+        self.assertTrue(result["accepted"])
+        state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "launched")
+        pending = self.config.app_data_dir / "updates" / "pending-channel.json"
+        self.assertTrue(pending.is_file())
+        self.assertEqual(json.loads(pending.read_text())["target_channel"], "stable")
+
+    def test_macos_update_opens_the_dmg_instead_of_swapping_the_bundle(self):
         self.install_available()
-        staged: list[tuple] = []
-
-        def fake_in_place(dmg, *, target_app, app_data_dir, launcher_pid, version):
-            staged.append((dmg.name, str(target_app), version, launcher_pid))
-            return {"staged": "s", "marker": "m", "helper": "h"}
-
-        self.service._update_in_place = fake_in_place
-        shutdown: list[bool] = []
-        self.service.set_shutdown_hook(lambda: shutdown.append(True))
-        with patch("plugscribe.update_replace.running_app_bundle", return_value=Path("/Applications/PlugScribe.app")), \
-             patch("plugscribe.update_replace.supported", return_value=True):
+        with patch("plugscribe.update_replace.prepare_in_place_update") as replace:
             result = self.service.update_install(force=True)
             self.assertTrue(result["accepted"])
             state = self.wait_for_terminal()
         self.assertEqual(state["state"], "launched")
-        self.assertEqual(len(staged), 1)
-        self.assertTrue(staged[0][0].endswith(".dmg"))
-        self.assertEqual(staged[0][2], "0.1.0-beta.7")
-        self.assertEqual(shutdown, [True])
-        self.assertEqual(self.launched, [])
-
-    def test_in_place_failure_falls_back_to_opening_the_dmg(self):
-        self.install_available()
-
-        def failing_in_place(*args, **kwargs):
-            raise OSError("staging failed")
-
-        self.service._update_in_place = failing_in_place
-        shutdown: list[bool] = []
-        self.service.set_shutdown_hook(lambda: shutdown.append(True))
-        with patch("plugscribe.update_replace.running_app_bundle", return_value=Path("/Applications/PlugScribe.app")), \
-             patch("plugscribe.update_replace.supported", return_value=True):
-            self.service.update_install(force=True)
-            state = self.wait_for_terminal()
-        self.assertEqual(state["state"], "launched")
-        self.assertEqual(shutdown, [])
+        replace.assert_not_called()
         self.assertEqual(len(self.launched), 1)
+        self.assertTrue(str(self.launched[0]).endswith(".dmg"))
 
     def test_install_is_refused_while_transcribing(self):
         self.install_available()

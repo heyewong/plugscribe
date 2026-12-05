@@ -734,6 +734,9 @@ def make_handler(service: Any):
                 elif path == "/api/actions/update-install":
                     result = service.update_install(force=True)
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
+                elif path == "/api/actions/update-channel":
+                    result = service.set_update_channel(str(values.get("channel") or ""))
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/actions/dismiss-announcement":
                     result = service.dismiss_announcement(str(values.get("id") or ""))
                     self._json(result, HTTPStatus.OK)
@@ -845,17 +848,6 @@ def serve(config: Config, *, config_path: str | Path = "config.json", host: str 
     service.set_dashboard_url(f"http://{host}:{server.server_port}/")
     service.start()
 
-    def _shutdown_for_update() -> None:
-        def watcher() -> None:
-            while True:
-                service.stop(timeout=0.5)
-                if getattr(service, "worker_status", "stopped") not in {"starting", "running", "stopping"}:
-                    break
-            server.shutdown()
-
-        threading.Thread(target=watcher, name="plugscribe-update-exit", daemon=True).start()
-
-    service.set_shutdown_hook(_shutdown_for_update)
     url = f"http://{host}:{server.server_port}/"
     print(f"PlugScribe 界面：{url}")
     if open_browser:

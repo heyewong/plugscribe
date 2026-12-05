@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
-"""Build and validate the PlugScribe beta release manifest.
+"""Build and validate a PlugScribe stable/beta release manifest.
 
 The manifest is the machine-readable feed the self-hosted download entry serves
-at ``https://release.0ma.ai/plugscribe/beta/latest.json`` (and the immutable
-``/plugscribe/beta/v<release>/release.json``). The public contract lives in the
+at ``https://release.0ma.ai/plugscribe/<channel>/latest.json`` (and the
+immutable ``/plugscribe/<channel>/v<release>/release.json``). The public contract lives in the
 ``0ma-release`` control-plane repo (``docs/contracts/plugscribe-beta-manifest.md``,
 ``scripts/validate_plugscribe_manifest.py``); this module reproduces those rules
 so a release fails locally instead of at publish time.
 
-Contract (beta lane, installer-only):
+Contract (installer-only):
 
 - exactly the fields ``schema``, ``product``, ``channel``, ``release``,
   ``published_at``, ``desktop``;
-- ``schema=1``, ``product="plugscribe"``, ``channel="beta"``;
-- ``release`` without a ``v`` prefix, e.g. ``0.1.0-beta.6``;
+- ``schema=1``, ``product="plugscribe"``, ``channel`` matching the path;
+- ``release`` without a ``v`` prefix; stable is ``X.Y.Z``, every other channel
+  is ``X.Y.Z-<channel>.N`` (e.g. ``1.1.0-beta.6``);
 - ``published_at`` in ``YYYY-MM-DDTHH:MM:SSZ`` (UTC, seconds, no offset);
 - ``desktop`` maps ``darwin-arm64`` / ``darwin-x86_64`` (``.dmg``) and
   ``windows-x64`` (``.exe``) to ``{filename, url, size, sha256}``;
 - each ``url`` is the content-addressed
-  ``https://release.0ma.ai/dl/plugscribe/beta/v<release>/<sha256>/<filename>``;
+  ``https://release.0ma.ai/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>``;
   a legacy URL without the digest segment is only accepted for payloads under
   300 MB (larger installers must be content-addressed).
 
-The lane publishes no source archive. All three desktop platforms are bound to
+Channels publish no source archive. All three desktop platforms are bound to
 the same release, so the manifest is assembled once the release carries every
 installer; the ``0ma-release`` publisher then verifies the bytes and promotes.
 """
@@ -40,12 +41,12 @@ from typing import Any
 
 SCHEMA = 1
 PRODUCT = "plugscribe"
-CHANNEL = "beta"
+DEFAULT_CHANNEL = "beta"
+CHANNEL_RE = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 PUBLIC_BASE = "https://release.0ma.ai"
 FIELDS = {"schema", "product", "channel", "release", "published_at", "desktop"}
 PLATFORM_SUFFIX = {"darwin-arm64": ".dmg", "darwin-x86_64": ".dmg", "windows-x64": ".exe"}
 CONTENT_ADDRESSED_MIN_BYTES = 300_000_000
-RELEASE_RE = re.compile(r"^\d+\.\d+\.\d+-beta\.\d+$")
 PUBLISHED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -62,12 +63,19 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def content_addressed_url(release: str, digest: str, filename: str) -> str:
-    return f"{PUBLIC_BASE}/dl/plugscribe/beta/v{release}/{digest}/{filename}"
+def release_re(channel: str) -> re.Pattern[str]:
+    core = r"\d+\.\d+\.\d+"
+    if channel == "stable":
+        return re.compile(rf"^{core}$")
+    return re.compile(rf"^{core}-{re.escape(channel)}\.\d+$")
 
 
-def legacy_url(release: str, filename: str) -> str:
-    return f"{PUBLIC_BASE}/dl/plugscribe/beta/v{release}/{filename}"
+def content_addressed_url(channel: str, release: str, digest: str, filename: str) -> str:
+    return f"{PUBLIC_BASE}/dl/plugscribe/{channel}/v{release}/{digest}/{filename}"
+
+
+def legacy_url(channel: str, release: str, filename: str) -> str:
+    return f"{PUBLIC_BASE}/dl/plugscribe/{channel}/v{release}/{filename}"
 
 
 def published_now() -> str:
@@ -79,49 +87,54 @@ def build_manifest(
     release: str,
     desktop: dict[str, Path],
     published_at: str | None = None,
+    channel: str = DEFAULT_CHANNEL,
 ) -> dict[str, Any]:
+    if not CHANNEL_RE.fullmatch(channel):
+        raise ManifestError(f"invalid PlugScribe channel: {channel!r}")
     entries: dict[str, Any] = {}
     for platform, path in desktop.items():
         digest = sha256_file(path)
         entries[platform] = {
             "filename": path.name,
-            "url": content_addressed_url(release, digest, path.name),
+            "url": content_addressed_url(channel, release, digest, path.name),
             "size": path.stat().st_size,
             "sha256": digest,
         }
     manifest = {
         "schema": SCHEMA,
         "product": PRODUCT,
-        "channel": CHANNEL,
+        "channel": channel,
         "release": release,
         "published_at": published_at or published_now(),
         "desktop": entries,
     }
-    validate(manifest)
+    validate(manifest, channel=channel)
     return manifest
 
 
-def _allowed_urls(release: str, filename: str, digest: str, size: int) -> set[str]:
-    allowed = {content_addressed_url(release, digest, filename)}
+def _allowed_urls(channel: str, release: str, filename: str, digest: str, size: int) -> set[str]:
+    allowed = {content_addressed_url(channel, release, digest, filename)}
     if size <= CONTENT_ADDRESSED_MIN_BYTES:
-        allowed.add(legacy_url(release, filename))
+        allowed.add(legacy_url(channel, release, filename))
     return allowed
 
 
-def validate(manifest: Any) -> None:
+def validate(manifest: Any, *, channel: str = DEFAULT_CHANNEL) -> None:
+    if not CHANNEL_RE.fullmatch(channel):
+        raise ManifestError(f"invalid PlugScribe channel: {channel!r}")
     if not isinstance(manifest, dict) or set(manifest) != FIELDS:
-        raise ManifestError("PlugScribe beta fields differ from the installer-only contract")
-    if (manifest["schema"], manifest["product"], manifest["channel"]) != (SCHEMA, PRODUCT, CHANNEL):
-        raise ManifestError("wrong PlugScribe beta identity")
+        raise ManifestError("PlugScribe fields differ from the installer-only contract")
+    if (manifest["schema"], manifest["product"], manifest["channel"]) != (SCHEMA, PRODUCT, channel):
+        raise ManifestError(f"wrong PlugScribe {channel} identity")
     release = manifest["release"]
-    if not isinstance(release, str) or not RELEASE_RE.fullmatch(release):
-        raise ManifestError("invalid PlugScribe beta release")
+    if not isinstance(release, str) or not release_re(channel).fullmatch(release):
+        raise ManifestError(f"invalid PlugScribe {channel} release")
     published = manifest["published_at"]
     if not isinstance(published, str) or not PUBLISHED_RE.fullmatch(published):
-        raise ManifestError("invalid PlugScribe beta date (expected YYYY-MM-DDTHH:MM:SSZ)")
+        raise ManifestError(f"invalid PlugScribe {channel} date (expected YYYY-MM-DDTHH:MM:SSZ)")
     desktop = manifest["desktop"]
     if not isinstance(desktop, dict) or not desktop or set(desktop) - set(PLATFORM_SUFFIX):
-        raise ManifestError("invalid PlugScribe beta platforms")
+        raise ManifestError(f"invalid PlugScribe {channel} platforms")
     for platform, artifact in desktop.items():
         if not isinstance(artifact, dict) or set(artifact) != {"filename", "url", "size", "sha256"}:
             raise ManifestError(f"invalid {platform} artifact fields")
@@ -135,7 +148,7 @@ def validate(manifest: Any) -> None:
         digest = artifact["sha256"]
         if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
             raise ManifestError(f"invalid {platform} installer digest")
-        if artifact["url"] not in _allowed_urls(release, filename, digest, size):
+        if artifact["url"] not in _allowed_urls(channel, release, filename, digest, size):
             raise ManifestError(f"invalid {platform} installer URL")
 
 
@@ -161,8 +174,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    render = commands.add_parser("render", help="emit the PlugScribe beta release manifest")
+    render = commands.add_parser("render", help="emit a PlugScribe release manifest")
     render.add_argument("--release", required=True, help="e.g. 0.1.0-beta.6 (no v prefix)")
+    render.add_argument("--channel", default=DEFAULT_CHANNEL, help="stable, beta, or a future channel name")
     render.add_argument("--desktop", action="append", required=True,
                         help="darwin-arm64=/path/PlugScribe-<version>-macos-arm64.dmg")
     render.add_argument("--published-at", help="YYYY-MM-DDTHH:MM:SSZ (defaults to now UTC)")
@@ -170,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
 
     validate_parser = commands.add_parser("validate", help="validate a manifest file")
     validate_parser.add_argument("path", type=Path)
+    validate_parser.add_argument("--channel", default=DEFAULT_CHANNEL)
 
     args = parser.parse_args(argv)
     try:
@@ -180,16 +195,21 @@ def main(argv: list[str] | None = None) -> int:
                 if platform in desktop:
                     raise ManifestError(f"duplicate desktop platform: {platform}")
                 desktop[platform] = path
-            manifest = build_manifest(release=args.release, desktop=desktop, published_at=args.published_at)
+            manifest = build_manifest(
+                release=args.release,
+                desktop=desktop,
+                published_at=args.published_at,
+                channel=args.channel,
+            )
             _write(args.output, manifest)
-            print(f"wrote PlugScribe beta manifest {args.release} ({len(manifest['desktop'])} desktop entries) to {args.output}")
+            print(f"wrote PlugScribe {args.channel} manifest {args.release} ({len(manifest['desktop'])} desktop entries) to {args.output}")
         else:
             try:
                 value = json.loads(args.path.read_bytes())
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
                 raise ManifestError(f"cannot read manifest {args.path}: {error}") from error
-            validate(value)
-            print(f"valid PlugScribe beta manifest: {args.path}")
+            validate(value, channel=args.channel)
+            print(f"valid PlugScribe {args.channel} manifest: {args.path}")
     except ManifestError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

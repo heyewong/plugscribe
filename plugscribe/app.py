@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import json
 import queue
 import shutil
 import subprocess
 import threading
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,7 +17,7 @@ from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .preflight import run_preflight
 from .startup import enabled as login_start_enabled, set_enabled as set_login_start_enabled
-from . import desktop_exit, update_replace
+from . import channels, desktop_exit, update_replace
 from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
@@ -89,7 +91,6 @@ class AppService:
         credential_store: Any | None = None,
         clock: Callable[[], float] = time.time,
         update_downloader: Callable[..., Path] | None = None,
-        update_in_place: Callable[..., dict] | None = None,
     ):
         self.config_path = expand_path(config_path)
         self._pipeline_factory = pipeline_factory
@@ -97,9 +98,7 @@ class AppService:
         self._opener = opener or default_opener
         self._clock = clock
         self._update_downloader = update_downloader or download_installer
-        self._update_in_place = update_in_place or update_replace.prepare_in_place_update
-        self._shutdown_hook: Callable[[], None] | None = None
-        self.update_checker = UpdateChecker(release_version)
+        self.update_checker = UpdateChecker(release_version, channel_provider=self.update_channel)
         self._update_lock = threading.Lock()
         self._update_download: dict[str, Any] = {
             "state": "idle", "received": 0, "total": 0, "version": None, "error": None, "path": None,
@@ -132,6 +131,7 @@ class AppService:
             self._activate(initial_config)
         else:
             self._load_from_disk()
+        self._apply_pending_channel()
 
     @property
     def config(self) -> Config | None:
@@ -406,6 +406,8 @@ class AppService:
             merged = self.config.to_dict()
             merged.update(values)
             values = merged
+        elif self.config is not None and not values.get("update_channel") and self.config.update_channel:
+            values = {**values, "update_channel": self.config.update_channel}
         result = self.preflight(values, preserve_existing=preserve_existing)
         if not result["ok"]:
             details = [f"{item['label']}：{item['message']}" for item in result["items"] if item["status"] == "error"]
@@ -816,9 +818,27 @@ class AppService:
 
     def update_status(self, *, force: bool = False) -> dict[str, Any]:
         status = dict(self.update_checker.status(force=force))
+        status["channel"] = self.update_channel()
         status["download"] = self.update_download_state()
         status["dismissed_announcement"] = self.database.get_state("dismissed_announcement") if self.database else None
         return status
+
+    def update_channel(self) -> str:
+        config = self.config
+        if config is not None and config.update_channel:
+            return config.update_channel
+        return channels.infer(release_version())
+
+    def set_update_channel(self, channel: str) -> dict[str, Any]:
+        target = channels.validate(channel)
+        config = self.config
+        if config is None:
+            return {"accepted": False, "message": "尚未完成设置，无法切换更新通道"}
+        updated = replace(config, update_channel=target)
+        atomic_write_json(self.config_path, updated.to_dict())
+        with self._lock:
+            self._config = updated
+        return {"accepted": True, "channel": target}
 
     def dismiss_announcement(self, announcement_id: str) -> dict[str, Any]:
         if not isinstance(announcement_id, str) or not announcement_id.strip():
@@ -851,6 +871,7 @@ class AppService:
                 "received": 0,
                 "total": int(status.get("size") or 0),
                 "version": status.get("latest"),
+                "feed": status.get("feed"),
                 "error": None,
                 "path": None,
             }
@@ -866,10 +887,6 @@ class AppService:
             if task["status"] == "running" or task["stage"] in {"importing", "transcribing", "exporting"}:
                 return True
         return False
-
-    def set_shutdown_hook(self, hook: Callable[[], None] | None) -> None:
-        """Register how the backend should stop itself (used by updates)."""
-        self._shutdown_hook = hook
 
     def _run_update_install(self, entry: dict[str, Any]) -> None:
         config = self.config
@@ -887,31 +904,14 @@ class AppService:
             return
         self._set_update_download(state="launching", path=str(path), received=path.stat().st_size, total=path.stat().st_size)
 
-        # macOS: replace the verified bundle in place, then let the native shell
-        # exit so the helper can swap it. Any staging failure falls back to the
-        # normal installer/DMG flow.
-        target = update_replace.running_app_bundle()
-        if (
-            self._shutdown_hook is not None
-            and target is not None
-            and path.suffix.lower() == ".dmg"
-            and update_replace.supported(target)
-        ):
-            try:
-                self._update_in_place(
-                    path,
-                    target_app=target,
-                    app_data_dir=config.app_data_dir,
-                    launcher_pid=os.getppid(),
-                    version=str(self._update_download.get("version") or ""),
-                )
-            except (InstallError, update_replace.ReplaceError, OSError):
-                pass  # fall through to opening the DMG
-            else:
-                self._set_update_download(state="restarting")
-                self._shutdown_hook()
-                self._set_update_download(state="launched")
-                return
+        # Every platform hands the verified installer to the operating system.
+        # In-place bundle swapping stays out of the update path until the app
+        # is signed and notarized; silently restarting an unsigned bundle is
+        # exactly what Gatekeeper/SmartScreen is designed to stop.
+        feed = str(self._update_download.get("feed") or "")
+        version = str(self._update_download.get("version") or "")
+        if feed == "stable" and version and self.update_channel() != "stable":
+            self._write_pending_channel(version, "stable")
 
         try:
             launch_installer(path, launcher=self._opener)
@@ -919,6 +919,50 @@ class AppService:
             self._set_update_download(state="failed", error=short_error(error))
             return
         self._set_update_download(state="launched")
+
+    def _pending_channel_path(self) -> Path | None:
+        config = self.config
+        if config is None:
+            return None
+        return config.app_data_dir / "updates" / "pending-channel.json"
+
+    def _write_pending_channel(self, version: str, channel: str) -> None:
+        path = self._pending_channel_path()
+        if path is None:
+            return
+        atomic_write_json(path, {"version": version, "target_channel": channels.validate(channel)})
+
+    def _clear_pending_channel(self) -> None:
+        path = self._pending_channel_path()
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+    def _apply_pending_channel(self) -> None:
+        """Promote a beta client to stable after the installed version lands."""
+        path = self._pending_channel_path()
+        config = self.config
+        if path is None or config is None or not path.is_file():
+            return
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            self._clear_pending_channel()
+            return
+        if not isinstance(value, dict) or value.get("version") != release_version():
+            # The installer was cancelled or a different build was installed.
+            self._clear_pending_channel()
+            return
+        try:
+            target = channels.validate(str(value.get("target_channel") or ""))
+        except channels.ChannelError:
+            self._clear_pending_channel()
+            return
+        if target != config.update_channel:
+            updated = replace(config, update_channel=target)
+            atomic_write_json(self.config_path, updated.to_dict())
+            with self._lock:
+                self._config = updated
+        self._clear_pending_channel()
 
     def runtime(self) -> dict[str, Any]:
         from . import platform_support
@@ -1352,20 +1396,6 @@ def run_app(config_path: str | Path, *, host: str = "127.0.0.1", port: int = 876
     server = create_server(service, host=host, port=port, token=auth_token)
     service.set_dashboard_url(f"http://{host}:{server.server_port}/")
     service.start()
-
-    def stop_for_update() -> None:
-        """Stop the worker and the local server so the shell can swap the app."""
-
-        def watcher() -> None:
-            while True:
-                service.stop(timeout=0.5)
-                if getattr(service, "worker_status", "stopped") not in {"starting", "running", "stopping"}:
-                    break
-            server.shutdown()
-
-        threading.Thread(target=watcher, name="plugscribe-update-exit", daemon=True).start()
-
-    service.set_shutdown_hook(stop_for_update)
 
     url = f"http://{host}:{server.server_port}/"
     print(f"PlugScribe 应用：{url}")

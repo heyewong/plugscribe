@@ -1,12 +1,10 @@
-"""Read the self-hosted PlugScribe beta manifest to see whether a newer build exists.
+"""Read the self-hosted PlugScribe release manifests to find a newer build.
 
-This is a convenience check, never a gate: it does not validate a licence, does
-not require an account, and never blocks the application. When the network or
-the manifest is unavailable the app keeps working with the current version.
-
-The manifest is the public contract served at
-``https://release.0ma.ai/plugscribe/beta/latest.json`` (see
-``docs/product/UPDATE_MANIFEST.md``).
+The public contract is one mutable manifest per channel under
+``https://release.0ma.ai/plugscribe/<channel>/latest.json``. A client on a
+channel may also install releases from any more stable channel, so a beta
+client promotes itself to a newer stable release without a separate build.
+The manifest, not the client, carries the download URL, size, and SHA-256.
 """
 
 from __future__ import annotations
@@ -20,11 +18,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from urllib.request import Request, urlopen
 
-from . import versioning
+from . import channels, versioning
 from .update_signing import verify_manifest
 
 
-MANIFEST_URL = "https://release.0ma.ai/plugscribe/beta/latest.json"
+MANIFEST_BASE_URL = "https://release.0ma.ai/plugscribe"
+MANIFEST_URL = f"{MANIFEST_BASE_URL}/beta/latest.json"
 DEFAULT_TTL_SECONDS = 6 * 60 * 60
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
@@ -58,13 +57,15 @@ def fetch_manifest(url: str = MANIFEST_URL, *, timeout: float = DEFAULT_TIMEOUT_
 
 
 class UpdateChecker:
-    """Cached, non-blocking update lookup."""
+    """Cached, non-blocking update lookup across a channel chain."""
 
     def __init__(
         self,
         current_version: Callable[[], str],
         *,
-        url: str = MANIFEST_URL,
+        url: str | None = None,
+        channel_provider: Callable[[], str] | None = None,
+        base_url: str = MANIFEST_BASE_URL,
         ttl: float = DEFAULT_TTL_SECONDS,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         opener: Callable[..., Any] = urlopen,
@@ -73,7 +74,11 @@ class UpdateChecker:
         public_keys: Mapping[Any, bytes] | None = None,
     ):
         self.current_version = current_version
+        # ``url`` is a single-feed override used by tests and diagnostics.
+        # Normal operation derives one URL per channel from ``base_url``.
         self.url = url
+        self.channel_provider = channel_provider or (lambda: "beta")
+        self.base_url = base_url.rstrip("/")
         self.ttl = ttl
         self.timeout = timeout
         self.opener = opener
@@ -93,8 +98,26 @@ class UpdateChecker:
         with self._lock:
             return dict(self._result) if self._result else {"state": "unknown"}
 
+    def _channel(self) -> str:
+        try:
+            return channels.validate(self.channel_provider())
+        except Exception:  # noqa: BLE001 - a broken config must not break updates
+            return channels.DEFAULT_CHANNEL
+
+    def _feeds(self, channel: str) -> tuple[tuple[str, str], ...]:
+        if self.url:
+            return ((channel, self.url),)
+        return tuple(
+            (name, f"{self.base_url}/{name}/latest.json")
+            for name in channels.candidates(channel)
+        )
+
     def _stale(self, now: float) -> bool:
-        return self._result is None or (now - self._checked_at) >= self.ttl
+        return (
+            self._result is None
+            or self._result.get("channel") != self._channel()
+            or (now - self._checked_at) >= self.ttl
+        )
 
     def _refresh_in_background_when_stale(self) -> None:
         with self._lock:
@@ -118,29 +141,68 @@ class UpdateChecker:
 
     def _evaluate(self) -> dict[str, Any]:
         current = str(self.current_version())
+        channel = self._channel()
         evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        base = {"current": current, "checked_at": evaluated_at}
+        base = {"current": current, "checked_at": evaluated_at, "channel": channel}
         key = self.platform_key()
         if key is None:
             return {**base, "state": "unsupported", "message": "当前平台不在公开更新通道"}
-        try:
-            manifest = fetch_manifest(self.url, timeout=self.timeout, opener=self.opener)
-        except Exception:  # noqa: BLE001 - any network/parse failure is non-fatal
-            return {**base, "state": "unavailable", "message": "暂时无法获取更新信息"}
-        if manifest.get("schema") != 1 or manifest.get("product") != "plugscribe":
-            return {**base, "state": "unavailable", "message": "更新信息格式无法识别"}
-        signature_state = verify_manifest(manifest, self.public_keys)
-        if signature_state == "invalid":
-            return {**base, "state": "unavailable", "signature": "invalid", "message": "更新信息签名校验失败"}
-        latest = str(manifest.get("release") or "")
-        desktop = manifest.get("desktop")
-        entry = desktop.get(key) if isinstance(desktop, dict) else None
-        if not isinstance(entry, dict):
-            return {**base, "state": "unavailable", "message": "更新信息未包含当前平台"}
-        comparison = compare_versions(latest, current)
-        if comparison is None:
-            return {**base, "state": "unavailable", "message": "版本号无法比较"}
-        announcement = manifest.get("announcement")
+
+        candidates: list[dict[str, Any]] = []
+        invalid_signature = False
+        for feed, url in self._feeds(channel):
+            try:
+                manifest = fetch_manifest(url, timeout=self.timeout, opener=self.opener)
+            except Exception:  # noqa: BLE001 - any network/parse failure is non-fatal
+                continue
+            if manifest.get("schema") != 1 or manifest.get("product") != "plugscribe":
+                continue
+            # A feed may only advertise its own channel. This prevents a
+            # stable client from accepting a beta manifest placed at the
+            # stable URL (and vice versa).
+            if manifest.get("channel") != feed:
+                continue
+            signature_state = verify_manifest(manifest, self.public_keys)
+            if signature_state == "invalid":
+                invalid_signature = True
+                continue
+            latest = str(manifest.get("release") or "")
+            desktop = manifest.get("desktop")
+            entry = desktop.get(key) if isinstance(desktop, dict) else None
+            if not isinstance(entry, dict):
+                continue
+            if compare_versions(latest, current) is None:
+                continue
+            candidates.append({
+                "feed": feed,
+                "latest": latest,
+                "filename": entry.get("filename"),
+                "download_url": entry.get("url"),
+                "sha256": entry.get("sha256"),
+                "size": entry.get("size"),
+                "published_at": manifest.get("published_at"),
+                "signature": signature_state,
+                "announcement": manifest.get("announcement"),
+            })
+
+        if not candidates:
+            result = {**base, "state": "unavailable", "message": "暂时无法获取更新信息"}
+            if invalid_signature:
+                result["signature"] = "invalid"
+                result["message"] = "更新信息签名校验失败"
+            return result
+
+        # Feeds are already ordered from most to least stable. A later
+        # candidate only wins on a strictly higher SemVer precedence, so an
+        # equal version never replaces stable with beta.
+        best = candidates[0]
+        for candidate in candidates[1:]:
+            comparison = compare_versions(candidate["latest"], best["latest"])
+            if comparison is not None and comparison > 0:
+                best = candidate
+
+        comparison = compare_versions(best["latest"], current)
+        announcement = best.get("announcement")
         if not isinstance(announcement, dict):
             announcement = None
         elif comparison <= 0 and announcement.get("level") not in {"warning", "critical"}:
@@ -149,16 +211,16 @@ class UpdateChecker:
             # looks like a fresh notification. Warnings still reach every
             # client so service or security notices are not tied to an update.
             announcement = None
-        result = {
+        return {
             **base,
             "state": "available" if comparison > 0 else "up_to_date",
-            "latest": latest,
-            "filename": entry.get("filename"),
-            "download_url": entry.get("url"),
-            "sha256": entry.get("sha256"),
-            "size": entry.get("size"),
-            "published_at": manifest.get("published_at"),
-            "signature": signature_state,
+            "feed": best["feed"],
+            "latest": best["latest"],
+            "filename": best["filename"],
+            "download_url": best["download_url"],
+            "sha256": best["sha256"],
+            "size": best["size"],
+            "published_at": best["published_at"],
+            "signature": best["signature"],
             "announcement": announcement,
         }
-        return result

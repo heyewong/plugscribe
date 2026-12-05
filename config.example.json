@@ -13,6 +13,7 @@
   "stable_window_seconds": 5,
   "retry_backoff_seconds": 5,
   "threads": 4,
+  "update_channel": "stable",
   "transcription_provider": "local",
   "minimax_api_key_file": "",
   "stt_hub_api_key_file": "",

@@ -15,6 +15,14 @@ fi
 
 COMMIT=$(printf '%s' "$CI_COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
 VERSION=${TAG#v}
+if [[ "$VERSION" == *-* ]]; then
+  PRERELEASE=true
+  CHANNEL=${VERSION#*-}
+  CHANNEL=${CHANNEL%%.*}
+else
+  PRERELEASE=false
+  CHANNEL=stable
+fi
 ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
 
@@ -37,7 +45,7 @@ done
 
 API_ROOT=${FORGEJO_API_ROOT:?FORGEJO_API_ROOT is required}
 REPOSITORY=${FORGEJO_REPOSITORY:?FORGEJO_REPOSITORY is required}
-RELEASE_BODY='Windows x64 and macOS (Apple Silicon and Intel) beta release. Installers are unsigned; the operating system may require a manual confirmation before opening.'
+RELEASE_BODY="Windows x64 and macOS (Apple Silicon and Intel) ${CHANNEL} release. Installers are unsigned; the operating system may require a manual confirmation before opening."
 
 request() {
   curl --fail --silent --show-error \
@@ -48,7 +56,7 @@ request() {
 
 release_json=$(request "$API_ROOT/repos/$REPOSITORY/releases/tags/$TAG" 2>/dev/null || true)
 if [[ -z "$release_json" ]]; then
-  create_payload=$(python3 - "$TAG" "$CI_COMMIT_SHA" "$RELEASE_BODY" <<'PY'
+  create_payload=$(python3 - "$TAG" "$CI_COMMIT_SHA" "$RELEASE_BODY" "$PRERELEASE" <<'PY'
 import json
 import sys
 
@@ -57,18 +65,18 @@ print(json.dumps({
     "target_commitish": sys.argv[2],
     "name": f"PlugScribe {sys.argv[1]}",
     "body": sys.argv[3],
-    "prerelease": True,
+    "prerelease": sys.argv[4].lower() == "true",
 }))
 PY
 )
   release_json=$(request --request POST --header 'Content-Type: application/json' --data "$create_payload" "$API_ROOT/repos/$REPOSITORY/releases")
 else
   release_id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$release_json")
-  update_payload=$(python3 - "$RELEASE_BODY" <<'PY'
+  update_payload=$(python3 - "$RELEASE_BODY" "$PRERELEASE" <<'PY'
 import json
 import sys
 
-print(json.dumps({"body": sys.argv[1], "prerelease": True}))
+print(json.dumps({"body": sys.argv[1], "prerelease": sys.argv[2].lower() == "true"}))
 PY
 )
   release_json=$(request --request PATCH --header 'Content-Type: application/json' --data "$update_payload" "$API_ROOT/repos/$REPOSITORY/releases/$release_id")

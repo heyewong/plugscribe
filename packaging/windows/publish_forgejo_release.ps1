@@ -12,6 +12,8 @@ if ($Tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z]+\.\d+)?$') {
 }
 
 $Commit = $env:CI_COMMIT_SHA.ToLowerInvariant()
+$IsPrerelease = $Tag.Substring(1) -match '-'
+$Channel = if ($IsPrerelease) { ($Tag.Substring(1) -split '-', 2)[1].Split('.')[0] } else { 'stable' }
 $ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $env:USERPROFILE 'plugscribe-ci-artifacts' }
 $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $env:CI_PIPELINE_NUMBER, $Commit)
 
@@ -20,7 +22,7 @@ if (-not $Installer) { throw "release asset is missing in $ArtifactDir" }
 
 $ApiRoot = if ($env:FORGEJO_API_ROOT) { $env:FORGEJO_API_ROOT } else { throw 'FORGEJO_API_ROOT is required' }
 $Repository = if ($env:FORGEJO_REPOSITORY) { $env:FORGEJO_REPOSITORY } else { throw 'FORGEJO_REPOSITORY is required' }
-$Body = 'Windows x64 and macOS (Apple Silicon and Intel) beta release. Installers are unsigned; the operating system may require a manual confirmation before opening.'
+$Body = "Windows x64 and macOS (Apple Silicon and Intel) $Channel release. Installers are unsigned; the operating system may require a manual confirmation before opening."
 $Headers = @{ Authorization = "token $($env:FORGEJO_RELEASE_TOKEN)"; Accept = 'application/json' }
 
 $Release = $null
@@ -31,10 +33,10 @@ try {
 }
 
 if (-not $Release) {
-  $Payload = @{ tag_name = $Tag; target_commitish = $env:CI_COMMIT_SHA; name = "PlugScribe $Tag"; body = $Body; prerelease = $true } | ConvertTo-Json
+  $Payload = @{ tag_name = $Tag; target_commitish = $env:CI_COMMIT_SHA; name = "PlugScribe $Tag"; body = $Body; prerelease = $IsPrerelease } | ConvertTo-Json
   $Release = Invoke-RestMethod -Method Post -Uri "$ApiRoot/repos/$Repository/releases" -Headers $Headers -ContentType 'application/json' -Body $Payload
 } else {
-  $Payload = @{ body = $Body; prerelease = $true } | ConvertTo-Json
+  $Payload = @{ body = $Body; prerelease = $IsPrerelease } | ConvertTo-Json
   $Release = Invoke-RestMethod -Method Patch -Uri "$ApiRoot/repos/$Repository/releases/$($Release.id)" -Headers $Headers -ContentType 'application/json' -Body $Payload
 }
 

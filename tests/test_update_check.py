@@ -5,18 +5,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plugscribe.app import AppService
+from plugscribe.app import AppService, release_version
 from plugscribe.config import Config
 from plugscribe.credentials import MemoryCredentialStore
 from plugscribe.pipeline import Pipeline
 from plugscribe import ed25519
 from plugscribe.update_check import (
+    MANIFEST_URL,
     UpdateChecker,
     compare_versions,
     fetch_manifest,
     parse_version,
     platform_key,
 )
+from plugscribe import channels
 from plugscribe.update_signing import sign_manifest
 
 
@@ -54,6 +56,107 @@ def opener(payload: bytes):
     def _open(request, timeout=None):  # noqa: ARG001
         return FakeResponse(payload)
     return _open
+
+
+def channel_manifest(channel: str, release: str) -> bytes:
+    return json.dumps({
+        "schema": 1,
+        "product": "plugscribe",
+        "channel": channel,
+        "release": release,
+        "published_at": "2026-12-05T00:00:00Z",
+        "desktop": {
+            "darwin-arm64": {
+                "filename": "a.dmg",
+                "url": f"https://release.0ma.ai/dl/plugscribe/{channel}/v{release}/{'a' * 64}/a.dmg",
+                "size": 1,
+                "sha256": "a" * 64,
+            },
+        },
+    }).encode()
+
+
+def routed_opener(payloads: dict[str, bytes], *, failing: set[str] | None = None):
+    failing = failing or set()
+
+    def _open(request, timeout=None):  # noqa: ARG001
+        url = request.full_url
+        for channel, payload in payloads.items():
+            if f"/{channel}/latest.json" in url:
+                if channel in failing:
+                    raise OSError("offline")
+                return FakeResponse(payload)
+        raise OSError("unexpected feed")
+
+    return _open
+
+
+class ChannelTests(unittest.TestCase):
+    def test_chain_and_inference(self):
+        self.assertEqual(channels.candidates("stable"), ("stable",))
+        self.assertEqual(channels.candidates("beta"), ("stable", "beta"))
+        self.assertEqual(channels.candidates("alpha"), ("stable", "beta", "alpha"))
+        self.assertEqual(channels.infer("1.1.0"), "stable")
+        self.assertEqual(channels.infer("1.1.0-beta.1"), "beta")
+        self.assertEqual(channels.infer("1.1.0-alpha.1"), "alpha")
+        self.assertEqual(channels.infer("1.1.0-rc.1"), "beta")
+
+
+class MultiFeedTests(unittest.TestCase):
+    def checker(self, current: str, payloads: dict[str, bytes], *, failing=None, channel="beta"):
+        return UpdateChecker(
+            lambda: current,
+            channel_provider=lambda: channel,
+            opener=routed_opener(payloads, failing=failing),
+            platform_key=lambda: "darwin-arm64",
+        )
+
+    def test_beta_promotes_to_newer_stable(self):
+        status = self.checker("1.1.0-beta.1", {
+            "stable": channel_manifest("stable", "1.1.0"),
+            "beta": channel_manifest("beta", "1.1.0-beta.5"),
+        }).status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["latest"], "1.1.0")
+        self.assertEqual(status["feed"], "stable")
+
+    def test_newer_beta_wins_over_stable(self):
+        status = self.checker("1.1.0", {
+            "stable": channel_manifest("stable", "1.1.0"),
+            "beta": channel_manifest("beta", "1.2.0-beta.2"),
+        }, channel="beta").status(force=True)
+        self.assertEqual(status["latest"], "1.2.0-beta.2")
+        self.assertEqual(status["feed"], "beta")
+
+    def test_stable_client_never_reads_beta(self):
+        payload = channel_manifest("beta", "1.2.0-beta.1")
+        status = self.checker("1.1.0", {"stable": channel_manifest("stable", "1.1.0")},
+                              channel="stable").status(force=True)
+        self.assertEqual(status["state"], "up_to_date")
+        self.assertNotEqual(status.get("latest"), "1.2.0-beta.1")
+        self.assertNotEqual(status.get("feed"), "beta")
+
+    def test_stable_feed_with_wrong_channel_is_ignored(self):
+        status = self.checker("1.1.0-beta.1", {
+            "stable": channel_manifest("beta", "1.1.0"),
+            "beta": channel_manifest("beta", "1.1.0-beta.5"),
+        }).status(force=True)
+        self.assertEqual(status["latest"], "1.1.0-beta.5")
+        self.assertEqual(status["feed"], "beta")
+
+    def test_one_feed_failure_does_not_disable_the_other(self):
+        status = self.checker("1.1.0-beta.1", {
+            "stable": channel_manifest("stable", "1.1.0"),
+            "beta": channel_manifest("beta", "1.1.0-beta.5"),
+        }, failing={"stable"}).status(force=True)
+        self.assertEqual(status["latest"], "1.1.0-beta.5")
+
+    def test_all_feeds_failing_is_unavailable(self):
+        status = self.checker("1.1.0-beta.1", {
+            "stable": channel_manifest("stable", "1.1.0"),
+            "beta": channel_manifest("beta", "1.1.0-beta.5"),
+        }, failing={"stable", "beta"}).status(force=True)
+        self.assertEqual(status["state"], "unavailable")
 
 
 class VersionTests(unittest.TestCase):
@@ -153,7 +256,13 @@ class CheckerTests(unittest.TestCase):
             calls["count"] += 1
             return FakeResponse(manifest_bytes())
 
-        checker = UpdateChecker(lambda: "0.1.0-beta.6", opener=_opener, platform_key=lambda: "darwin-arm64", ttl=3600)
+        checker = UpdateChecker(
+            lambda: "0.1.0-beta.6",
+            url=MANIFEST_URL,
+            opener=_opener,
+            platform_key=lambda: "darwin-arm64",
+            ttl=3600,
+        )
         checker.status(force=True)
         checker.status(force=True)
         self.assertEqual(calls["count"], 2)
@@ -252,6 +361,27 @@ class AppServiceWiringTests(unittest.TestCase):
         self.assertEqual(service.update_status()["dismissed_announcement"], "2026-10-13-beta6")
         with self.assertRaises(ValueError):
             service.dismiss_announcement("")
+
+    def test_set_update_channel_persists(self):
+        result = self.service.set_update_channel("stable")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(self.service.update_channel(), "stable")
+        saved = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["update_channel"], "stable")
+
+    def test_pending_stable_promotes_after_matching_version(self):
+        self.service.set_update_channel("beta")
+        self.service._write_pending_channel(release_version(), "stable")
+        self.service._apply_pending_channel()
+        self.assertEqual(self.service.update_channel(), "stable")
+        self.assertFalse((self.root / "app" / "updates" / "pending-channel.json").exists())
+
+    def test_pending_channel_is_discarded_when_version_differs(self):
+        self.service.set_update_channel("beta")
+        self.service._write_pending_channel("9.9.9", "stable")
+        self.service._apply_pending_channel()
+        self.assertEqual(self.service.update_channel(), "beta")
+        self.assertFalse((self.root / "app" / "updates" / "pending-channel.json").exists())
 
 
 if __name__ == "__main__":

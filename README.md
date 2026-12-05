@@ -79,6 +79,8 @@ API Key 和 Token 通过系统钥匙串或本地文件读取，不写入明文�
 
 Windows 版暂不内置本地 Whisper / CUDA 引擎。安装包尚未做代码签名，系统可能显示安全提示。
 
+应用内可在“稳定版”和“测试版”之间切换。测试版会同时检查更高的正式版，安装完成后自动转正；更新包下载并校验后交给系统安装向导，不做静默替换。细节见 [`docs/product/UPDATE_MANIFEST.md`](docs/product/UPDATE_MANIFEST.md)。
+
 ## 快速开始（源码 / CLI）
 
 需要 Python 3.11+ 与 [FFmpeg](https://ffmpeg.org)。使用本机 Whisper 时还需要 `whisper-cli` 和 GGML 模型；桌面安装包已自带可用的本地运行环境。
