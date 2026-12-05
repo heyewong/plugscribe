@@ -1100,7 +1100,8 @@ class AppService:
                 formats = {kind for kind in ("markdown", "txt", "srt") if task[f"{kind}_path"]}
                 exporter = Exporter(pipeline.config.output_dir, formats=formats or {"markdown"},
                                     include_timestamps=pipeline.config.include_timestamps,
-                                    include_speakers=True)
+                                    include_speakers=True,
+                                    language=pipeline.config.ui_language)
                 exported = exporter.rewrite(task, updated)
                 pipeline.db.update_task(recording_id, **exported)
             except (OSError, RuntimeError, ValueError) as error:

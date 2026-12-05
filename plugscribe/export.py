@@ -24,13 +24,39 @@ def format_srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{milliseconds:03d}"
 
 
-def speaker_label(value: Any) -> str:
+_LABELS = {
+    "zh": {
+        "source_file": "原始文件",
+        "engine": "转录工具",
+        "local_audio": "本地音频",
+        "transcript": "逐字稿",
+        "no_speech": "> 未识别到有效语音。",
+        "speaker": "说话人",
+        "export_failed": "导出失败",
+    },
+    "en": {
+        "source_file": "Source file",
+        "engine": "Engine",
+        "local_audio": "Local audio",
+        "transcript": "Transcript",
+        "no_speech": "> No speech detected.",
+        "speaker": "Speaker",
+        "export_failed": "Export failed",
+    },
+}
+
+
+def _labels(language: str) -> dict[str, str]:
+    return _LABELS["en" if str(language).lower().startswith("en") else "zh"]
+
+
+def speaker_label(value: Any, language: str = "zh") -> str:
     label = str(value).strip()
     if not label:
         return ""
     if label.lower().startswith("speaker") or label.startswith("说话人"):
         return label
-    return f"说话人 {label}"
+    return f"{_labels(language)['speaker']} {label}"
 
 
 class ExportError(RuntimeError):
@@ -45,11 +71,14 @@ class Exporter:
         formats: set[str] | frozenset[str] | None = None,
         include_timestamps: bool = True,
         include_speakers: bool = True,
+        language: str = "zh",
     ):
         self.output_root = output_root
         self.formats = frozenset(formats or {"markdown"})
         self.include_timestamps = include_timestamps
         self.include_speakers = include_speakers
+        self.language = language
+        self.labels = _labels(language)
 
     def _read_existing_hash(self, directory: Path) -> str | None:
         result_path = directory / "transcript.json"
@@ -83,7 +112,7 @@ class Exporter:
         if use_timestamp:
             parts.append(f"[{format_timestamp(float(segment.get('start', 0)))}]")
         if self.include_speakers and segment.get("speaker") is not None:
-            parts.append((names or {}).get(str(segment["speaker"])) or speaker_label(segment["speaker"]))
+            parts.append((names or {}).get(str(segment["speaker"])) or speaker_label(segment["speaker"], self.language))
         parts.append(str(segment.get("text", "")).strip())
         return " ".join(part for part in parts if part)
 
@@ -91,16 +120,16 @@ class Exporter:
         lines = [
             f"# {Path(task['original_filename']).stem}",
             "",
-            f"- 原始文件：`{task['original_filename']}`",
-            f"- 转录工具：{transcript.get('processing', {}).get('engine', 'PlugScribe')}",
-            f"- 本地音频：[original]({audio_name})",
+            f"- {self.labels['source_file']}: `{task['original_filename']}`",
+            f"- {self.labels['engine']}: {transcript.get('processing', {}).get('engine', 'PlugScribe')}",
+            f"- {self.labels['local_audio']}: [original]({audio_name})",
             "",
-            "## 逐字稿",
+            f"## {self.labels['transcript']}",
             "",
         ]
         segments = transcript.get("segments") or []
         if not segments or not str(transcript.get("text") or "").strip():
-            lines.append("> 未识别到有效语音。")
+            lines.append(self.labels["no_speech"])
         else:
             for segment in segments:
                 lines.append(self._segment_line(segment, names=transcript.get("speaker_names")))
@@ -145,7 +174,7 @@ class Exporter:
         except ExportError:
             raise
         except (OSError, ValueError, json.JSONDecodeError) as error:
-            raise ExportError(f"导出失败：{error}") from error
+            raise ExportError(f"{self.labels['export_failed']}: {error}") from error
 
     def rewrite(self, task: Any, transcript: dict[str, Any], *, directory: Path | None = None, audio_name: str | None = None) -> dict[str, str]:
         """Rewrite generated transcripts without reading or copying the audio."""
@@ -185,4 +214,4 @@ class Exporter:
                 exported.update({"srt_path": str(srt_path), "srt_hash": file_hash(srt_path)})
             return exported
         except (OSError, ValueError, json.JSONDecodeError) as error:
-            raise ExportError(f"导出失败：{error}") from error
+            raise ExportError(f"{self.labels['export_failed']}: {error}") from error

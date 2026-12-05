@@ -572,6 +572,55 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("00:00:01,250 --> 00:00:02,500", srt)
         self.assertIn("说话人 1", srt)
 
+    def test_exporter_uses_english_labels_for_english_ui(self):
+        source_file = self.source / "formats.wav"
+        source_file.write_bytes(b"audio")
+        from plugscribe.util import file_hash
+        task = {
+            "id": "task", "content_hash": file_hash(source_file), "original_filename": "formats.wav",
+            "imported_path": str(source_file), "output_dir": None, "imported_at": "2026-09-13T00:00:00+08:00",
+            "discovered_at": "2026-09-13T00:00:00+08:00", "markdown_path": None, "markdown_hash": None,
+        }
+        transcript = {"text": "Hello\nWorld", "segments": [
+            {"start": 1.25, "end": 2.5, "text": "Hello", "speaker": "0"},
+            {"start": 2.5, "end": 4, "text": "World", "speaker": "1"},
+        ], "processing": {"engine": "MiniMax"}}
+        exported = Exporter(self.output, formats={"markdown", "txt", "srt"},
+                            include_timestamps=True, include_speakers=True, language="en").export(task, transcript)
+        markdown = Path(exported["markdown_path"]).read_text(encoding="utf-8")
+        self.assertIn("- Source file: `formats.wav`", markdown)
+        self.assertIn("- Engine: MiniMax", markdown)
+        self.assertIn("- Local audio: [original](original.wav)", markdown)
+        self.assertIn("## Transcript", markdown)
+        self.assertIn("[00:00:01] Speaker 0 Hello", markdown)
+        for chinese in ("原始文件", "转录工具", "本地音频", "逐字稿", "说话人"):
+            self.assertNotIn(chinese, markdown)
+        txt = Path(exported["txt_path"]).read_text(encoding="utf-8")
+        self.assertIn("Speaker 0 Hello", txt)
+        self.assertNotIn("说话人", txt)
+        srt = Path(exported["srt_path"]).read_text(encoding="utf-8")
+        self.assertIn("Speaker 1 World", srt)
+        self.assertNotIn("说话人", srt)
+
+    def test_pipeline_export_follows_ui_language(self):
+        self.config = Config(
+            source_dir=self.source, output_dir=self.output, app_data_dir=self.app_data,
+            model_path=self.config.model_path, stable_window_seconds=0,
+            retry_backoff_seconds=0, scan_interval_seconds=0.01,
+            output_formats=frozenset({"markdown"}), ui_language="en",
+        )
+        (self.source / "meeting.wav").write_bytes(b"fake wav bytes")
+        pipeline = self.make_pipeline()
+
+        pipeline.scan_once()
+
+        task = pipeline.db.list_tasks()[0]
+        markdown = Path(task["markdown_path"]).read_text(encoding="utf-8")
+        self.assertIn("- Source file: `meeting.wav`", markdown)
+        self.assertIn("- Engine: fake", markdown)
+        self.assertIn("## Transcript", markdown)
+        self.assertNotIn("原始文件", markdown)
+
     def test_benchmark_separates_text_and_segmentation_metrics(self):
         audio = self.source / "benchmark.mp3"
         audio.write_bytes(b"audio")

@@ -50,6 +50,7 @@ class Pipeline:
             formats=config.output_formats,
             include_timestamps=config.include_timestamps,
             include_speakers=config.include_speakers,
+            language=config.ui_language,
         )
         self.copy_func = copy_func or atomic_copy_verified
         self.title_service = title_service
