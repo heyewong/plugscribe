@@ -57,9 +57,19 @@ class WindowsDeviceIdentityTests(unittest.TestCase):
             self.assertEqual(info["manufacturer"], "Sony")
 
     def test_windows_disk_model_parses_cim_response(self):
-        response = SimpleNamespace(returncode=0, stdout='{"model":"SONY IC RECORDER USB Device"}')
+        response = SimpleNamespace(returncode=0, stdout='{"model":"SONY IC RECORDER USB Device","drive_type":2}')
         with patch("plugscribe.device.subprocess.run", return_value=response):
             self.assertEqual(_windows_disk_model(PureWindowsPath("F:/")), "SONY IC RECORDER USB Device")
+
+    def test_windows_fixed_disk_model_is_ignored(self):
+        response = SimpleNamespace(returncode=0, stdout='{"model":"Samsung SSD 990 PRO","drive_type":3}')
+        with patch("plugscribe.device.subprocess.run", return_value=response):
+            self.assertIsNone(_windows_disk_model(PureWindowsPath("C:/")))
+
+    def test_windows_generic_virtual_disk_model_is_ignored(self):
+        response = SimpleNamespace(returncode=0, stdout='{"model":"Microsoft 虚拟磁盘","drive_type":2}')
+        with patch("plugscribe.device.subprocess.run", return_value=response):
+            self.assertIsNone(_windows_disk_model(PureWindowsPath("H:/")))
 
     @unittest.skipUnless(os.name != "nt", "macOS volume paths are not Windows semantics")
     def test_macos_volume_and_capability_xml(self):
@@ -83,13 +93,13 @@ class WindowsDiskModelQueryTests(unittest.TestCase):
         device._disk_model_cache.clear()
 
     def test_disk_model_query_does_not_open_a_console_window(self):
-        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470","drive_type":2}')
         with patch("plugscribe.device.subprocess.run", return_value=response) as run:
             _windows_disk_model(PureWindowsPath("G:/"))
         self.assertEqual(run.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     def test_repeated_lookups_do_not_relaunch_powershell(self):
-        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470","drive_type":2}')
         with patch("plugscribe.device.subprocess.run", return_value=response) as run:
             first = _windows_disk_model(PureWindowsPath("G:/"))
             second = _windows_disk_model(PureWindowsPath("G:/"))
@@ -97,7 +107,7 @@ class WindowsDiskModelQueryTests(unittest.TestCase):
         self.assertEqual((first, second), ("PX470", "PX470"))
 
     def test_expired_cache_queries_again(self):
-        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470"}')
+        response = SimpleNamespace(returncode=0, stdout='{"model":"PX470","drive_type":2}')
         with patch("plugscribe.device.subprocess.run", return_value=response) as run:
             _windows_disk_model(PureWindowsPath("G:/"))
             _windows_disk_model(PureWindowsPath("G:/"), ttl=0)

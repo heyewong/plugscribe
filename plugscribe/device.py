@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 # launching a fresh PowerShell process on every poll.
 _DISK_MODEL_TTL_SECONDS = 60.0
 _disk_model_cache: dict[str, tuple[float, str | None]] = {}
+_GENERIC_DISK_MODEL = re.compile(r"(microsoft\s+(virtual|虚拟)\s*disk|virtual\s+disk|虚拟磁盘)", re.IGNORECASE)
 
 # The desktop shell and the pipeline both run without a console of their own, so
 # every console child would otherwise open its own window.
@@ -75,7 +76,7 @@ def _query_windows_disk_model(drive: str) -> str | None:
         "$logical=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='$drive'\";"
         "$partition=Get-CimAssociatedInstance -InputObject $logical -Association Win32_LogicalDiskToPartition | Select-Object -First 1;"
         "$disk=if($partition){Get-CimAssociatedInstance -InputObject $partition -Association Win32_DiskDriveToDiskPartition | Select-Object -First 1};"
-        "if($disk){[pscustomobject]@{model=$disk.Model}|ConvertTo-Json -Compress}"
+        "if($disk){[pscustomobject]@{model=$disk.Model;drive_type=$logical.DriveType}|ConvertTo-Json -Compress}"
     )
     try:
         result = subprocess.run(
@@ -89,8 +90,11 @@ def _query_windows_disk_model(drive: str) -> str | None:
         payload = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
-    model = payload.get("model") if isinstance(payload, dict) else None
-    return str(model).strip() or None if model else None
+    if not isinstance(payload, dict) or str(payload.get("drive_type")) != "2":
+        return None
+    model = payload.get("model")
+    text = str(model).strip() if model else ""
+    return text if text and not _GENERIC_DISK_MODEL.search(text) else None
 
 
 def _windows_disk_model(root: PurePath, *, ttl: float = _DISK_MODEL_TTL_SECONDS) -> str | None:

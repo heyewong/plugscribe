@@ -301,6 +301,14 @@ const EN: Record<string, string> = {
   "模型路径不能为空": "Model path cannot be empty",
 }
 
+// Backend status tokens are English. Translate them back when the UI is Chinese.
+const ZH: Record<string, string> = {
+  running: "运行中",
+  unknown: "未知",
+  stopped: "已停止",
+  stopping: "正在停止",
+}
+
 const LABELS: Record<Locale, string> = {
   "zh-CN": "简体中文",
   en: "English",
@@ -325,7 +333,7 @@ export function storedLocale(): Locale {
 }
 
 export function translate(locale: Locale, source: string, vars?: Record<string, string | number>): string {
-  const template = locale === "en" ? EN[source] ?? source : source
+  const template = locale === "en" ? EN[source] ?? source : ZH[source] ?? source
   if (!vars) return template
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? `{${key}}`))
 }
