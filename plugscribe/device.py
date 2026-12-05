@@ -127,7 +127,7 @@ def device_info(source_dir: Path, *, platform: str | None = None, resolver: Call
     return {
         "connected": connected,
         "status": "已连接" if connected else "等待设备",
-        "model": model or ("未知设备" if connected else None),
+        "model": model or None,
         "manufacturer": manufacturer,
         "volume": name,
         "volume_path": str(root),

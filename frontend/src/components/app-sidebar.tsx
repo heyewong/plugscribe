@@ -110,7 +110,7 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
         {securedBatch && (
           <div className="mx-1 flex items-center gap-2 rounded-md px-2 py-2 text-xs text-emerald-700 dark:text-emerald-400 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title={t("{device}：最近一次完整扫描中的录音均有校验通过的本地副本", { device: deviceName(statusDevice, t("录音设备")) })}>
             <CheckCircle2 className="size-4 shrink-0" />
-            <span className="truncate group-data-[collapsible=icon]:hidden">{t("最近核验 {count} 条已入库", { count: securedCount })}</span>
+            <span className="truncate group-data-[collapsible=icon]:hidden">{securedCount === 1 ? t("最近核验 1 条已入库") : t("最近核验 {count} 条已入库", { count: securedCount })}</span>
           </div>
         )}
         <SidebarMenu>

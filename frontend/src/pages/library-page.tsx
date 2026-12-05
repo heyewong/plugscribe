@@ -115,7 +115,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 pt-2 lg:px-5">
           <div className="mx-auto max-w-[920px]">
             <div className="mb-2 px-1 py-2 text-xs text-muted-foreground">
-              <span>{t("{count} 条录音", { count: filtered.length })}</span>
+              <span>{filtered.length === 1 ? t("1 条录音") : t("{count} 条录音", { count: filtered.length })}</span>
             </div>
             {grouped.length ? grouped.map(([label, recordings]) => (
               <section key={label} className="mb-7">
