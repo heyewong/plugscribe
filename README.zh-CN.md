@@ -33,7 +33,6 @@ PlugScribe 把这串动作压缩成一句话：
 - **零点击自动同步：** 插上录音笔，等结果就行——不用点“导入”，也不用自己记哪些已经处理过。内容哈希去重会自动跳过已转录文件，同时保留经过校验的本地备份；即使你之后清空录音笔，本地副本仍然安全。
 - **一键说话人记忆：** 在任意一份转录里给说话人命名一次并点击“记住”，PlugScribe 会保存本地声纹，之后所有录音都会自动用这个名字标注。
 - **本地优先隐私：** macOS 可用 `whisper.cpp` 完全离线运行 Whisper，敏感会议不出本机；也可在 macOS / Windows 接入 MiniMax 或自建 STT Hub。
-- **为长录音而生：** 静默跳过、自然停顿切片、跨分片说话人分离（`SPEAKER_00` / 声纹匹配），让 3 小时会议也保持准确一致。
 - **普通文件，永远属于你：** 直接输出 `Markdown`、`TXT`、`SRT` 到本地文件夹，适配 Obsidian、Logseq 或任意 PKM 工作流。
 
 ## PlugScribe vs. 专有 AI 录音卡
@@ -87,6 +86,8 @@ PlugScribe 把这串动作压缩成一句话：
 | macOS | Intel | 本机 Whisper、MiniMax、STT Hub |
 | Windows | x64 | MiniMax、STT Hub |
 
+桌面界面支持简体中文与 English；转录语言可独立设置为中文或英文。
+
 Windows 版暂不内置本地 Whisper / CUDA 引擎。安装包尚未做代码签名，系统可能显示安全提示。
 
 应用内可在“稳定版”和“测试版”之间切换。测试版会同时检查更高的正式版，安装完成后自动转正；更新包下载并校验后交给系统安装向导，不做静默替换。细节见 [`docs/product/UPDATE_MANIFEST.md`](docs/product/UPDATE_MANIFEST.md)。
@@ -111,7 +112,8 @@ python3 -m plugscribe init config.json
   "output_dir": "~/Documents/PlugScribe",
   "app_data_dir": "~/Library/Application Support/PlugScribe",
   "model_path": "~/Models/ggml-large-v3-turbo.bin",
-  "language": "zh"
+  "language": "zh",
+  "ui_language": "zh-CN"
 }
 ```
 

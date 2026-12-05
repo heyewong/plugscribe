@@ -32,7 +32,6 @@ PlugScribe reduces that entire workflow to one step: **Plug in your recorder, an
 - **Zero-Click Auto-Sync:** Just plug in your recorder and wait—no import buttons to click, no manual tracking of what's already transcribed. Content-hash deduplication skips processed files automatically, while keeping verified local backups safe even if you later clear your recorder.
 - **One-Click Speaker Memory:** Tag a speaker once in any transcript and click "Remember"—PlugScribe saves their local voiceprint and automatically labels them by name in all future recordings.
 - **Local-First Privacy:** Run Whisper locally on macOS (`whisper.cpp`) so sensitive meetings never leave your machine, or connect to cloud APIs (MiniMax / self-hosted STT Hub) on macOS & Windows.
-- **Built for Hours-Long Audio:** Smart silence skipping, pause-aware chunking, and cross-chunk speaker diarization (`SPEAKER_00` / voiceprint matching) keep 3-hour meetings accurate and consistent.
 - **Plain Files You Own:** Outputs clean `Markdown`, `TXT`, and `SRT` straight into your local folder—ready for **Obsidian**, **Logseq**, or any PKM workflow.
 
 ## PlugScribe vs. Proprietary AI Voice Recorders
@@ -81,6 +80,8 @@ Grab the latest public beta (`0.1.0-beta.12`) from [GitHub Releases](https://git
 
 > **Note:** Installers are not yet code-signed, so your OS may show a standard security prompt on first launch. In-app updates support switching between Stable and Beta channels with SHA-256 verification.
 
+The desktop interface is available in English and Simplified Chinese; the transcription language can be set independently to Chinese or English.
+
 ## Quick Start (CLI / Source)
 
 Requires **Python 3.11+** and **FFmpeg** (desktop installers bundle everything out of the box).
@@ -101,7 +102,8 @@ Edit `config.json` with at least your recorder source, output folder, and model 
   "output_dir": "~/Documents/PlugScribe",
   "app_data_dir": "~/Library/Application Support/PlugScribe",
   "model_path": "~/Models/ggml-large-v3-turbo.bin",
-  "language": "zh"
+  "language": "zh",
+  "ui_language": "zh-CN"
 }
 ```
 
