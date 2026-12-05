@@ -102,7 +102,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
         <section className="space-y-4">
           <div className="flex items-center gap-4">
             <div className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground"><BrandMark className="size-8" /></div>
-            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">当前版本 {snapshot.runtime?.release_version || "未获取"} · 更新通道：{CHANNEL_LABELS[channel] || channel}</p></div>
+            <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">当前版本 {snapshot.runtime?.release_version || "未获取"}</p></div>
           </div>
           <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
           <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
@@ -110,7 +110,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
             <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5">
               <div className="space-y-0.5">
                 <p className="text-sm font-medium">软件更新</p>
-                <p className="text-xs text-muted-foreground">当前版本 {snapshot.runtime?.release_version || "未知版本"} · 更新通道：{CHANNEL_LABELS[channel] || channel}</p>
+                <p className="text-xs text-muted-foreground">当前版本 {snapshot.runtime?.release_version || "未知版本"}</p>
               </div>
               <Button variant="outline" size="sm" onClick={check} disabled={checking}>
                 <RefreshCw className={checking ? "animate-spin" : undefined} />
