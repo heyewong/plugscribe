@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, ArrowUpRight, Download, Layers3, LoaderCircle, RefreshCw, Sparkles } from "lucide-react"
+import { AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Download, Layers3, LoaderCircle, RefreshCw, Sparkles } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { postAction } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import type { Snapshot, UpdateDownloadState, UpdateState } from "@/types"
 
 function updateLabel(update?: UpdateState): string {
@@ -89,6 +90,8 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
   const download = update?.download
   const installing = download?.state === "downloading" || download?.state === "launching"
   const downloadMessage = downloadLabel(download)
+  const upToDate = update?.state === "up_to_date"
+  const checkFailed = update?.state === "unavailable" || update?.state === "unsupported"
   return <>
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-5">
       <SidebarTrigger className="md:hidden" />
@@ -103,27 +106,60 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
           </div>
           <p className="text-base leading-7">让普通 USB 录音设备，变成你的 AI 录音卡。</p>
           <p className="text-sm text-muted-foreground">插入电脑，自动导入录音、转成文字并生成标题，导出 Markdown、TXT 或 SRT。</p>
-          <div className="space-y-2">
-            {available ? (
-              <div className="flex flex-wrap items-center gap-2">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium">软件更新</p>
+                <p className="text-xs text-muted-foreground">当前 {snapshot.runtime?.release_version || "未知版本"} · {CHANNEL_LABELS[channel] || channel}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={check} disabled={checking}>
+                <RefreshCw className={checking ? "animate-spin" : undefined} />
+                {checking ? "正在检查…" : "检查更新"}
+              </Button>
+            </div>
+            <div className="flex items-start gap-2.5 border-t bg-muted/40 px-4 py-3">
+              {available ? <Download className="mt-0.5 size-4 shrink-0 text-primary" /> : checkFailed ? <AlertCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CheckCircle2 className={cn("mt-0.5 size-4 shrink-0", upToDate ? "text-emerald-600" : "text-muted-foreground")} />}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-sm">{updateLabel(update)}</p>
+                <p className="text-xs text-muted-foreground">{available ? "下载并校验后会打开系统安装程序；录音库与设置保留。" : "需要手动安装时，可从官网下载最新安装包。"}</p>
+              </div>
+              {!available && <a href="https://0ma.ai/plugscribe/download" className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">手动下载<ArrowUpRight className="size-3" /></a>}
+            </div>
+            {available && (
+              <div className="flex flex-wrap gap-2 border-t px-4 py-3">
                 <Button onClick={install} disabled={installing}>{installing ? <LoaderCircle className="animate-spin" /> : <Download />}{installing ? "正在准备更新…" : "下载并安装"}</Button>
                 {update?.download_url && <Button variant="outline" asChild><a href={update.download_url}>仅下载安装包<ArrowUpRight /></a></Button>}
               </div>
-            ) : (
-              <Button asChild><a href="https://0ma.ai/plugscribe/download"><Download />下载与更新<ArrowUpRight /></a></Button>
             )}
-            <div className="flex items-center gap-3">
-              <Button variant="outline" size="sm" onClick={check} disabled={checking}><RefreshCw className={checking ? "animate-spin" : undefined} />{checking ? "正在检查…" : "检查更新"}</Button>
-              <span className="text-xs text-muted-foreground">{updateLabel(update)}</span>
+            {downloadMessage && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{downloadMessage}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium">更新通道</p>
+                <p className="text-xs text-muted-foreground">测试版会先收到新功能，可自动升级到更高的正式版。</p>
+              </div>
+              <div role="radiogroup" aria-label="更新通道" className="inline-flex shrink-0 rounded-lg border bg-muted p-0.5">
+                {(["stable", "beta"] as const).map((value) => {
+                  const selected = channel === value
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={switching}
+                      onClick={() => switchChannel(value)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+                        selected ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {selected && <Check className="size-3.5" />}
+                      {CHANNEL_LABELS[value]}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>更新通道</span>
-              <Button variant={channel === "stable" ? "secondary" : "outline"} size="sm" disabled={switching} onClick={() => switchChannel("stable")}>稳定版</Button>
-              <Button variant={channel === "beta" ? "secondary" : "outline"} size="sm" disabled={switching} onClick={() => switchChannel("beta")}>测试版</Button>
-              <span>测试版可自动升级到更高的正式版。</span>
-            </div>
-            {downloadMessage && <p className="text-xs text-muted-foreground">{downloadMessage}</p>}
-            <p className="text-xs text-muted-foreground">{available ? "下载并校验后打开安装程序；录音库与设置保留。" : "下载新版后按系统向导完成安装。录音库与设置保留。"}</p>
           </div>
         </section>
         <section className="overflow-hidden rounded-2xl border border-indigo-950/10 bg-[#171b35] text-white shadow-[0_12px_36px_-16px_rgba(35,43,93,0.4)]">
