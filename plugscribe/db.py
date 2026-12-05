@@ -237,9 +237,21 @@ class Database:
                 "scan_finished_at": "TEXT",
                 "verified_at": "TEXT",
             })
-            # Older builds persisted a localized fallback as the device model.
-            # Clear it so the UI can render its own localized fallback.
-            connection.execute("UPDATE devices SET model=NULL WHERE model='未知设备'")
+            # Older builds persisted localized fallbacks and generic Windows
+            # disk labels as device names. Clear them so the UI can render its
+            # own fallback instead of showing "Microsoft 虚拟磁盘" after an
+            # upgrade.
+            connection.execute(
+                """UPDATE devices SET model=NULL
+                   WHERE model='未知设备'
+                      OR LOWER(TRIM(model)) LIKE '%virtual disk%'
+                      OR model LIKE '%虚拟磁盘%'"""
+            )
+            connection.execute(
+                """UPDATE devices SET display_name=NULL
+                   WHERE LOWER(TRIM(display_name)) LIKE '%virtual disk%'
+                      OR display_name LIKE '%虚拟磁盘%'"""
+            )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_task_sources_source ON task_sources(source_id, last_seen_at)")
 
     @staticmethod

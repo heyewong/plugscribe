@@ -65,6 +65,19 @@ class M4BackendTests(unittest.TestCase):
         reopened = Database(path)
         self.assertIsNone(reopened.list_devices()[0]["model"])
 
+    def test_legacy_generic_windows_device_labels_are_cleared(self):
+        path = Path(self.tmp.name) / "legacy-windows-device.sqlite3"
+        database = Database(path)
+        database.upsert_device({
+            "stable_key": "filesystem-volume:legacy-windows",
+            "display_name": "Microsoft 虚拟磁盘",
+            "model": "Microsoft Virtual Disk",
+        })
+        reopened = Database(path)
+        device = reopened.list_devices()[0]
+        self.assertIsNone(device["display_name"])
+        self.assertIsNone(device["model"])
+
     def test_disconnected_source_retains_identity_after_connection(self):
         root = Path(self.tmp.name)
         source = root / "recorder" / "recordings"
