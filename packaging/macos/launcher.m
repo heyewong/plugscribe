@@ -56,7 +56,7 @@
     if ([key isEqualToString:@"gave_up"]) return [self localized:@"状态：已停止（自动重启已放弃）" english:@"Status: Stopped (auto-restart gave up)"];
     return [self localized:@"状态：正在启动" english:@"Status: Starting"];
 }
-- (void)setStatusKey:(NSString *)key {
+- (void)applyStatusKey:(NSString *)key {
     self.statusKey = key;
     if (self.statusLine) self.statusLine.title = [self statusTextForKey:key];
 }
@@ -95,7 +95,7 @@
     self.statusItem.menu = status;
 }
 - (void)buildMenus {
-    [self setStatusKey:@"starting"];
+    [self applyStatusKey:@"starting"];
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     NSString *iconPath = [[NSBundle mainBundle] pathForResource:@"PlugScribeMenu" ofType:@"png"];
     NSImage *statusIcon = iconPath ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
@@ -155,7 +155,7 @@
     }] resume];
 }
 - (void)showStartupFailure:(NSString *)detail {
-    [self setStatusKey:@"startup_failed"];
+    [self applyStatusKey:@"startup_failed"];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = [self localized:@"PlugScribe 无法启动" english:@"PlugScribe could not start"];
     alert.informativeText = detail;
@@ -175,7 +175,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.quitting) return;
             self.activeWork = active;
-            [self setStatusKey:!self.task.isRunning ? @"stopped" : error ? @"disconnected" : active ? @"processing" : @"idle"];
+            [self applyStatusKey:!self.task.isRunning ? @"stopped" : error ? @"disconnected" : active ? @"processing" : @"idle"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self pollStatus]; });
         });
     }] resume];
@@ -215,7 +215,7 @@
         if (answer != NSAlertFirstButtonReturn) return;
     }
     self.quitting = YES;
-    [self setStatusKey:@"quitting"];
+    [self applyStatusKey:@"quitting"];
     if (!self.task.isRunning) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
     [self.task terminate];
 }
@@ -238,12 +238,12 @@
         return;
     }
     if (self.restartAttempts >= 5) {
-        [self setStatusKey:@"gave_up"];
+        [self applyStatusKey:@"gave_up"];
         return;
     }
     self.restartAttempts += 1;
     NSTimeInterval delay = MIN(2.0 * (NSTimeInterval)self.restartAttempts, 10.0);
-    [self setStatusKey:@"restarting"];
+    [self applyStatusKey:@"restarting"];
     __weak PlugScribeDelegate *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         PlugScribeDelegate *strongSelf = weakSelf;
@@ -278,7 +278,7 @@
         return NO;
     }
     self.task = task;
-    [self setStatusKey:@"starting"];
+    [self applyStatusKey:@"starting"];
     [self waitForBackend];
     return YES;
 }
