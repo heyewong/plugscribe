@@ -1,4 +1,5 @@
 import { mockSnapshot } from "@/mock-data"
+import { storedLocale, translate } from "@/lib/i18n"
 import type { Recording, Snapshot, UpdateState, VoiceprintProfile } from "@/types"
 
 export function isActiveRecording(recording: Recording): boolean {
@@ -22,12 +23,12 @@ async function parseResponse<T>(response: Response): Promise<T> {
   try {
     payload = await response.json()
   } catch {
-    throw new Error("本地服务返回了无法读取的结果")
+    throw new Error(translate(storedLocale(), "本地服务返回了无法读取的结果"))
   }
   if (!response.ok || (payload && typeof payload === "object" && (payload as { accepted?: boolean }).accepted === false)) {
     const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {}
     const error = body as { error?: string; message?: string }
-    throw new ApiError(error.error || error.message || "操作失败", body)
+    throw new ApiError(error.error || error.message || translate(storedLocale(), "操作失败"), body)
   }
   return payload as T
 }
@@ -141,7 +142,7 @@ export async function patchAction<T = { accepted: boolean; message?: string }>(p
 }
 
 async function requestAction<T>(method: "POST" | "PATCH", path: string, body: Record<string, unknown>): Promise<T> {
-  if (useDemo) return { accepted: true, message: "演示操作已完成" } as T
+  if (useDemo) return { accepted: true, message: translate(storedLocale(), "演示操作已完成") } as T
   return parseResponse<T>(
     await fetch(path, {
       method,

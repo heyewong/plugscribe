@@ -11,6 +11,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { isActiveRecording, postAction } from "@/lib/api"
 import { groupLabel, recordingDate, recordingTitle } from "@/lib/format"
+import { useI18n } from "@/lib/i18n"
 import type { LibraryFilter } from "@/components/app-sidebar"
 import type { Snapshot } from "@/types"
 
@@ -21,6 +22,7 @@ interface LibraryPageProps {
 }
 
 export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPageProps) {
+  const { t, locale } = useI18n()
   const [query, setQuery] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [desktopDetail, setDesktopDetail] = useState(() => window.matchMedia("(min-width: 1280px)").matches)
@@ -60,11 +62,11 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
   const grouped = useMemo(() => {
     const groups = new Map<string, typeof filtered>()
     for (const recording of filtered) {
-      const label = groupLabel(recordingDate(recording))
+      const label = groupLabel(recordingDate(recording), locale)
       groups.set(label, [...(groups.get(label) || []), recording])
     }
     return [...groups.entries()]
-  }, [filtered])
+  }, [filtered, locale])
 
   const selected = snapshot.tasks.find((item) => item.id === selectedId)
   const device = (snapshot.devices !== undefined ? snapshot.devices : [{ ...snapshot.device, id: snapshot.device.id || "primary" }]).find((item) => item.id === selectedDevice)
@@ -74,14 +76,14 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
   const action = async (path: string, taskId?: string) => {
     try {
       const result = await postAction<{ accepted: boolean; message?: string }>(path, taskId ? { task_id: taskId } : {})
-      toast.success(result.message || "已提交")
+      toast.success(result.message || t("已提交"))
       await queryClient.invalidateQueries({ queryKey: ["snapshot"] })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "操作失败")
+      toast.error(error instanceof Error ? t(error.message) : t("操作失败"))
     }
   }
 
-  const title = selectedDevice ? device?.display_name || device?.model || "设备录音" : filter === "active" ? "处理中" : filter === "failed" ? "需处理" : "录音库"
+  const title = selectedDevice ? device?.display_name || device?.model || t("设备录音") : filter === "active" ? t("处理中") : filter === "failed" ? t("需处理") : t("录音库")
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -92,10 +94,10 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
           <div className="ml-auto flex items-center gap-1.5">
             <div className="relative hidden sm:block">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索录音" className="h-8 w-[260px] bg-muted/50 pl-8 pr-14 shadow-none" />
-              {query ? <button onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label="清除搜索"><X className="size-3.5" /></button> : <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">⌘K</kbd>}
+              <Input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("搜索录音")} className="h-8 w-[260px] bg-muted/50 pl-8 pr-14 shadow-none" />
+              {query ? <button onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label={t("清除搜索")}><X className="size-3.5" /></button> : <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">⌘K</kbd>}
             </div>
-            <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-8" aria-label="立即扫描" onClick={() => action("/api/actions/scan")}><RefreshCw className="size-4" /></Button></TooltipTrigger><TooltipContent>立即扫描</TooltipContent></Tooltip>
+            <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-8" aria-label={t("立即扫描")} onClick={() => action("/api/actions/scan")}><RefreshCw className="size-4" /></Button></TooltipTrigger><TooltipContent>{t("立即扫描")}</TooltipContent></Tooltip>
           </div>
         </header>
 
@@ -103,17 +105,17 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
           <div className="mx-4 mt-4 flex shrink-0 items-center gap-4 rounded-lg border bg-card px-4 py-3 lg:mx-5">
             <div className="size-2 rounded-full bg-emerald-500" />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">已连接</div>
-              {visibleBatch?.source_available && <div className="mt-0.5 text-xs text-muted-foreground">扫描到 {visibleBatch.files_seen || 0} 条 · 新增 {visibleBatch.new_recordings || 0}</div>}
+              <div className="text-sm font-medium">{t("已连接")}</div>
+              {visibleBatch?.source_available && <div className="mt-0.5 text-xs text-muted-foreground">{t("扫描到 {files} 条 · 新增 {new}", { files: visibleBatch.files_seen || 0, new: visibleBatch.new_recordings || 0 })}</div>}
             </div>
-            {batchSecured && <div className="whitespace-nowrap text-xs font-medium text-emerald-700 dark:text-emerald-400">✓ 已全部入库</div>}
+            {batchSecured && <div className="whitespace-nowrap text-xs font-medium text-emerald-700 dark:text-emerald-400">{t("✓ 已全部入库")}</div>}
           </div>
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 pt-2 lg:px-5">
           <div className="mx-auto max-w-[920px]">
             <div className="mb-2 px-1 py-2 text-xs text-muted-foreground">
-              <span>{filtered.length} 条录音</span>
+              <span>{t("{count} 条录音", { count: filtered.length })}</span>
             </div>
             {grouped.length ? grouped.map(([label, recordings]) => (
               <section key={label} className="mb-7">
@@ -134,7 +136,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
               </section>
             )) : (
               <div className="grid min-h-[420px] place-items-center text-center">
-                <div><Filter className="mx-auto size-7 text-muted-foreground/50" /><div className="mt-3 text-sm font-medium">没有匹配的录音</div><Button variant="ghost" size="sm" className="mt-2" onClick={() => setQuery("")}>清除筛选</Button></div>
+                <div><Filter className="mx-auto size-7 text-muted-foreground/50" /><div className="mt-3 text-sm font-medium">{t("没有匹配的录音")}</div><Button variant="ghost" size="sm" className="mt-2" onClick={() => setQuery("")}>{t("清除筛选")}</Button></div>
               </div>
             )}
           </div>
@@ -149,7 +151,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
       {!desktopDetail && (
         <Sheet open={Boolean(selectedId)} onOpenChange={(open) => !open && setSelectedId(null)}>
           <SheetContent className="w-full p-0 sm:max-w-[440px]" side="right" showCloseButton={false}>
-            <SheetTitle className="sr-only">录音详情</SheetTitle>
+            <SheetTitle className="sr-only">{t("录音详情")}</SheetTitle>
             {selectedId && <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />}
           </SheetContent>
         </Sheet>

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { fetchSnapshot, postAction } from "@/lib/api"
+import { normalizeLocale, useI18n } from "@/lib/i18n"
 import { LibraryPage } from "@/pages/library-page"
 import type { Snapshot } from "@/types"
 
@@ -26,10 +27,16 @@ export default function App() {
 function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => void }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { setLocale } = useI18n()
   const [filter, setFilter] = useState<LibraryFilter>("all")
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null)
   const aboutActive = location.pathname === "/about"
   const settingsActive = location.pathname.startsWith("/settings")
+
+  useEffect(() => {
+    const configured = snapshot.settings?.ui_language
+    if (typeof configured === "string") setLocale(normalizeLocale(configured), { persist: false })
+  }, [setLocale, snapshot.settings?.ui_language])
 
   useEffect(() => {
     if (!snapshot.configured && !settingsActive && !aboutActive) navigate("/settings", { replace: true })
@@ -75,6 +82,7 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
 }
 
 function AnnouncementBanner({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => void }) {
+  const { t } = useI18n()
   const update = snapshot.runtime?.update
   const announcement = update?.announcement
   const [busy, setBusy] = useState(false)
@@ -101,8 +109,8 @@ function AnnouncementBanner({ snapshot, onRefresh }: { snapshot: Snapshot; onRef
         <div className="text-sm font-medium">{announcement.title}</div>
         {announcement.body && <div className="mt-0.5 text-xs leading-5 opacity-80">{announcement.body}</div>}
       </div>
-      {announcement.url && <a className="shrink-0 self-center text-xs underline" href={announcement.url} target="_blank" rel="noreferrer">了解更多</a>}
-      <Button variant="ghost" size="sm" className="shrink-0" onClick={dismiss} disabled={busy}>关闭</Button>
+      {announcement.url && <a className="shrink-0 self-center text-xs underline" href={announcement.url} target="_blank" rel="noreferrer">{t("了解更多")}</a>}
+      <Button variant="ghost" size="sm" className="shrink-0" onClick={dismiss} disabled={busy}>{t("关闭")}</Button>
     </div>
   )
 }
@@ -112,5 +120,6 @@ function Splash() {
 }
 
 function Failure({ onRetry }: { onRetry: () => void }) {
-  return <div className="grid min-h-svh place-items-center bg-background p-6"><div className="text-center"><AlertCircle className="mx-auto size-7 text-destructive" /><div className="mt-3 text-sm font-medium">无法连接 PlugScribe</div><Button className="mt-4" size="sm" variant="outline" onClick={onRetry}>重试</Button></div></div>
+  const { t } = useI18n()
+  return <div className="grid min-h-svh place-items-center bg-background p-6"><div className="text-center"><AlertCircle className="mx-auto size-7 text-destructive" /><div className="mt-3 text-sm font-medium">{t("无法连接 PlugScribe")}</div><Button className="mt-4" size="sm" variant="outline" onClick={onRetry}>{t("重试")}</Button></div></div>
 }

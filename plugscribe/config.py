@@ -71,6 +71,7 @@ class Config:
     app_data_dir: Path
     model_path: Path
     language: str = "zh"
+    ui_language: str = "zh-CN"
     whisper_cli: str = "whisper-cli"
     ffmpeg: str = "ffmpeg"
     scan_interval_seconds: float = 10.0
@@ -119,6 +120,8 @@ class Config:
     sources: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.ui_language not in {"zh-CN", "en"}:
+            raise ValueError("ui_language 必须是 zh-CN 或 en")
         if self.update_channel is not None:
             object.__setattr__(self, "update_channel", channels.validate(self.update_channel))
         if not 0 <= self.diarization_num_speakers <= 20:
@@ -144,6 +147,7 @@ class Config:
             "app_data_dir": str(self.app_data_dir),
             "model_path": str(self.model_path),
             "language": self.language,
+            "ui_language": self.ui_language,
             "whisper_cli": self.whisper_cli,
             "ffmpeg": self.ffmpeg,
             "scan_interval_seconds": self.scan_interval_seconds,
@@ -351,6 +355,7 @@ class Config:
             app_data_dir=app_data_dir,
             model_path=model_path,
             language=str(values.get("language", "zh")),
+            ui_language=str(values.get("ui_language", "zh-CN")),
             whisper_cli=str(values.get("whisper_cli", "whisper-cli")),
             ffmpeg=str(values.get("ffmpeg", "ffmpeg")),
             scan_interval_seconds=float(values.get("scan_interval_seconds", 10)),
@@ -451,6 +456,7 @@ def write_example(path: str | Path) -> Path:
         "app_data_dir": str(expand_path(platform_support.default_app_data_dir())),
         "model_path": str(expand_path(platform_support.default_model_path())),
         "language": "zh",
+        "ui_language": "zh-CN",
         "whisper_cli": "whisper-cli",
         "ffmpeg": "ffmpeg",
         "scan_interval_seconds": 10,

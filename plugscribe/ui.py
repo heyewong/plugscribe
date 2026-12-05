@@ -754,6 +754,8 @@ def make_handler(service: Any):
                     if not isinstance(values.get("enabled"), bool):
                         raise ValueError("登录启动开关参数无效")
                     self._json(service.login_start(values["enabled"]))
+                elif path == "/api/settings/ui-language":
+                    self._json(service.set_ui_language(str(values.get("ui_language") or "")))
                 elif path == "/api/settings/title-provider":
                     result = service.save_title_provider(values)
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)

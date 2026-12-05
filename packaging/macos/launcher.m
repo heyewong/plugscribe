@@ -25,11 +25,22 @@
 @end
 
 @implementation PlugScribeDelegate
+- (BOOL)usesEnglish {
+    NSString *path = [self.supportDir stringByAppendingPathComponent:@"config.json"];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) return NO;
+    NSDictionary *config = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSString *language = [config isKindOfClass:[NSDictionary class]] ? config[@"ui_language"] : nil;
+    return [language isKindOfClass:[NSString class]] && [language hasPrefix:@"en"];
+}
+- (NSString *)localized:(NSString *)chinese english:(NSString *)english {
+    return [self usesEnglish] ? english : chinese;
+}
 - (void)buildMenus {
     NSMenu *app = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
-    [app addItemWithTitle:@"打开录音库" action:@selector(showWindow:) keyEquivalent:@"o"].target = self;
+    [app addItemWithTitle:[self localized:@"打开录音库" english:@"Open Library"] action:@selector(showWindow:) keyEquivalent:@"o"].target = self;
     [app addItem:[NSMenuItem separatorItem]];
-    [app addItemWithTitle:@"退出 PlugScribe" action:@selector(requestQuit:) keyEquivalent:@"q"].target = self;
+    [app addItemWithTitle:[self localized:@"退出 PlugScribe" english:@"Quit PlugScribe"] action:@selector(requestQuit:) keyEquivalent:@"q"].target = self;
     NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"PlugScribe" action:nil keyEquivalent:@""];
     root.submenu = app;
     NSMenu *main = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
@@ -37,16 +48,16 @@
     // WKWebView relies on the responder chain for standard text commands.
     // Without an Edit menu macOS does not route common key equivalents such
     // as Command-V and Command-A into password and text fields.
-    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"编辑"];
-    [edit addItemWithTitle:@"撤销" action:@selector(undo:) keyEquivalent:@"z"];
-    NSMenuItem *redo = [edit addItemWithTitle:@"重做" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:[self localized:@"编辑" english:@"Edit"]];
+    [edit addItemWithTitle:[self localized:@"撤销" english:@"Undo"] action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redo = [edit addItemWithTitle:[self localized:@"重做" english:@"Redo"] action:@selector(redo:) keyEquivalent:@"Z"];
     redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [edit addItem:[NSMenuItem separatorItem]];
-    [edit addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
-    [edit addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
-    [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
-    [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
-    NSMenuItem *editRoot = [[NSMenuItem alloc] initWithTitle:@"编辑" action:nil keyEquivalent:@""];
+    [edit addItemWithTitle:[self localized:@"剪切" english:@"Cut"] action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:[self localized:@"复制" english:@"Copy"] action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:[self localized:@"粘贴" english:@"Paste"] action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:[self localized:@"全选" english:@"Select All"] action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenuItem *editRoot = [[NSMenuItem alloc] initWithTitle:[self localized:@"编辑" english:@"Edit"] action:nil keyEquivalent:@""];
     editRoot.submenu = edit;
     [main addItem:editRoot];
     NSApp.mainMenu = main;
@@ -58,11 +69,11 @@
     statusIcon.template = YES;
     self.statusItem.button.image = statusIcon;
     NSMenu *status = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
-    [status addItemWithTitle:@"打开录音库" action:@selector(showWindow:) keyEquivalent:@""].target = self;
-    self.statusLine = [status addItemWithTitle:@"状态：正在启动" action:nil keyEquivalent:@""];
+    [status addItemWithTitle:[self localized:@"打开录音库" english:@"Open Library"] action:@selector(showWindow:) keyEquivalent:@""].target = self;
+    self.statusLine = [status addItemWithTitle:[self localized:@"状态：正在启动" english:@"Status: Starting"] action:nil keyEquivalent:@""];
     self.statusLine.enabled = NO;
     [status addItem:[NSMenuItem separatorItem]];
-    [status addItemWithTitle:@"退出 PlugScribe" action:@selector(requestQuit:) keyEquivalent:@""].target = self;
+    [status addItemWithTitle:[self localized:@"退出 PlugScribe" english:@"Quit PlugScribe"] action:@selector(requestQuit:) keyEquivalent:@""].target = self;
     self.statusItem.menu = status;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -83,7 +94,7 @@
 }
 - (void)waitForBackend {
     if (self.quitting) return;
-    if (!self.task.isRunning) { [self showStartupFailure:@"本地服务未启动。请确认旧版没有运行，并检查 PlugScribe 日志。"]; return; }
+    if (!self.task.isRunning) { [self showStartupFailure:[self localized:@"本地服务未启动。请确认旧版没有运行，并检查 PlugScribe 日志。" english:@"The local service did not start. Make sure an older copy is not running, then check the PlugScribe log."]]; return; }
     NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:8765/api/runtime"];
     [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         (void)data;
@@ -95,7 +106,7 @@
                 [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:8765/"]]];
                 [self pollStatus];
             } else if (++self.startupAttempts >= 60) {
-                [self showStartupFailure:@"本地服务启动超时。请检查 PlugScribe 日志后重新打开。"];
+                [self showStartupFailure:[self localized:@"本地服务启动超时。请检查 PlugScribe 日志后重新打开。" english:@"The local service timed out. Check the PlugScribe log and reopen the app."]];
             } else {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self waitForBackend]; });
             }
@@ -103,9 +114,9 @@
     }] resume];
 }
 - (void)showStartupFailure:(NSString *)detail {
-    self.statusLine.title = @"状态：启动失败";
+    self.statusLine.title = [self localized:@"状态：启动失败" english:@"Status: Startup failed"];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"PlugScribe 无法启动";
+    alert.messageText = [self localized:@"PlugScribe 无法启动" english:@"PlugScribe could not start"];
     alert.informativeText = detail;
     [alert runModal];
 }
@@ -123,7 +134,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.quitting) return;
             self.activeWork = active;
-            self.statusLine.title = !self.task.isRunning ? @"状态：已停止" : error ? @"状态：连接中断" : active ? @"状态：处理中" : @"状态：空闲";
+            self.statusLine.title = !self.task.isRunning ? [self localized:@"状态：已停止" english:@"Status: Stopped"] : error ? [self localized:@"状态：连接中断" english:@"Status: Disconnected"] : active ? [self localized:@"状态：处理中" english:@"Status: Processing"] : [self localized:@"状态：空闲" english:@"Status: Idle"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self pollStatus]; });
         });
     }] resume];
@@ -153,17 +164,17 @@
     if (self.quitting) return;
     if ([self hasActiveWorkNow]) {
         NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = @"还有录音正在处理";
-        alert.informativeText = @"停止并退出会尽快结束当前处理。已完整复制的录音仍留在本机；下次打开时，这条录音可能需要重新转录。";
-        [alert addButtonWithTitle:@"停止并退出"];
-        [alert addButtonWithTitle:@"继续后台运行"];
-        [alert addButtonWithTitle:@"取消"];
+        alert.messageText = [self localized:@"还有录音正在处理" english:@"A recording is still processing"];
+        alert.informativeText = [self localized:@"停止并退出会尽快结束当前处理。已完整复制的录音仍留在本机；下次打开时，这条录音可能需要重新转录。" english:@"Stopping and quitting ends the current processing as soon as possible. Recordings that were fully copied stay on this Mac; this recording may need to be transcribed again next time."];
+        [alert addButtonWithTitle:[self localized:@"停止并退出" english:@"Stop and Quit"]];
+        [alert addButtonWithTitle:[self localized:@"继续后台运行" english:@"Keep Running in Background"]];
+        [alert addButtonWithTitle:[self localized:@"取消" english:@"Cancel"]];
         NSModalResponse answer = [alert runModal];
         if (answer == NSAlertSecondButtonReturn) { [self.window orderOut:nil]; return; }
         if (answer != NSAlertFirstButtonReturn) return;
     }
     self.quitting = YES;
-    self.statusLine.title = @"状态：正在退出";
+    self.statusLine.title = [self localized:@"状态：正在退出" english:@"Status: Quitting"];
     if (!self.task.isRunning) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
     [self.task terminate];
 }
@@ -186,12 +197,12 @@
         return;
     }
     if (self.restartAttempts >= 5) {
-        self.statusLine.title = @"状态：已停止（自动重启已放弃）";
+        self.statusLine.title = [self localized:@"状态：已停止（自动重启已放弃）" english:@"Status: Stopped (auto-restart gave up)"];
         return;
     }
     self.restartAttempts += 1;
     NSTimeInterval delay = MIN(2.0 * (NSTimeInterval)self.restartAttempts, 10.0);
-    self.statusLine.title = @"状态：正在重启服务";
+    self.statusLine.title = [self localized:@"状态：正在重启服务" english:@"Status: Restarting service"];
     __weak PlugScribeDelegate *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         PlugScribeDelegate *strongSelf = weakSelf;
@@ -226,7 +237,7 @@
         return NO;
     }
     self.task = task;
-    self.statusLine.title = @"状态：正在启动";
+    self.statusLine.title = [self localized:@"状态：正在启动" english:@"Status: Starting"];
     [self waitForBackend];
     return YES;
 }
@@ -281,8 +292,8 @@ int main(int argc, const char **argv) {
         delegate.userExitMarker = [support stringByAppendingPathComponent:@"user-exit.json"];
         if (![delegate startBackend]) {
             NSAlert *alert = [[NSAlert alloc] init];
-            alert.messageText = @"PlugScribe 无法启动";
-            alert.informativeText = delegate.lastLaunchError ?: @"无法启动本地服务";
+            alert.messageText = [delegate localized:@"PlugScribe 无法启动" english:@"PlugScribe could not start"];
+            alert.informativeText = delegate.lastLaunchError ?: [delegate localized:@"无法启动本地服务" english:@"Could not start the local service"];
             [alert runModal];
             return 1;
         }

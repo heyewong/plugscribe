@@ -14,6 +14,7 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/components/ui/sidebar"
+import { useI18n } from "@/lib/i18n"
 import type { DeviceState, Snapshot } from "@/types"
 
 export type LibraryFilter = "all" | "active" | "failed"
@@ -30,11 +31,12 @@ interface AppSidebarProps {
   onAbout: () => void
 }
 
-function deviceName(device: DeviceState) {
-  return device.display_name || [device.manufacturer, device.model].filter(Boolean).join(" ") || "录音设备"
+function deviceName(device: DeviceState, fallback: string) {
+  return device.display_name || [device.manufacturer, device.model].filter(Boolean).join(" ") || fallback
 }
 
 export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevice, onSettings, settingsActive, aboutActive, onAbout }: AppSidebarProps) {
+  const { t } = useI18n()
   const devices = snapshot.devices !== undefined
     ? snapshot.devices
     : [{ ...snapshot.device, id: snapshot.device.id || "primary" }]
@@ -58,24 +60,24 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>录音库</SidebarGroupLabel>
+          <SidebarGroupLabel>{t("录音库")}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton tooltip="全部录音" isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "all"} onClick={() => chooseFilter("all")}>
-                  <Library /><span>全部录音</span>
+                <SidebarMenuButton tooltip={t("全部录音")} isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "all"} onClick={() => chooseFilter("all")}>
+                  <Library /><span>{t("全部录音")}</span>
                 </SidebarMenuButton>
                 <SidebarMenuBadge>{snapshot.summary.tasks}</SidebarMenuBadge>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton tooltip="处理中" isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "active"} onClick={() => chooseFilter("active")}>
-                  <Activity /><span>处理中</span>
+                <SidebarMenuButton tooltip={t("处理中")} isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "active"} onClick={() => chooseFilter("active")}>
+                  <Activity /><span>{t("处理中")}</span>
                 </SidebarMenuButton>
                 {snapshot.summary.active > 0 && <SidebarMenuBadge>{snapshot.summary.active}</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton tooltip="需处理" isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "failed"} onClick={() => chooseFilter("failed")}>
-                  <AlertCircle /><span>需处理</span>
+                <SidebarMenuButton tooltip={t("需处理")} isActive={!settingsActive && !aboutActive && !selectedDevice && filter === "failed"} onClick={() => chooseFilter("failed")}>
+                  <AlertCircle /><span>{t("需处理")}</span>
                 </SidebarMenuButton>
                 {snapshot.summary.failed > 0 && <SidebarMenuBadge className="text-destructive">{snapshot.summary.failed}</SidebarMenuBadge>}
               </SidebarMenuItem>
@@ -85,16 +87,16 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
         {devices.length > 0 && <>
           <SidebarSeparator />
           <SidebarGroup>
-            <SidebarGroupLabel>设备</SidebarGroupLabel>
+            <SidebarGroupLabel>{t("设备")}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {devices.slice(0, 5).map((device, index) => {
                 const id = device.id || `device-${index}`
                 return (
                   <SidebarMenuItem key={id}>
-                    <SidebarMenuButton tooltip={deviceName(device)} isActive={!settingsActive && !aboutActive && selectedDevice === id} onClick={() => onDevice(id)}>
+                    <SidebarMenuButton tooltip={deviceName(device, t("录音设备"))} isActive={!settingsActive && !aboutActive && selectedDevice === id} onClick={() => onDevice(id)}>
                       <span className="relative grid size-4 place-items-center"><AudioLines /><i className={`absolute -right-1 -top-1 size-1.5 rounded-full ring-2 ring-sidebar ${device.connected ? "bg-emerald-500" : "bg-muted-foreground/45"}`} /></span>
-                      <span>{deviceName(device)}</span>
+                      <span>{deviceName(device, t("录音设备"))}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )
@@ -106,20 +108,20 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
       </SidebarContent>
       <SidebarFooter className="gap-1 px-2 pb-3">
         {securedBatch && (
-          <div className="mx-1 flex items-center gap-2 rounded-md px-2 py-2 text-xs text-emerald-700 dark:text-emerald-400 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title={`${deviceName(statusDevice)}：最近一次完整扫描中的录音均有校验通过的本地副本`}>
+          <div className="mx-1 flex items-center gap-2 rounded-md px-2 py-2 text-xs text-emerald-700 dark:text-emerald-400 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title={t("{device}：最近一次完整扫描中的录音均有校验通过的本地副本", { device: deviceName(statusDevice, t("录音设备")) })}>
             <CheckCircle2 className="size-4 shrink-0" />
-            <span className="truncate group-data-[collapsible=icon]:hidden">最近核验 {securedCount} 条已入库</span>
+            <span className="truncate group-data-[collapsible=icon]:hidden">{t("最近核验 {count} 条已入库", { count: securedCount })}</span>
           </div>
         )}
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip="设置" isActive={settingsActive} onClick={onSettings}>
-              <Settings2 /><span>设置</span>
+            <SidebarMenuButton tooltip={t("设置")} isActive={settingsActive} onClick={onSettings}>
+              <Settings2 /><span>{t("设置")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip="关于 PlugScribe" isActive={aboutActive} onClick={onAbout}>
-              <Info /><span>关于 PlugScribe</span>
+            <SidebarMenuButton tooltip={t("关于 PlugScribe")} isActive={aboutActive} onClick={onAbout}>
+              <Info /><span>{t("关于 PlugScribe")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

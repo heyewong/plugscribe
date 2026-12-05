@@ -112,6 +112,30 @@ class SilenceBudgetTests(unittest.TestCase):
             values['skip_silence'] = False
             self.assertFalse(build_transcriber(Config.from_dict(values)).audio_options['skip_silence'])
 
+    def test_english_transcription_language_is_forwarded_to_providers(self):
+        for provider in ['local', 'minimax', 'stt-hub']:
+            if sys.platform == 'win32' and provider == 'local':
+                continue
+            config = Config.from_dict(dict(
+                source_dir=str(self.root),
+                output_dir=str(self.root / 'out'),
+                app_data_dir=str(self.root / 'data'),
+                transcription_provider=provider,
+                language='en',
+            ))
+            self.assertEqual(build_transcriber(config).language, 'en')
+
+    def test_minimax_sends_english_language_field_and_header(self):
+        chunk = self.audio('english.wav', [(1, 1000)])
+        adapter = MiniMaxTranscriber(None, 'ffmpeg', language='en')
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"text":"hello","segments":[{"start":0,"end":1,"text":"hello"}]}'
+        with patch('plugscribe.transcription.urlopen', return_value=response) as request:
+            adapter._request_chunk(chunk, 'fake-key')
+        sent = request.call_args.args[0]
+        self.assertIn(b'name="language"\r\n\r\nen\r\n', sent.data)
+        self.assertEqual(sent.headers['Language'], 'en')
+
     def test_silent_remote_audio_never_reads_key_or_sends_request(self):
         adapter = MiniMaxTranscriber(None, 'ffmpeg')
         with patch.object(adapter, '_split_audio', return_value=[]), \

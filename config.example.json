@@ -7,6 +7,7 @@
   "app_data_dir": "~/Library/Application Support/PlugScribe",
   "model_path": "~/Models/ggml-large-v3-turbo.bin",
   "language": "zh",
+  "ui_language": "zh-CN",
   "whisper_cli": "whisper-cli",
   "ffmpeg": "ffmpeg",
   "scan_interval_seconds": 10,

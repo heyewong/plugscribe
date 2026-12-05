@@ -14,6 +14,7 @@ import {
 import { StatusPill } from "@/components/status-pill"
 import { cn } from "@/lib/utils"
 import { formatDuration, formatTime, recordingDate, recordingTitle } from "@/lib/format"
+import { useI18n } from "@/lib/i18n"
 import type { Recording } from "@/types"
 
 interface RecordingRowProps {
@@ -26,16 +27,17 @@ interface RecordingRowProps {
 }
 
 export function RecordingRow({ recording, selected, onSelect, onRetry, onRetranscribe, onChanged }: RecordingRowProps) {
+  const { t, locale } = useI18n()
   const [requestingTitle, setRequestingTitle] = useState(false)
   const needsTitle = recording.stage === "completed" && !(Boolean(recording.topic_title?.trim()) && ["llm", "manual"].includes(recording.title_source || ""))
   const generateTitle = async () => {
     setRequestingTitle(true)
     try {
       await postAction(`/api/recordings/${encodeURIComponent(recording.id)}/title/generate`, {})
-      toast.success("已加入标题生成队列")
+      toast.success(t("已加入标题生成队列"))
       onChanged()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "无法生成标题")
+      toast.error(error instanceof Error ? t(error.message) : t("无法生成标题"))
     } finally {
       setRequestingTitle(false)
     }
@@ -63,13 +65,13 @@ export function RecordingRow({ recording, selected, onSelect, onRetry, onRetrans
         <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className="max-w-[52%] truncate" title={recording.filename}>{recording.filename}</span>
           <span aria-hidden="true">·</span>
-          <span>{formatDuration(recording.duration_seconds)}</span>
-          {recording.sources && recording.sources.length > 1 && <><span aria-hidden="true">·</span><span>{recording.sources.length} 个来源</span></>}
+          <span>{formatDuration(recording.duration_seconds, locale)}</span>
+          {recording.sources && recording.sources.length > 1 && <><span aria-hidden="true">·</span><span>{t("{count} 个来源", { count: recording.sources.length })}</span></>}
         </div>
       </div>
       <div className="flex items-center gap-3 pl-2">
         <div className="hidden min-w-[76px] text-right sm:block">
-          <div className="text-xs tabular-nums text-muted-foreground">{formatTime(recordingDate(recording))}</div>
+          <div className="text-xs tabular-nums text-muted-foreground">{formatTime(recordingDate(recording), locale)}</div>
           <div className="mt-1">{needsTitle ? <TitleAction busy={requestingTitle || recording.title_status === "generating"} onClick={generateTitle} /> : <StatusPill recording={recording} />}</div>
         </div>
         <DropdownMenu>
@@ -77,7 +79,7 @@ export function RecordingRow({ recording, selected, onSelect, onRetry, onRetrans
             <Button
               variant="ghost"
               size="icon"
-              aria-label={`${recordingTitle(recording)}的更多操作`}
+              aria-label={t("{title}的更多操作", { title: recordingTitle(recording) })}
               className="size-8 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               onClick={(event) => event.stopPropagation()}
             >
@@ -85,9 +87,9 @@ export function RecordingRow({ recording, selected, onSelect, onRetry, onRetrans
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-            {failed && <DropdownMenuItem onSelect={onRetry}><RotateCcw />重试</DropdownMenuItem>}
+            {failed && <DropdownMenuItem onSelect={onRetry}><RotateCcw />{t("重试")}</DropdownMenuItem>}
             {failed && <DropdownMenuSeparator />}
-            <DropdownMenuItem onSelect={onRetranscribe}>重新转录</DropdownMenuItem>
+            <DropdownMenuItem onSelect={onRetranscribe}>{t("重新转录")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

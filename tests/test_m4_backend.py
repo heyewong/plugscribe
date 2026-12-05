@@ -217,6 +217,38 @@ class M4BackendTests(unittest.TestCase):
         self.assertNotIn("never-return-this", json.dumps(settings))
         self.assertIsNotNone(service._pipeline.title_service)
 
+    def test_ui_language_is_independent_from_transcription_language(self):
+        root = Path(self.tmp.name)
+        source = root / "source"
+        source.mkdir()
+        config = Config(
+            source_dir=source,
+            output_dir=root / "output",
+            app_data_dir=root / "app-data",
+            model_path=root / "model.bin",
+            language="zh",
+            ui_language="zh-CN",
+        )
+        service = AppService(
+            root / "config.json",
+            initial_config=config,
+            pipeline_factory=lambda value: Pipeline(value, transcriber=object()),
+        )
+        self.assertEqual(service.public_settings()["ui_language"], "zh-CN")
+        result = service.set_ui_language("en")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(service.config.ui_language, "en")
+        self.assertEqual(service.config.language, "zh")
+        self.assertEqual(Config.load(root / "config.json").ui_language, "en")
+        with self.assertRaises(ValueError):
+            Config.from_dict({
+                "source_dir": str(source),
+                "output_dir": str(root / "output"),
+                "app_data_dir": str(root / "app-data"),
+                "model_path": str(root / "model.bin"),
+                "ui_language": "fr",
+            })
+
     def test_minimax_keychain_save_and_clear_never_persist_secret(self):
         root = Path(self.tmp.name)
         source = root / "source"

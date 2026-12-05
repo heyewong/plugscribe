@@ -6,6 +6,7 @@ import { ThemeProvider } from "next-themes"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import App from "./App"
 import "./index.css"
+import { I18nProvider, storedLocale } from "./lib/i18n"
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,9 +19,11 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
         <TooltipProvider delayDuration={250}>
-          <BrowserRouter>
-            <App />
-          </BrowserRouter>
+          <I18nProvider initialLocale={storedLocale()}>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </I18nProvider>
         </TooltipProvider>
       </ThemeProvider>
     </QueryClientProvider>

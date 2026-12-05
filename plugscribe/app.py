@@ -556,6 +556,7 @@ class AppService:
                 "output_dir": str(platform_support.default_library_dir()),
                 "model_path": str(platform_support.default_model_path()),
                 "language": "zh",
+                "ui_language": "zh-CN",
                 "transcription_provider": platform_support.default_provider(),
                 "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
                 "minimax_endpoint_profile": "minimax",
@@ -568,7 +569,7 @@ class AppService:
             }
         values = config.to_dict()
         allowed = {
-            "source_dir", "sources", "output_dir", "model_path", "language",
+            "source_dir", "sources", "output_dir", "model_path", "language", "ui_language",
             "scan_interval_seconds", "stable_window_seconds", "transcription_provider",
             "output_formats", "include_timestamps", "include_speakers",
             "title_enabled", "title_provider", "title_model",
@@ -839,6 +840,20 @@ class AppService:
         with self._lock:
             self._config = updated
         return {"accepted": True, "channel": target}
+
+    def set_ui_language(self, language: str) -> dict[str, Any]:
+        if language not in {"zh-CN", "en"}:
+            raise ValueError("界面语言必须是 zh-CN 或 en")
+        config = self.config
+        if config is None:
+            return {"accepted": False, "message": "尚未完成设置，无法切换界面语言"}
+        if config.ui_language == language:
+            return {"accepted": True, "ui_language": language}
+        updated = replace(config, ui_language=language)
+        atomic_write_json(self.config_path, updated.to_dict())
+        with self._lock:
+            self._config = updated
+        return {"accepted": True, "ui_language": language}
 
     def dismiss_announcement(self, announcement_id: str) -> dict[str, Any]:
         if not isinstance(announcement_id, str) or not announcement_id.strip():

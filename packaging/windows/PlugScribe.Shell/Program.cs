@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace PlugScribe.Shell;
@@ -26,15 +27,17 @@ internal sealed class ShellForm : Form
     readonly WebView2 web = new(); readonly HttpClient http = new();
     readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     Process? backend; bool closing; int port; string? lastLaunchError;
+    readonly bool english;
     string BaseUrl => $"http://127.0.0.1:{port}";
     public ShellForm(EventWaitHandle activation, Mutex mutex)
     {
         this.activation = activation; this.mutex = mutex;
+        english = UsesEnglish();
         Text = "PlugScribe"; Width = 1200; Height = 800; StartPosition = FormStartPosition.CenterScreen;
         var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "PlugScribe.ico");
         if (File.Exists(iconPath)) Icon = new Icon(iconPath);
         web.Dock = DockStyle.Fill; Controls.Add(web); tray.Icon = Icon ?? SystemIcons.Application; tray.Text = "PlugScribe"; tray.Visible = true;
-        var menu = new ContextMenuStrip(); menu.Items.Add("打开录音库", null, (_, _) => ShowWindow()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("退出 PlugScribe", null, async (_, _) => await ExitAsync()); tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => ShowWindow();
+        var menu = new ContextMenuStrip(); menu.Items.Add(english ? "Open Library" : "打开录音库", null, (_, _) => ShowWindow()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(english ? "Quit PlugScribe" : "退出 PlugScribe", null, async (_, _) => await ExitAsync()); tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => ShowWindow();
         Shown += async (_, _) => await StartAsync(); FormClosing += OnClosing;
         _ = Task.Run(() => { while (!closing) { if (activation.WaitOne(500) && !closing) BeginInvoke((Action)ShowWindow); } });
     }
@@ -42,6 +45,17 @@ internal sealed class ShellForm : Form
     static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
     static string SupportDirectory() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return d; }
     static string ConfigPath() => Path.Combine(SupportDirectory(), "config.json");
+    static bool UsesEnglish()
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(ConfigPath()));
+            return document.RootElement.TryGetProperty("ui_language", out var language)
+                && language.ValueKind == JsonValueKind.String
+                && (language.GetString() ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
     static string UserExitMarker() => Path.Combine(SupportDirectory(), "user-exit.json");
     async Task<bool> LaunchBackend()
     {
@@ -107,8 +121,8 @@ internal sealed class ShellForm : Form
         if (!await LaunchBackend())
         {
             var detail = lastLaunchError is null
-                ? "PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。"
-                : $"无法启动 PlugScribe 后端：\n{lastLaunchError}";
+                ? (english ? "The PlugScribe backend did not become ready in time. Check backend\\PlugScribeBackend.exe and the configuration file." : "PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。")
+                : (english ? $"Could not start the PlugScribe backend:\n{lastLaunchError}" : $"无法启动 PlugScribe 后端：\n{lastLaunchError}");
             StopBackend();
             MessageBox.Show(detail, "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Shutdown();
@@ -129,7 +143,7 @@ internal sealed class ShellForm : Form
         }
         catch (Exception error)
         {
-            MessageBox.Show($"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(english ? $"Could not initialize the built-in browser:\n{error.Message}" : $"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             StopBackend();
             Shutdown();
             return;
@@ -145,7 +159,7 @@ internal sealed class ShellForm : Form
             using var first = await http.PostAsJsonAsync(BaseUrl + "/api/lifecycle/exit", new { confirm = false });
             if ((int)first.StatusCode == 409)
             {
-                var choice = MessageBox.Show("仍有任务活动。是否停止任务并退出？\n选择“否”将继续后台运行。", "PlugScribe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                var choice = MessageBox.Show(english ? "A task is still active. Stop it and quit?\nChoose No to keep running in the background." : "仍有任务活动。是否停止任务并退出？\n选择“否”将继续后台运行。", "PlugScribe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (choice == DialogResult.Cancel) return;
                 if (choice == DialogResult.No) { Hide(); return; }
                 using var confirmed = await http.PostAsJsonAsync(BaseUrl + "/api/lifecycle/exit", new { confirm = true });

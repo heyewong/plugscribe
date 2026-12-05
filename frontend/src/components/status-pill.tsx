@@ -1,8 +1,10 @@
 import { AlertCircle, Check, CircleDashed, Clock3, LoaderCircle, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useI18n } from "@/lib/i18n"
 import type { Recording } from "@/types"
 
 export function StatusPill({ recording, compact = false }: { recording: Recording; compact?: boolean }) {
+  const { t } = useI18n()
   const failed = recording.status === "failed" || recording.stage === "failed"
   const active = ["importing", "transcribing", "exporting"].includes(recording.stage)
   const waiting = ["waiting", "waiting_stable", "imported", "discovered"].includes(recording.stage)
@@ -20,7 +22,7 @@ export function StatusPill({ recording, compact = false }: { recording: Recordin
       )}
     >
       <Icon className={cn("size-3.5", (active || titleGenerating) && "animate-spin", titlePending && "text-primary")} />
-      {!compact && <span>{titleGenerating ? "标题生成中" : titleFailed ? "标题生成失败" : titlePending ? "标题未生成" : recording.stage_label}</span>}
+      {!compact && <span>{titleGenerating ? t("标题生成中") : titleFailed ? t("标题生成失败") : titlePending ? t("标题未生成") : t(recording.stage_label)}</span>}
     </span>
   )
 }

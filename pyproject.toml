@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "plugscribe"
 version = "0.1.0"
-description = "Read-only audio import, transcription, and speaker diarization for ordinary voice recorders"
+description = "Local-first AI transcription and speaker diarization for ordinary USB voice recorders"
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "Apache-2.0" }

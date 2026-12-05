@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, fetchVoiceprints, postAction } from "@/lib/api"
+import { useI18n, type Locale } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import type { Snapshot, VoiceprintProfile } from "@/types"
 
@@ -158,6 +159,7 @@ function paneForPreflight(item: PreflightItem): Pane {
 }
 
 export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
+  const { t, locale, setLocale } = useI18n()
   const initial = useMemo(() => settingsFrom(snapshot), [snapshot])
   const [pane, setPane] = useState<Pane>("transcription")
   const [form, setForm] = useState(initial)
@@ -198,7 +200,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       const result = await postAction<{ path?: string }>("/api/settings/choose", { kind })
       if (result.path) set(kind, result.path)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "无法选择路径")
+      toast.error(error instanceof Error ? t(error.message) : t("无法选择路径"))
     }
   }
 
@@ -208,7 +210,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       if (!result.path || form.sources.includes(result.path)) return
       setForm((current) => ({ ...current, source_dir: current.source_dir || result.path || "", sources: [...current.sources, result.path as string] }))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "无法选择路径")
+      toast.error(error instanceof Error ? t(error.message) : t("无法选择路径"))
     }
   }
 
@@ -220,17 +222,17 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const save = async () => {
     if (form.transcription_provider === "minimax" && !form.minimax_api_key_configured && !form.minimax_api_key) {
       setPane("transcription")
-      toast.error("请先填写 MiniMax API Key")
+      toast.error(t("请先填写 MiniMax API Key"))
       return
     }
     if (form.transcription_provider === "stt-hub" && !form.stt_hub_api_key_configured && !form.stt_hub_api_key) {
       setPane("transcription")
-      toast.error("请先填写 STT Hub Token")
+      toast.error(t("请先填写 STT Hub Token"))
       return
     }
     if (form.title_enabled && !form.title_credentials_configured && !apiKey) {
       setPane("titles")
-      toast.error("请先填写 DeepSeek API Key")
+      toast.error(t("请先填写 DeepSeek API Key"))
       return
     }
     setSaving(true)
@@ -267,19 +269,19 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
         })
       }
       setApiKey("")
-      toast.success("设置已保存")
+      toast.success(t("设置已保存"))
       allowSnapshotReset.current = true
       onSaved()
     } catch (error) {
       const failures = preflightErrors(error)
       if (failures.length) {
         setPane(paneForPreflight(failures[0]))
-        toast.error("设置未保存", {
+        toast.error(t("设置未保存"), {
           description: (
             <ul className="mt-1 list-disc space-y-1 pl-4 text-left">
               {failures.map((item, index) => (
                 <li key={`${item.key}-${index}`}>
-                  {item.label}：{item.message}
+                  {t(item.label)}：{item.message}
                   {item.next_step && <span className="text-muted-foreground">（{item.next_step}）</span>}
                 </li>
               ))}
@@ -288,7 +290,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
           duration: 10000,
         })
       } else {
-        toast.error(error instanceof Error ? error.message : "保存失败")
+        toast.error(error instanceof Error ? t(error.message) : t("保存失败"))
       }
     } finally {
       setSaving(false)
@@ -299,10 +301,10 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     setChecking(true)
     try {
       const result = await postAction<{ available?: boolean; message?: string }>("/api/settings/title-provider/check", apiKey ? { api_key: apiKey } : {})
-      if (result.available === false) throw new Error(result.message || "连接不可用")
-      toast.success("DeepSeek 验证成功")
+      if (result.available === false) throw new Error(result.message || t("连接不可用"))
+      toast.success(t("DeepSeek 验证成功"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "检查失败")
+      toast.error(error instanceof Error ? t(error.message) : t("检查失败"))
     } finally {
       setChecking(false)
     }
@@ -313,13 +315,13 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     try {
       const result = await postAction<{ available?: boolean; reachable?: boolean; message?: string }>("/api/settings/minimax-credentials/check", form.minimax_api_key ? { api_key: form.minimax_api_key } : {})
       if (result.reachable && result.available === false) {
-        toast.error("未能完成验证，请稍后重试")
+        toast.error(t("未能完成验证，请稍后重试"))
         return
       }
-      if (result.available === false) throw new Error(result.message || "连接不可用")
-      toast.success("MiniMax 验证成功，可以转录")
+      if (result.available === false) throw new Error(result.message || t("连接不可用"))
+      toast.success(t("MiniMax 验证成功，可以转录"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "验证失败")
+      toast.error(error instanceof Error ? t(error.message) : t("验证失败"))
     } finally {
       setMinimaxChecking(false)
     }
@@ -333,10 +335,10 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     try {
       await postAction("/api/settings/minimax-credentials", { action: "clear" })
       setForm((current) => ({ ...current, minimax_api_key: "", minimax_api_key_configured: false, minimax_credential_source: "none" }))
-      toast.success("MiniMax API Key 已清除")
+      toast.success(t("MiniMax API Key 已清除"))
       onSaved()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "清除失败")
+      toast.error(error instanceof Error ? t(error.message) : t("清除失败"))
     }
   }
 
@@ -344,10 +346,10 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     try {
       await postAction("/api/settings/stt-hub-credentials", { action: "clear" })
       setForm((current) => ({ ...current, stt_hub_api_key: "", stt_hub_api_key_configured: false }))
-      toast.success("STT Hub Token 已清除")
+      toast.success(t("STT Hub Token 已清除"))
       onSaved()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "清除失败")
+      toast.error(error instanceof Error ? t(error.message) : t("清除失败"))
     }
   }
 
@@ -355,12 +357,26 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     setInstallingModel(true)
     try {
       await postAction("/api/local-runtime/install", {})
-      toast.success("本机 Whisper 模型已安装")
+      toast.success(t("本机 Whisper 模型已安装"))
       onSaved()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "模型安装失败，可重试")
+      toast.error(error instanceof Error ? t(error.message) : t("模型安装失败，可重试"))
     } finally {
       setInstallingModel(false)
+    }
+  }
+
+  const changeUiLanguage = async (next: Locale) => {
+    if (next === locale) return
+    const previous = locale
+    setLocale(next)
+    try {
+      const result = await postAction<{ accepted?: boolean }>("/api/settings/ui-language", { ui_language: next })
+      if (result.accepted === false) throw new Error(t("保存失败"))
+      onSaved()
+    } catch (error) {
+      setLocale(previous)
+      toast.error(error instanceof Error ? t(error.message) : t("保存失败"))
     }
   }
 
@@ -368,12 +384,12 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <header className="flex h-14 shrink-0 items-center border-b px-5">
         <SidebarTrigger className="mr-2 md:hidden" />
-        <h1 className="text-[17px] font-semibold tracking-[-0.025em]">设置</h1>
+        <h1 className="text-[17px] font-semibold tracking-[-0.025em]">{t("设置")}</h1>
         <div className="ml-auto flex items-center gap-3">
-          {dirty && <span className="text-xs text-muted-foreground">未保存</span>}
+          {dirty && <span className="text-xs text-muted-foreground">{t("未保存")}</span>}
           <Button size="sm" disabled={!dirty || saving} onClick={save}>
             {saving && <Loader2 className="animate-spin" />}
-            保存
+            {t("保存")}
           </Button>
         </div>
       </header>
@@ -386,7 +402,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
               onClick={() => setPane(id)}
               className={cn("mb-1 flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-sm transition-colors", pane === id ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
             >
-              <Icon className="size-4" />{label}
+              <Icon className="size-4" />{t(label)}
             </button>
           ))}
         </nav>
@@ -394,14 +410,14 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
         <div className="min-w-0 flex-1 overflow-y-auto">
           <div className="border-b px-4 py-2 md:hidden">
             <select className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={pane} onChange={(event) => setPane(event.target.value as Pane)}>
-              {panes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {panes.map((item) => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
             </select>
           </div>
           <main className="mx-auto w-full max-w-[680px] px-5 py-8 lg:py-10">
             {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} supportsLocal={supportsLocal} onClearMiniMax={clearMiniMaxKey} onClearSttHub={clearSttHubKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
             {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} />}
-            {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} />}
+            {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} locale={locale} onLocaleChange={changeUiLanguage} />}
           </main>
         </div>
       </div>
@@ -420,55 +436,64 @@ function SettingRow({ label, hint, children }: { label: string; hint?: string; c
 }
 
 function PathField({ value, onChange, onChoose, file = false }: { value: string; onChange: (value: string) => void; onChoose: () => void; file?: boolean }) {
-  return <div className="flex gap-2"><Input value={value} readOnly onChange={(event) => onChange(event.target.value)} className="min-w-0 flex-1 font-mono text-xs" /><Button variant="outline" size="icon" onClick={onChoose} aria-label={file ? "选择文件" : "选择目录"}><FolderOpen /></Button></div>
+  const { t } = useI18n()
+  return <div className="flex gap-2"><Input value={value} readOnly onChange={(event) => onChange(event.target.value)} className="min-w-0 flex-1 font-mono text-xs" /><Button variant="outline" size="icon" onClick={onChoose} aria-label={file ? t("选择文件") : t("选择目录")}><FolderOpen /></Button></div>
 }
 
 function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, onClearSttHub, onCheckMiniMax, onChangeMiniMaxKey, minimaxChecking, onInstallModel, installingModel }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path" | "minimax_api_key_file") => void; supportsLocal: boolean; onClearMiniMax: () => void; onClearSttHub: () => void; onCheckMiniMax: () => void; onChangeMiniMaxKey: (value: string) => void; minimaxChecking: boolean; onInstallModel: () => void; installingModel: boolean }) {
+  const { t } = useI18n()
   const remote = form.transcription_provider !== "local"
   const hub = form.transcription_provider === "stt-hub"
   return <>
-    <PaneTitle title="转录" />
+    <PaneTitle title={t("转录")} />
     <section className="rounded-xl border bg-card px-5">
-      <SettingRow label="转录服务">
+      <SettingRow label={t("转录服务")}>
         <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={form.transcription_provider} onChange={(event) => {
           const provider = event.target.value
           set("transcription_provider", provider)
           if (provider === "stt-hub" && form.minimax_endpoint === "https://api.minimaxi.com/v1/speech_to_text") set("minimax_endpoint", "http://localhost:8188/v1/speech_to_text")
           if (provider === "minimax" && form.minimax_endpoint === "http://localhost:8188/v1/speech_to_text") set("minimax_endpoint", "https://api.minimaxi.com/v1/speech_to_text")
         }}>
-          {supportsLocal && <option value="local">本机 Whisper</option>}<option value="minimax">MiniMax</option><option value="stt-hub">STT Hub</option>
+          {supportsLocal && <option value="local">{t("本机 Whisper")}</option>}<option value="minimax">MiniMax</option><option value="stt-hub">STT Hub</option>
         </select>
       </SettingRow>
       <Separator />
-      <SettingRow label="语言"><Input className="w-48" value={form.language} onChange={(event) => set("language", event.target.value)} /></SettingRow>
-      {supportsLocal && form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">模型</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /><div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>首次下载约 142 MiB，来源和校验固定；需要网络和约 284 MiB 可用空间。</span><Button variant="outline" size="sm" disabled={installingModel} onClick={onInstallModel}>{installingModel && <Loader2 className="animate-spin" />}安装模型</Button></div></div></>}
+      <SettingRow label={t("转录语言")} hint={t("选择送给转录引擎的语言；界面语言在“启动与诊断”中单独设置。")}>
+        <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={form.language} onChange={(event) => set("language", event.target.value)}>
+          {!["zh", "en"].includes(form.language) && <option value={form.language}>{form.language}</option>}
+          <option value="zh">{t("中文")}</option>
+          <option value="en">English</option>
+        </select>
+      </SettingRow>
+      {supportsLocal && form.transcription_provider === "local" && <><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">{t("模型")}</div><PathField file value={form.model_path} onChange={(value) => set("model_path", value)} onChoose={() => choose("model_path")} /><div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{t("首次下载约 142 MiB，来源和校验固定；需要网络和约 284 MiB 可用空间。")}</span><Button variant="outline" size="sm" disabled={installingModel} onClick={onInstallModel}>{installingModel && <Loader2 className="animate-spin" />}{t("安装模型")}</Button></div></div></>}
       {form.transcription_provider === "minimax" && <><Separator /><MiniMaxCredential configured={form.minimax_api_key_configured} apiKey={form.minimax_api_key} onChange={onChangeMiniMaxKey} onClear={onClearMiniMax} onCheck={onCheckMiniMax} checking={minimaxChecking} /></>}
-      {hub && <><Separator /><SecretCredential label="STT Hub Token" configured={form.stt_hub_api_key_configured} value={form.stt_hub_api_key} onChange={(value) => set("stt_hub_api_key", value)} onClear={onClearSttHub} /><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">服务地址</div><Input value={form.minimax_endpoint} onChange={(event) => set("minimax_endpoint", event.target.value)} /></div></>}
-      {remote && <><Separator /><SettingRow label="模型"><Input className="w-52" value={form.minimax_model} onChange={(event) => set("minimax_model", event.target.value)} /></SettingRow></>}
+      {hub && <><Separator /><SecretCredential label="STT Hub Token" configured={form.stt_hub_api_key_configured} value={form.stt_hub_api_key} onChange={(value) => set("stt_hub_api_key", value)} onClear={onClearSttHub} /><Separator /><div className="py-4"><div className="mb-2 text-sm font-medium">{t("服务地址")}</div><Input value={form.minimax_endpoint} onChange={(event) => set("minimax_endpoint", event.target.value)} /></div></>}
+      {remote && <><Separator /><SettingRow label={t("模型")}><Input className="w-52" value={form.minimax_model} onChange={(event) => set("minimax_model", event.target.value)} /></SettingRow></>}
     </section>
     <section className="mt-6 rounded-xl border bg-card px-5">
-      <SettingRow label="跳过长静默"><Switch checked={form.skip_silence} onCheckedChange={(value) => set("skip_silence", value)} /></SettingRow>
-      <p className="pb-4 text-xs text-muted-foreground">所有转录服务共用。默认跳过连续 5 秒以上的低音量静默，保留语音边缘和原始时间戳。轻声录音可调低阈值或关闭跳过。</p>
-      {form.skip_silence && <SettingRow label="静默音量阈值"><div className="flex items-center gap-2"><Input type="number" min={-80} max={-30} className="w-24" value={form.silence_skip_threshold_db} onChange={(event) => set("silence_skip_threshold_db", Number(event.target.value))} /><span className="text-xs text-muted-foreground">dB</span></div></SettingRow>}
+      <SettingRow label={t("跳过长静默")}><Switch checked={form.skip_silence} onCheckedChange={(value) => set("skip_silence", value)} /></SettingRow>
+      <p className="pb-4 text-xs text-muted-foreground">{t("所有转录服务共用。默认跳过连续 5 秒以上的低音量静默，保留语音边缘和原始时间戳。轻声录音可调低阈值或关闭跳过。")}</p>
+      {form.skip_silence && <SettingRow label={t("静默音量阈值")}><div className="flex items-center gap-2"><Input type="number" min={-80} max={-30} className="w-24" value={form.silence_skip_threshold_db} onChange={(event) => set("silence_skip_threshold_db", Number(event.target.value))} /><span className="text-xs text-muted-foreground">dB</span></div></SettingRow>}
       <Separator />
-      <SettingRow label="时间戳"><Switch checked={form.include_timestamps} onCheckedChange={(value) => set("include_timestamps", value)} /></SettingRow>
+      <SettingRow label={t("时间戳")}><Switch checked={form.include_timestamps} onCheckedChange={(value) => set("include_timestamps", value)} /></SettingRow>
       <Separator />
-      <SettingRow label="说话人"><Switch checked={form.include_speakers} onCheckedChange={(value) => set("include_speakers", value)} /></SettingRow>
+      <SettingRow label={t("说话人")}><Switch checked={form.include_speakers} onCheckedChange={(value) => set("include_speakers", value)} /></SettingRow>
     </section>
     {supportsLocal && <DiarizationSettings form={form} set={set} />}
     {remote && <details className="mt-6 rounded-xl border bg-card px-5">
-      <summary className="cursor-pointer select-none py-4 text-sm font-medium">长录音</summary>
+      <summary className="cursor-pointer select-none py-4 text-sm font-medium">{t("长录音")}</summary>
       <Separator />
-      <SettingRow label="切片方式"><select className="h-9 w-40 rounded-md border bg-background px-3 text-sm" value={hub ? form.stt_hub_chunking : form.minimax_chunking} onChange={(event) => set(hub ? "stt_hub_chunking" : "minimax_chunking", event.target.value)}><option value="silence">在静默处切片</option><option value="fixed">固定时长</option></select></SettingRow>
+      <SettingRow label={t("切片方式")}><select className="h-9 w-40 rounded-md border bg-background px-3 text-sm" value={hub ? form.stt_hub_chunking : form.minimax_chunking} onChange={(event) => set(hub ? "stt_hub_chunking" : "minimax_chunking", event.target.value)}><option value="silence">{t("在静默处切片")}</option><option value="fixed">{t("固定时长")}</option></select></SettingRow>
       <Separator />
-      <SettingRow label="单段时长"><NumberWithUnit value={hub ? form.stt_hub_chunk_seconds : form.minimax_chunk_seconds} unit="秒" onChange={(value) => set(hub ? "stt_hub_chunk_seconds" : "minimax_chunk_seconds", value)} /></SettingRow>
+      <SettingRow label={t("单段时长")}><NumberWithUnit value={hub ? form.stt_hub_chunk_seconds : form.minimax_chunk_seconds} unit={t("秒")} onChange={(value) => set(hub ? "stt_hub_chunk_seconds" : "minimax_chunk_seconds", value)} /></SettingRow>
       <Separator />
-      <SettingRow label="上下文重叠"><NumberWithUnit value={hub ? form.stt_hub_overlap_seconds : form.minimax_overlap_seconds} unit="秒" onChange={(value) => set(hub ? "stt_hub_overlap_seconds" : "minimax_overlap_seconds", value)} /></SettingRow>
+      <SettingRow label={t("上下文重叠")}><NumberWithUnit value={hub ? form.stt_hub_overlap_seconds : form.minimax_overlap_seconds} unit={t("秒")} onChange={(value) => set(hub ? "stt_hub_overlap_seconds" : "minimax_overlap_seconds", value)} /></SettingRow>
     </details>}
   </>
 }
 
 function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue }) {
+  const { t } = useI18n()
   const [installing, setInstalling] = useState(false)
   const [ready, setReady] = useState(false)
   const [profiles, setProfiles] = useState<VoiceprintProfile[]>([])
@@ -485,8 +510,8 @@ function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue })
       await postAction("/api/voiceprints/remove", { profile_id: removing.id })
       setProfiles((current) => current.filter((profile) => profile.id !== removing.id))
       setRemoving(null)
-      toast.success("已删除声纹档案")
-    } catch (error) { toast.error(error instanceof Error ? error.message : "删除失败") }
+      toast.success(t("已删除声纹档案"))
+    } catch (error) { toast.error(error instanceof Error ? t(error.message) : t("删除失败")) }
     finally { setBusy(false) }
   }
   const install = async () => {
@@ -494,37 +519,39 @@ function DiarizationSettings({ form, set }: { form: FormValues; set: SetValue })
     try {
       await postAction("/api/diarization/install", {})
       setReady(true)
-      toast.success("说话人模型已安装并校验")
+      toast.success(t("说话人模型已安装并校验"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "安装失败，请重试")
+      toast.error(error instanceof Error ? t(error.message) : t("安装失败，请重试"))
     } finally { setInstalling(false) }
   }
   return <><section className="mt-6 rounded-xl border bg-card px-5">
-    <SettingRow label="本机说话人分离" hint="对整段录音统一识别声音，并尝试匹配你保存的声纹档案。"><Switch checked={form.local_diarization} onCheckedChange={(value) => set("local_diarization", value)} /></SettingRow>
+    <SettingRow label={t("本机说话人分离")} hint={t("对整段录音统一识别声音，并尝试匹配你保存的声纹档案。")}><Switch checked={form.local_diarization} onCheckedChange={(value) => set("local_diarization", value)} /></SettingRow>
     {form.local_diarization && <>
       <Separator />
-      <SettingRow label="声纹模型" hint={ready ? "已安装，音频在本机处理。历史转录需重新转录后才会更新。" : "首次下载约 32 MiB，需要网络和约 96 MiB 空间。未安装时仍使用转录服务的未验证标签。"}><Button variant="outline" size="sm" disabled={installing} onClick={install}>{installing && <Loader2 className="animate-spin" />}{ready ? "重新安装" : "安装模型"}</Button></SettingRow>
+      <SettingRow label={t("声纹模型")} hint={ready ? t("已安装，音频在本机处理。历史转录需重新转录后才会更新。") : t("首次下载约 32 MiB，需要网络和约 96 MiB 空间。未安装时仍使用转录服务的未验证标签。")}><Button variant="outline" size="sm" disabled={installing} onClick={install}>{installing && <Loader2 className="animate-spin" />}{ready ? t("重新安装") : t("安装模型")}</Button></SettingRow>
       <Separator />
-      <SettingRow label="说话人数" hint="0 表示自动估计。只有确定实际人数时才指定；人数正确仍不保证每句归属正确。"><Input type="number" min={0} max={20} className="w-24" value={form.diarization_num_speakers} onChange={(event) => set("diarization_num_speakers", Number(event.target.value))} /></SettingRow>
+      <SettingRow label={t("说话人数")} hint={t("0 表示自动估计。只有确定实际人数时才指定；人数正确仍不保证每句归属正确。")}><Input type="number" min={0} max={20} className="w-24" value={form.diarization_num_speakers} onChange={(event) => set("diarization_num_speakers", Number(event.target.value))} /></SettingRow>
     </>}
     <Separator />
-    <div className="space-y-3 py-4"><div className="text-sm font-medium">已记住的说话人</div><p className="text-xs text-muted-foreground">在录音详情勾选“以后自动识别此人”，即可保存声纹。</p>{profiles.map((profile) => <div key={profile.id} className="flex items-center justify-between gap-3 text-sm"><span>{profile.name}<span className="ml-2 text-xs text-muted-foreground">{profile.recordings} 条录音建档</span></span><Button size="sm" variant="ghost" onClick={() => setRemoving(profile)}>删除</Button></div>)}{!profiles.length && <p className="text-xs text-muted-foreground">尚未保存声纹档案</p>}</div>
-  </section><Dialog open={Boolean(removing)} onOpenChange={(open) => { if (!open && !busy) setRemoving(null) }}><DialogContent><DialogHeader><DialogTitle>删除“{removing?.name}”的声纹档案？</DialogTitle><DialogDescription>删除后，新录音不会再凭这个档案自动认人。已有稿件中的名字保持不变。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={busy} onClick={() => setRemoving(null)}>取消</Button><Button disabled={busy} onClick={remove}>{busy && <Loader2 className="animate-spin" />}删除档案</Button></DialogFooter></DialogContent></Dialog></>
+    <div className="space-y-3 py-4"><div className="text-sm font-medium">{t("已记住的说话人")}</div><p className="text-xs text-muted-foreground">{t("在录音详情勾选“以后自动识别此人”，即可保存声纹。")}</p>{profiles.map((profile) => <div key={profile.id} className="flex items-center justify-between gap-3 text-sm"><span>{profile.name}<span className="ml-2 text-xs text-muted-foreground">{t("{count} 条录音建档", { count: profile.recordings })}</span></span><Button size="sm" variant="ghost" onClick={() => setRemoving(profile)}>{t("删除")}</Button></div>)}{!profiles.length && <p className="text-xs text-muted-foreground">{t("尚未保存声纹档案")}</p>}</div>
+  </section><Dialog open={Boolean(removing)} onOpenChange={(open) => { if (!open && !busy) setRemoving(null) }}><DialogContent><DialogHeader><DialogTitle>{t("删除“{name}”的声纹档案？", { name: removing?.name || "" })}</DialogTitle><DialogDescription>{t("删除后，新录音不会再凭这个档案自动认人。已有稿件中的名字保持不变。")}</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={busy} onClick={() => setRemoving(null)}>{t("取消")}</Button><Button disabled={busy} onClick={remove}>{busy && <Loader2 className="animate-spin" />}{t("删除档案")}</Button></DialogFooter></DialogContent></Dialog></>
 }
 
 function MiniMaxCredential({ configured, apiKey, onChange, onClear, onCheck, checking }: { configured: boolean; apiKey: string; onChange: (value: string) => void; onClear: () => void; onCheck: () => void; checking: boolean }) {
+  const { t } = useI18n()
   return <div className="py-4">
     <div className="text-sm font-medium">MiniMax API Key</div>
     <div className="mt-3 flex gap-2">
-      <Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "已保存，输入新 Key 可更换" : "粘贴 API Key"} />
-      <Button variant="outline" size="sm" disabled={(!configured && !apiKey) || checking} onClick={onCheck} title="使用合成测试音频验证，可能产生少量 MiniMax 用量">{checking && <Loader2 className="animate-spin" />}验证</Button>
-      {configured && <Button variant="ghost" size="sm" onClick={onClear}>清除</Button>}
+      <Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => onChange(event.target.value)} placeholder={configured ? t("已保存，输入新 Key 可更换") : t("粘贴 API Key")} />
+      <Button variant="outline" size="sm" disabled={(!configured && !apiKey) || checking} onClick={onCheck} title={t("使用合成测试音频验证，可能产生少量 MiniMax 用量")}>{checking && <Loader2 className="animate-spin" />}{t("验证")}</Button>
+      {configured && <Button variant="ghost" size="sm" onClick={onClear}>{t("清除")}</Button>}
     </div>
   </div>
 }
 
 function SecretCredential({ label, configured, value, onChange, onClear }: { label: string; configured: boolean; value: string; onChange: (value: string) => void; onClear: () => void }) {
-  return <div className="py-4"><div className="text-sm font-medium">{label}</div><div className="mt-3 flex gap-2"><Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "已保存，输入新 Token 可更换" : "粘贴 Token"} />{configured && <Button variant="ghost" size="sm" onClick={onClear}>清除</Button>}</div></div>
+  const { t } = useI18n()
+  return <div className="py-4"><div className="text-sm font-medium">{label}</div><div className="mt-3 flex gap-2"><Input className="min-w-0 flex-1" type="password" autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? t("已保存，输入新 Token 可更换") : t("粘贴 Token")} />{configured && <Button variant="ghost" size="sm" onClick={onClear}>{t("清除")}</Button>}</div></div>
 }
 
 function NumberWithUnit({ value, unit, onChange }: { value: number; unit: string; onChange: (value: number) => void }) {
@@ -532,79 +559,90 @@ function NumberWithUnit({ value, unit, onChange }: { value: number; unit: string
 }
 
 function TitlesPane({ form, set, apiKey, setApiKey, checking, onCheck }: { form: FormValues; set: SetValue; apiKey: string; setApiKey: (value: string) => void; checking: boolean; onCheck: () => void }) {
+  const { t } = useI18n()
   const [confirmEnable, setConfirmEnable] = useState(false)
   return <>
-    <PaneTitle title="AI 标题" description="转录完成后生成简短主题；失败不影响录音与转录。" />
+    <PaneTitle title={t("AI 标题")} description={t("转录完成后生成简短主题；失败不影响录音与转录。")} />
     <section className="rounded-xl border bg-card px-5">
-      <SettingRow label="生成主题标题"><Switch checked={form.title_enabled} onCheckedChange={(value) => value ? setConfirmEnable(true) : set("title_enabled", false)} /></SettingRow>
+      <SettingRow label={t("生成主题标题")}><Switch checked={form.title_enabled} onCheckedChange={(value) => value ? setConfirmEnable(true) : set("title_enabled", false)} /></SettingRow>
       {form.title_enabled && <>
         <Separator />
-        <SettingRow label="服务"><span className="text-sm">DeepSeek</span></SettingRow>
+        <SettingRow label={t("服务")}><span className="text-sm">DeepSeek</span></SettingRow>
         <Separator />
-        <SettingRow label="模型"><Input className="w-52" value={form.title_model} onChange={(event) => set("title_model", event.target.value)} /></SettingRow>
+        <SettingRow label={t("模型")}><Input className="w-52" value={form.title_model} onChange={(event) => set("title_model", event.target.value)} /></SettingRow>
         <Separator />
         <div className="py-4">
           <div className="text-sm font-medium">DeepSeek API Key</div>
-          <div className="mt-3 flex gap-2"><Input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={form.title_credentials_configured ? "已保存，输入新 Key 可更换" : "粘贴 API Key"} /><Button variant="outline" disabled={checking || (!apiKey && !form.title_credentials_configured)} onClick={onCheck}>{checking ? <Loader2 className="animate-spin" /> : <Play />}验证</Button></div>
+          <div className="mt-3 flex gap-2"><Input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={form.title_credentials_configured ? t("已保存，输入新 Key 可更换") : t("粘贴 API Key")} /><Button variant="outline" disabled={checking || (!apiKey && !form.title_credentials_configured)} onClick={onCheck}>{checking ? <Loader2 className="animate-spin" /> : <Play />}{t("验证")}</Button></div>
         </div>
       </>}
     </section>
     <Dialog open={confirmEnable} onOpenChange={setConfirmEnable}>
       <DialogContent>
-        <DialogHeader><DialogTitle>启用 AI 标题？</DialogTitle><DialogDescription>PlugScribe 会将转录文字发送给 DeepSeek 生成主题标题。录音文件不会发送，标题失败也不会影响转录。</DialogDescription></DialogHeader>
-        <DialogFooter><Button variant="outline" onClick={() => setConfirmEnable(false)}>取消</Button><Button onClick={() => { set("title_enabled", true); setConfirmEnable(false) }}>启用</Button></DialogFooter>
+        <DialogHeader><DialogTitle>{t("启用 AI 标题？")}</DialogTitle><DialogDescription>{t("PlugScribe 会将转录文字发送给 DeepSeek 生成主题标题。录音文件不会发送，标题失败也不会影响转录。")}</DialogDescription></DialogHeader>
+        <DialogFooter><Button variant="outline" onClick={() => setConfirmEnable(false)}>{t("取消")}</Button><Button onClick={() => { set("title_enabled", true); setConfirmEnable(false) }}>{t("启用")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>
 }
 
 function FilesPane({ form, set, choose, addSource, removeSource, devices }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][] }) {
+  const { t } = useI18n()
   return <>
-    <PaneTitle title="文件与设备" />
+    <PaneTitle title={t("文件与设备")} />
     <section className="overflow-hidden rounded-xl border bg-card">
       <div className="flex items-start justify-between gap-4 px-5 py-4">
         <div className="min-w-0">
-          <div className="text-sm font-medium">录音来源</div>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">持续扫描目录及其子目录中的 WAV / MP3 / M4A。文件稳定后自动导入、去重并转录；不会删除或移动来源文件。</p>
+          <div className="text-sm font-medium">{t("录音来源")}</div>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("持续扫描目录及其子目录中的 WAV / MP3 / M4A。文件稳定后自动导入、去重并转录；不会删除或移动来源文件。")}</p>
         </div>
-        <Button size="sm" variant="outline" onClick={addSource}><Plus />添加</Button>
+        <Button size="sm" variant="outline" onClick={addSource}><Plus />{t("添加")}</Button>
       </div>
       {form.sources.length > 0 ? form.sources.map((path) => (
         <div key={path} className="flex items-center gap-3 border-t px-5 py-3">
           <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={path}>{path}</span>
-          {form.sources.length > 1 && <Button size="icon" variant="ghost" className="size-7" onClick={() => removeSource(path)} aria-label="移除来源"><X className="size-3.5" /></Button>}
+          {form.sources.length > 1 && <Button size="icon" variant="ghost" className="size-7" onClick={() => removeSource(path)} aria-label={t("移除来源")}><X className="size-3.5" /></Button>}
         </div>
-      )) : <div className="border-t px-5 py-4 text-xs text-muted-foreground">尚未添加来源</div>}
+      )) : <div className="border-t px-5 py-4 text-xs text-muted-foreground">{t("尚未添加来源")}</div>}
     </section>
     <section className="mt-6 rounded-xl border bg-card px-5 py-1">
-      <div className="py-4"><div className="mb-2 text-sm font-medium">录音库位置</div><PathField value={form.output_dir} onChange={(value) => set("output_dir", value)} onChoose={() => choose("output_dir")} /></div>
+      <div className="py-4"><div className="mb-2 text-sm font-medium">{t("录音库位置")}</div><PathField value={form.output_dir} onChange={(value) => set("output_dir", value)} onChoose={() => choose("output_dir")} /></div>
     </section>
-    <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">已知设备</h3>
+    <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("已知设备")}</h3>
     <section className="overflow-hidden rounded-xl border bg-card">
-      {devices.map((device, index) => <div key={device.id || index} className={cn("flex items-center gap-3 px-5 py-4", index > 0 && "border-t")}><span className={cn("size-2 rounded-full", device.connected ? "bg-emerald-500" : "bg-muted-foreground/40")} /><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{device.display_name || device.model || "录音设备"}</div><div className="mt-0.5 truncate text-xs text-muted-foreground">{device.connected ? device.source_dir || "已连接" : "未连接"}</div></div></div>)}
+      {devices.map((device, index) => <div key={device.id || index} className={cn("flex items-center gap-3 px-5 py-4", index > 0 && "border-t")}><span className={cn("size-2 rounded-full", device.connected ? "bg-emerald-500" : "bg-muted-foreground/40")} /><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{device.display_name || device.model || t("录音设备")}</div><div className="mt-0.5 truncate text-xs text-muted-foreground">{device.connected ? device.source_dir || t("已连接") : t("未连接")}</div></div></div>)}
     </section>
   </>
 }
 
-function GeneralPane({ form, set, snapshot }: { form: FormValues; set: SetValue; snapshot: Snapshot }) {
+function GeneralPane({ form, set, snapshot, locale, onLocaleChange }: { form: FormValues; set: SetValue; snapshot: Snapshot; locale: Locale; onLocaleChange: (locale: Locale) => void }) {
+  const { t } = useI18n()
   return <>
-    <PaneTitle title="启动与诊断" />
+    <PaneTitle title={t("启动与诊断")} />
     <section className="rounded-xl border bg-card px-5">
-      <SettingRow label="登录时启动"><Switch checked={form.login_start} onCheckedChange={(value) => set("login_start", value)} /></SettingRow>
+      <SettingRow label={t("界面语言")} hint={t("选择应用界面语言。转录语言在“转录”页单独设置。")}>
+        <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={locale} onChange={(event) => onLocaleChange(event.target.value as Locale)}>
+          <option value="zh-CN">{t("简体中文")}</option>
+          <option value="en">English</option>
+        </select>
+      </SettingRow>
       <Separator />
-      <SettingRow label="扫描间隔"><div className="flex items-center gap-2"><Input type="number" min={1} className="w-20" value={form.scan_interval_seconds} onChange={(event) => set("scan_interval_seconds", Number(event.target.value))} /><span className="text-xs text-muted-foreground">秒</span></div></SettingRow>
+      <SettingRow label={t("登录时启动")}><Switch checked={form.login_start} onCheckedChange={(value) => set("login_start", value)} /></SettingRow>
       <Separator />
-      <SettingRow label="文件稳定窗口"><div className="flex items-center gap-2"><Input type="number" min={0} className="w-20" value={form.stable_window_seconds} onChange={(event) => set("stable_window_seconds", Number(event.target.value))} /><span className="text-xs text-muted-foreground">秒</span></div></SettingRow>
+      <SettingRow label={t("扫描间隔")}><div className="flex items-center gap-2"><Input type="number" min={1} className="w-20" value={form.scan_interval_seconds} onChange={(event) => set("scan_interval_seconds", Number(event.target.value))} /><span className="text-xs text-muted-foreground">{t("秒")}</span></div></SettingRow>
+      <Separator />
+      <SettingRow label={t("文件稳定窗口")}><div className="flex items-center gap-2"><Input type="number" min={0} className="w-20" value={form.stable_window_seconds} onChange={(event) => set("stable_window_seconds", Number(event.target.value))} /><span className="text-xs text-muted-foreground">{t("秒")}</span></div></SettingRow>
     </section>
     <section className="mt-6 overflow-hidden rounded-xl border bg-card">
-      <Diagnostic label="本地服务" ok={Boolean(snapshot.runtime?.dashboard_healthy)} />
-      <Diagnostic label="后台处理" ok={snapshot.runtime?.worker_status === "running"} value={snapshot.runtime?.worker_status || "未知"} />
-      <Diagnostic label="转录服务" ok={snapshot.model.available} value={snapshot.model.label} />
+      <Diagnostic label={t("本地服务")} ok={Boolean(snapshot.runtime?.dashboard_healthy)} />
+      <Diagnostic label={t("后台处理")} ok={snapshot.runtime?.worker_status === "running"} value={snapshot.runtime?.worker_status ? t(snapshot.runtime.worker_status) : t("未知")} />
+      <Diagnostic label={t("转录服务")} ok={snapshot.model.available} value={t(snapshot.model.label)} />
     </section>
   </>
 }
 
 function Diagnostic({ label, ok, value }: { label: string; ok: boolean; value?: string }) {
-  return <div className="flex items-center gap-3 border-b px-5 py-3.5 last:border-0"><span className={cn("size-2 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} /><span className="flex-1 text-sm">{label}</span><span className="text-xs text-muted-foreground">{value || (ok ? "正常" : "不可用")}</span></div>
+  const { t } = useI18n()
+  return <div className="flex items-center gap-3 border-b px-5 py-3.5 last:border-0"><span className={cn("size-2 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} /><span className="flex-1 text-sm">{label}</span><span className="text-xs text-muted-foreground">{value || (ok ? t("正常") : t("不可用"))}</span></div>
 }
