@@ -27,17 +27,33 @@ internal sealed class ShellForm : Form
     readonly WebView2 web = new(); readonly HttpClient http = new();
     readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     Process? backend; bool closing; int port; string? lastLaunchError;
-    readonly bool english;
+    readonly System.Windows.Forms.Timer languageTimer = new() { Interval = 1000 };
+    ContextMenuStrip? trayMenu; ToolStripMenuItem? trayOpen; ToolStripMenuItem? trayQuit;
+    bool english;
+    string OpenText => english ? "Open Library" : "打开录音库";
+    string QuitText => english ? "Quit PlugScribe" : "退出 PlugScribe";
     string BaseUrl => $"http://127.0.0.1:{port}";
     public ShellForm(EventWaitHandle activation, Mutex mutex)
     {
         this.activation = activation; this.mutex = mutex;
-        english = UsesEnglish();
+        english = TryUsesEnglish(out var initialEnglish) && initialEnglish;
         Text = "PlugScribe"; Width = 1200; Height = 800; StartPosition = FormStartPosition.CenterScreen;
         var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "PlugScribe.ico");
         if (File.Exists(iconPath)) Icon = new Icon(iconPath);
         web.Dock = DockStyle.Fill; Controls.Add(web); tray.Icon = Icon ?? SystemIcons.Application; tray.Text = "PlugScribe"; tray.Visible = true;
-        var menu = new ContextMenuStrip(); menu.Items.Add(english ? "Open Library" : "打开录音库", null, (_, _) => ShowWindow()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(english ? "Quit PlugScribe" : "退出 PlugScribe", null, async (_, _) => await ExitAsync()); tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => ShowWindow();
+        trayMenu = new ContextMenuStrip();
+        trayOpen = new ToolStripMenuItem(OpenText, null, (_, _) => ShowWindow());
+        trayQuit = new ToolStripMenuItem(QuitText, null, async (_, _) => await ExitAsync());
+        trayMenu.Items.Add(trayOpen); trayMenu.Items.Add(new ToolStripSeparator()); trayMenu.Items.Add(trayQuit);
+        tray.ContextMenuStrip = trayMenu; tray.DoubleClick += (_, _) => ShowWindow();
+        languageTimer.Tick += (_, _) =>
+        {
+            if (closing || !TryUsesEnglish(out var current) || current == english) return;
+            english = current;
+            if (trayOpen is not null) trayOpen.Text = OpenText;
+            if (trayQuit is not null) trayQuit.Text = QuitText;
+        };
+        languageTimer.Start();
         Shown += async (_, _) => await StartAsync(); FormClosing += OnClosing;
         _ = Task.Run(() => { while (!closing) { if (activation.WaitOne(500) && !closing) BeginInvoke((Action)ShowWindow); } });
     }
@@ -45,14 +61,18 @@ internal sealed class ShellForm : Form
     static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
     static string SupportDirectory() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return d; }
     static string ConfigPath() => Path.Combine(SupportDirectory(), "config.json");
-    static bool UsesEnglish()
+    static bool TryUsesEnglish(out bool value)
     {
+        value = false;
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(ConfigPath()));
-            return document.RootElement.TryGetProperty("ui_language", out var language)
-                && language.ValueKind == JsonValueKind.String
-                && (language.GetString() ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            using var stream = new FileStream(ConfigPath(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var document = JsonDocument.Parse(stream);
+            if (!document.RootElement.TryGetProperty("ui_language", out var language) || language.ValueKind != JsonValueKind.String) return false;
+            var text = language.GetString();
+            if (text is null) return false;
+            value = text.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            return true;
         }
         catch { return false; }
     }
@@ -171,5 +191,5 @@ internal sealed class ShellForm : Form
         if (backend is { HasExited: false }) { if (!backend.WaitForExit(8000)) StopBackend(); }
         Close();
     }
-    protected override void Dispose(bool disposing) { if (disposing) { closing = true; tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { closing = true; languageTimer.Stop(); languageTimer.Dispose(); trayMenu?.Dispose(); tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }
 }

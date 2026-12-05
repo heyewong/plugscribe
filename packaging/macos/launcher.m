@@ -6,6 +6,9 @@
 @property(nonatomic,strong) WKWebView *webView;
 @property(nonatomic,strong) NSStatusItem *statusItem;
 @property(nonatomic,strong) NSMenuItem *statusLine;
+@property(nonatomic,copy) NSString *statusKey;
+@property(nonatomic,copy) NSString *menuLanguage;
+@property(nonatomic,strong) NSTimer *languageTimer;
 @property(nonatomic,strong) NSTask *task;
 @property(nonatomic,copy) NSString *pythonPath;
 @property(nonatomic,copy) NSString *appRoot;
@@ -25,18 +28,40 @@
 @end
 
 @implementation PlugScribeDelegate
-- (BOOL)usesEnglish {
+- (NSString *)uiLanguage {
     NSString *path = [self.supportDir stringByAppendingPathComponent:@"config.json"];
     NSData *data = [NSData dataWithContentsOfFile:path];
-    if (!data) return NO;
+    if (!data) return nil;
     NSDictionary *config = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    NSString *language = [config isKindOfClass:[NSDictionary class]] ? config[@"ui_language"] : nil;
-    return [language isKindOfClass:[NSString class]] && [language hasPrefix:@"en"];
+    if (![config isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *language = config[@"ui_language"];
+    if (![language isKindOfClass:[NSString class]]) return nil;
+    if ([language isEqualToString:@"en"] || [language isEqualToString:@"zh-CN"]) return language;
+    return nil;
+}
+- (BOOL)usesEnglish {
+    return [[self uiLanguage] hasPrefix:@"en"];
 }
 - (NSString *)localized:(NSString *)chinese english:(NSString *)english {
     return [self usesEnglish] ? english : chinese;
 }
-- (void)buildMenus {
+- (NSString *)statusTextForKey:(NSString *)key {
+    if ([key isEqualToString:@"startup_failed"]) return [self localized:@"状态：启动失败" english:@"Status: Startup failed"];
+    if ([key isEqualToString:@"stopped"]) return [self localized:@"状态：已停止" english:@"Status: Stopped"];
+    if ([key isEqualToString:@"disconnected"]) return [self localized:@"状态：连接中断" english:@"Status: Disconnected"];
+    if ([key isEqualToString:@"processing"]) return [self localized:@"状态：处理中" english:@"Status: Processing"];
+    if ([key isEqualToString:@"idle"]) return [self localized:@"状态：空闲" english:@"Status: Idle"];
+    if ([key isEqualToString:@"quitting"]) return [self localized:@"状态：正在退出" english:@"Status: Quitting"];
+    if ([key isEqualToString:@"restarting"]) return [self localized:@"状态：正在重启服务" english:@"Status: Restarting service"];
+    if ([key isEqualToString:@"gave_up"]) return [self localized:@"状态：已停止（自动重启已放弃）" english:@"Status: Stopped (auto-restart gave up)"];
+    return [self localized:@"状态：正在启动" english:@"Status: Starting"];
+}
+- (void)setStatusKey:(NSString *)key {
+    self.statusKey = key;
+    if (self.statusLine) self.statusLine.title = [self statusTextForKey:key];
+}
+- (void)applyMenuLanguage {
+    self.menuLanguage = [self uiLanguage] ?: @"zh-CN";
     NSMenu *app = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
     [app addItemWithTitle:[self localized:@"打开录音库" english:@"Open Library"] action:@selector(showWindow:) keyEquivalent:@"o"].target = self;
     [app addItem:[NSMenuItem separatorItem]];
@@ -61,6 +86,16 @@
     editRoot.submenu = edit;
     [main addItem:editRoot];
     NSApp.mainMenu = main;
+    NSMenu *status = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
+    [status addItemWithTitle:[self localized:@"打开录音库" english:@"Open Library"] action:@selector(showWindow:) keyEquivalent:@""].target = self;
+    self.statusLine = [status addItemWithTitle:[self statusTextForKey:self.statusKey] action:nil keyEquivalent:@""];
+    self.statusLine.enabled = NO;
+    [status addItem:[NSMenuItem separatorItem]];
+    [status addItemWithTitle:[self localized:@"退出 PlugScribe" english:@"Quit PlugScribe"] action:@selector(requestQuit:) keyEquivalent:@""].target = self;
+    self.statusItem.menu = status;
+}
+- (void)buildMenus {
+    [self setStatusKey:@"starting"];
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     NSString *iconPath = [[NSBundle mainBundle] pathForResource:@"PlugScribeMenu" ofType:@"png"];
     NSImage *statusIcon = iconPath ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
@@ -68,17 +103,23 @@
     statusIcon.size = NSMakeSize(18, 18);
     statusIcon.template = YES;
     self.statusItem.button.image = statusIcon;
-    NSMenu *status = [[NSMenu alloc] initWithTitle:@"PlugScribe"];
-    [status addItemWithTitle:[self localized:@"打开录音库" english:@"Open Library"] action:@selector(showWindow:) keyEquivalent:@""].target = self;
-    self.statusLine = [status addItemWithTitle:[self localized:@"状态：正在启动" english:@"Status: Starting"] action:nil keyEquivalent:@""];
-    self.statusLine.enabled = NO;
-    [status addItem:[NSMenuItem separatorItem]];
-    [status addItemWithTitle:[self localized:@"退出 PlugScribe" english:@"Quit PlugScribe"] action:@selector(requestQuit:) keyEquivalent:@""].target = self;
-    self.statusItem.menu = status;
+    [self applyMenuLanguage];
+}
+- (void)startLanguageWatch {
+    __weak PlugScribeDelegate *weakSelf = self;
+    self.languageTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        PlugScribeDelegate *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.quitting) return;
+        NSString *language = [strongSelf uiLanguage];
+        if (!language || [language isEqualToString:strongSelf.menuLanguage]) return;
+        [strongSelf applyMenuLanguage];
+    }];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     [self buildMenus];
+    [self startLanguageWatch];
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1180, 780)
         styleMask:(NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable)
         backing:NSBackingStoreBuffered defer:NO];
@@ -114,7 +155,7 @@
     }] resume];
 }
 - (void)showStartupFailure:(NSString *)detail {
-    self.statusLine.title = [self localized:@"状态：启动失败" english:@"Status: Startup failed"];
+    [self setStatusKey:@"startup_failed"];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = [self localized:@"PlugScribe 无法启动" english:@"PlugScribe could not start"];
     alert.informativeText = detail;
@@ -134,7 +175,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.quitting) return;
             self.activeWork = active;
-            self.statusLine.title = !self.task.isRunning ? [self localized:@"状态：已停止" english:@"Status: Stopped"] : error ? [self localized:@"状态：连接中断" english:@"Status: Disconnected"] : active ? [self localized:@"状态：处理中" english:@"Status: Processing"] : [self localized:@"状态：空闲" english:@"Status: Idle"];
+            [self setStatusKey:!self.task.isRunning ? @"stopped" : error ? @"disconnected" : active ? @"processing" : @"idle"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self pollStatus]; });
         });
     }] resume];
@@ -174,7 +215,7 @@
         if (answer != NSAlertFirstButtonReturn) return;
     }
     self.quitting = YES;
-    self.statusLine.title = [self localized:@"状态：正在退出" english:@"Status: Quitting"];
+    [self setStatusKey:@"quitting"];
     if (!self.task.isRunning) { self.quitApproved = YES; [NSApp terminate:nil]; return; }
     [self.task terminate];
 }
@@ -197,12 +238,12 @@
         return;
     }
     if (self.restartAttempts >= 5) {
-        self.statusLine.title = [self localized:@"状态：已停止（自动重启已放弃）" english:@"Status: Stopped (auto-restart gave up)"];
+        [self setStatusKey:@"gave_up"];
         return;
     }
     self.restartAttempts += 1;
     NSTimeInterval delay = MIN(2.0 * (NSTimeInterval)self.restartAttempts, 10.0);
-    self.statusLine.title = [self localized:@"状态：正在重启服务" english:@"Status: Restarting service"];
+    [self setStatusKey:@"restarting"];
     __weak PlugScribeDelegate *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         PlugScribeDelegate *strongSelf = weakSelf;
@@ -237,7 +278,7 @@
         return NO;
     }
     self.task = task;
-    self.statusLine.title = [self localized:@"状态：正在启动" english:@"Status: Starting"];
+    [self setStatusKey:@"starting"];
     [self waitForBackend];
     return YES;
 }
@@ -247,7 +288,11 @@
     [self requestQuit:nil];
     return NSTerminateCancel;
 }
-- (void)applicationWillTerminate:(NSNotification *)notification { (void)notification; if (self.task.isRunning) [self.task terminate]; }
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    [self.languageTimer invalidate];
+    if (self.task.isRunning) [self.task terminate];
+}
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     (void)view;
     NSURL *url = action.request.URL;
