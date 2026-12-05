@@ -237,6 +237,9 @@ class Database:
                 "scan_finished_at": "TEXT",
                 "verified_at": "TEXT",
             })
+            # Older builds persisted a localized fallback as the device model.
+            # Clear it so the UI can render its own localized fallback.
+            connection.execute("UPDATE devices SET model=NULL WHERE model='未知设备'")
             connection.execute("CREATE INDEX IF NOT EXISTS idx_task_sources_source ON task_sources(source_id, last_seen_at)")
 
     @staticmethod

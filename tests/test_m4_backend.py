@@ -58,6 +58,13 @@ class M4BackendTests(unittest.TestCase):
         self.assertTrue({"recording_titles", "devices", "sources", "ingest_batch_items"}.issubset(names))
         Database(Path(self.tmp.name) / "library.sqlite3")
 
+    def test_legacy_localized_device_model_is_cleared(self):
+        path = Path(self.tmp.name) / "legacy-device.sqlite3"
+        database = Database(path)
+        database.upsert_device({"stable_key": "filesystem-volume:legacy", "model": "未知设备"})
+        reopened = Database(path)
+        self.assertIsNone(reopened.list_devices()[0]["model"])
+
     def test_disconnected_source_retains_identity_after_connection(self):
         root = Path(self.tmp.name)
         source = root / "recorder" / "recordings"
