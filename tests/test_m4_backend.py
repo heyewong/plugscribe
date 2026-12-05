@@ -226,6 +226,7 @@ class M4BackendTests(unittest.TestCase):
             output_dir=root / "output",
             app_data_dir=root / "app-data",
             model_path=root / "model.bin",
+            transcription_provider="minimax",
             language="zh",
             ui_language="zh-CN",
         )
@@ -246,6 +247,7 @@ class M4BackendTests(unittest.TestCase):
                 "output_dir": str(root / "output"),
                 "app_data_dir": str(root / "app-data"),
                 "model_path": str(root / "model.bin"),
+                "transcription_provider": "minimax",
                 "ui_language": "fr",
             })
 
