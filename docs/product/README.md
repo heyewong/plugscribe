@@ -1,6 +1,6 @@
 # PlugScribe 当前产品与发行文档
 
-当前目标：维护三端公开测试版（macOS Apple 芯片 / Intel 与 Windows x64，最新 `0.1.0-beta.12`），并继续收敛真机门槛：实体录音笔的设备闭环、全新机器首装与 macOS Intel 真机。Windows 只提供 MiniMax 与 STT Hub，不做本地 Whisper/CUDA；macOS 既有能力继续维护。SwiftUI 仍暂停，NAS Hub 保留为远期方向。
+当前目标：维护三端公开测试版（macOS Apple 芯片 / Intel 与 Windows x64，最新 `0.1.0-beta.13`），并继续收敛真机门槛：实体录音笔的设备闭环、全新机器首装与 macOS Intel 真机。`beta.13` 是 `0.1.0` stable 的候选版；stable 在观察期与真机更新验收通过后发布。Windows 只提供 MiniMax 与 STT Hub，不做本地 Whisper/CUDA；macOS 既有能力继续维护。SwiftUI 仍暂停，NAS Hub 保留为远期方向。
 
 1. [`WINDOWS_BETA3.md`](./WINDOWS_BETA3.md)：Windows beta.3 的远程转录边界、实现范围与 Windows 真机门槛。
 2. [`MACOS_BETA.md`](./MACOS_BETA.md)：macOS 内测范围、发行前门槛与真实用户验收路线。
@@ -8,9 +8,9 @@
 4. [`SWIFT_MACOS_PLAN.md`](./SWIFT_MACOS_PLAN.md)：暂缓的 Swift 原生化计划及 Windows 成本边界。
 5. [`HUB_VISION.md`](./HUB_VISION.md)：NAS 统一录音库、AI 索引与 MCP 的远期构想。
 6. [`UPDATE_MANIFEST.md`](./UPDATE_MANIFEST.md)：应用内更新入口的清单格式、发布产出、客户端行为与原生壳退出语义。
-7. [`BETA12.md`](./BETA12.md)：当前发布版（beta.12）的内容、验收与安装包。
-8. [`BETA11.md`](./BETA11.md)：上一发布版（beta.11）；更早的 Windows 真机验收见 [`BETA8.md`](./BETA8.md)。
+7. [`BETA13.md`](./BETA13.md)：当前候选版（beta.13）的内容、验收与安装包。
+8. [`BETA12.md`](./BETA12.md)：上一发布版（beta.12），首个双通道更新器版本；更早的 Windows 真机验收见 [`BETA8.md`](./BETA8.md)。
 
-各版本候选记录保留当时的范围与验收：[`BETA4.md`](./BETA4.md)、[`BETA5.md`](./BETA5.md)、[`BETA6.md`](./BETA6.md)、[`BETA8.md`](./BETA8.md)、[`BETA9.md`](./BETA9.md)、[`BETA10.md`](./BETA10.md)、[`BETA11.md`](./BETA11.md)。
+各版本候选记录保留当时的范围与验收：[`BETA4.md`](./BETA4.md)、[`BETA5.md`](./BETA5.md)、[`BETA6.md`](./BETA6.md)、[`BETA8.md`](./BETA8.md)、[`BETA9.md`](./BETA9.md)、[`BETA10.md`](./BETA10.md)、[`BETA11.md`](./BETA11.md)、[`BETA12.md`](./BETA12.md)。
 
 历史文档保留原文：[`M4–M5 归档`](../archive/2026-09-21-m4-m5-self-use/README.md)记录录音库重构和打包研发；[`M1–M3 归档`](../archive/2026-09-21-before-library-redesign/README.md)记录早期原型与验收。历史文档中的进度与命名不再作为当前版本承诺。

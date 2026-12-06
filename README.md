@@ -71,7 +71,7 @@ PlugScribe reduces that entire workflow to one step: **Plug in your recorder, an
 
 ## Download
 
-Grab the latest public beta (`0.1.0-beta.12`) from [GitHub Releases](https://github.com/heyewong/plugscribe/releases) or our [Official Download Mirror](https://0ma.ai/plugscribe/download) (identical SHA-256).
+Grab the latest public beta (`0.1.0-beta.13`) from [GitHub Releases](https://github.com/heyewong/plugscribe/releases) or our [Official Download Mirror](https://0ma.ai/plugscribe/download) (identical SHA-256).
 
 | **Platform** | **Architecture** | **Supported Engines** |
 | --- | --- | --- |
