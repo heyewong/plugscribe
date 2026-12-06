@@ -1,7 +1,13 @@
 # PlugScribe beta.13
 
-发布状态（2026-12-06）：`v0.1.0-beta.13` 是 `0.1.0` stable 之前的候选发布。安装包与
-Release 地址在 tag 构建完成后回填；stable 通道在此之前保持未发布。
+发布状态（2026-12-06）：已发布。`v0.1.0-beta.13` 是 `0.1.0` stable 之前的候选版本，
+三端安装包、GitHub / Forgejo 双 Release、beta 更新清单和生产下载均已就绪；stable 通道
+在观察期结束前保持未发布。
+
+- Tag：`v0.1.0-beta.13` → 提交 `5381706`
+- GitHub Release：<https://github.com/heyewong/plugscribe/releases/tag/v0.1.0-beta.13>
+- Forgejo Release：`v0.1.0-beta.13`（id `1020`）
+- Woodpecker tag 流水线：`#148`，macOS arm64 / Intel / Windows x64 全部成功
 
 ## 本版内容
 
@@ -16,15 +22,34 @@ Release 地址在 tag 构建完成后回填；stable 通道在此之前保持未
 
 ## 发布链
 
-1. 从最终提交创建 `v0.1.0-beta.13`，推送 GitHub 与 Forgejo。
-2. Woodpecker tag 流水线构建 macOS arm64、macOS Intel 与 Windows x64，并发布 Forgejo Release。
-3. GitHub Release 镜像同一批安装包与 `SHA256SUMS.txt`，不重新构建。
-4. 生成 beta 通道 `release.json` / `latest.json`，验签后走 0ma-release candidate → promote。
+1. 从 `5381706` 创建 `v0.1.0-beta.13`，推送 GitHub 与 Forgejo。
+2. Woodpecker tag 流水线 `#148` 构建 macOS arm64、macOS Intel 与 Windows x64，
+   并发布 Forgejo Release `1020`。
+3. GitHub Release 镜像同一批安装包与 `SHA256SUMS.txt`，不重新构建；发布时间
+   `2026-12-06T02:59:35Z`。
+4. 生成 beta 通道 `release.json` / `latest.json`，Ed25519 验签后走 0ma-release
+   candidate `#84` → promote `#85`；控制面提交 `399f9ba`。
 5. 生产清单确认 beta.13 可下载，stable 仍为 404。
 
 ## 安装包
 
-构建完成后回填文件名、大小与 SHA-256。
+| 平台 | 文件 | 大小 | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| macOS Apple 芯片 | `PlugScribe-0.1.0-beta.13-macos-arm64.dmg` | 47,883,689 B | `0ffb073816b0e817f841b9ae0fde2c9c2ae31b5d39dd6e026417901d21ff3f35` |
+| macOS Intel | `PlugScribe-0.1.0-beta.13-macos-intel.dmg` | 115,790,163 B | `58d23cf08af0205fa3a34be9ba1660482be98189894be1daae369082d2c01db4` |
+| Windows x64 | `PlugScribe-0.1.0-beta.13-windows-x64.exe` | 334,197,290 B | `56698bd4149d2d3f9a7361362fc2d1a2d68cc951f6a30cca64e098c2f3a93eb3` |
+
+`SHA256SUMS.txt` 为 321 B；GitHub 资产摘要与上表一致，Forgejo 资产为同一批构建产物。
+
+## 更新清单
+
+- 生产 beta 清单：`https://release.0ma.ai/plugscribe/beta/latest.json`，HTTP 200。
+- 清单 SHA-256：`1707557afa6b465b85223fd8cea4f1863fc01736af1afe34a4b2c2f81e51f406`。
+- 生产响应与仓库内 `latest.json` 字节一致。
+- 签名算法 `ed25519`，`key_id` 为 `plugscribe-update-2026`，验签结果 `verified`。
+- 生产 stable 清单：`https://release.0ma.ai/plugscribe/stable/latest.json`，HTTP 404。
+- 三份生产安装包完整下载后 SHA-256 与清单一致；大文件 Range 请求返回 206 且
+  `content-length` 正确。
 
 ## 升级说明
 
@@ -39,3 +64,4 @@ beta.13 会按 SemVer 选择更高的 `0.1.0` 并自动转正。
 - 实体双卷录音笔的插入识别、弹出与重插。
 - 未安装 WebView2 Runtime 的全新 Windows 离线首装。
 - macOS Intel 真机。
+- beta.12 → beta.13 的 macOS / Windows 真机更新链路待本轮验收回填。
