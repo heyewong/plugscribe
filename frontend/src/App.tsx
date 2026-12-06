@@ -121,7 +121,7 @@ function AnnouncementBanner({ snapshot, onRefresh }: { snapshot: Snapshot; onRef
   const update = snapshot.runtime?.update
   const announcement = update?.announcement
   const [busy, setBusy] = useState(false)
-  if (!announcement || update?.dismissed_announcement === announcement.id) return null
+  if (!announcement || announcement.level === "info" || update?.dismissed_announcement === announcement.id) return null
   const tone = announcement.level === "critical"
     ? "border-destructive/30 bg-destructive/10"
     : announcement.level === "warning"
