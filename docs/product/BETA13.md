@@ -74,9 +74,20 @@ macOS Apple 芯片已完成 `beta.12 → beta.13` 实机更新：
 注意：beta.12 不含新的预下载接口，因此这次走的是旧版“下载后打开安装包”路径；
 “发现新版本后在后台预下载、关于页显示准备完成”从 beta.13 起生效。
 
+Windows x64 已完成 `beta.12 → beta.13` 实机更新：
+
+- 已安装 `0.1.0-beta.12` 从 beta feed 发现 `0.1.0-beta.13`，签名状态 `verified`。
+- 旧客户端走 `update-install` 路径，下载 334,197,290 B；本地 SHA-256 为
+  `56698bd4…a93eb3`，与清单一致。
+- 下载完成后系统自动打开 Inno Setup 安装向导；关闭向导后以
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 完成覆盖安装，退出码 `0`。
+- 升级后运行时 `release_version` 为 `0.1.0-beta.13`；强制检查更新返回
+  `up_to_date`，beta feed 指向同一版本。
+- 升级未覆盖用户配置；恢复后的真实配置仍可读取原有 21 条录音记录
+  （5 条成功、16 条失败）。
+
 ## 仍未覆盖
 
 - 实体双卷录音笔的插入识别、弹出与重插。
 - 未安装 WebView2 Runtime 的全新 Windows 离线首装。
 - macOS Intel 真机。
-- Windows 的 beta.12 → beta.13 覆盖安装更新链路。
