@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Download, Layers3, LoaderCircle, RefreshCw, Sparkles } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Download, Layers3, LoaderCircle, PackageOpen, RefreshCw, Sparkles } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -33,6 +33,8 @@ function downloadLabel(download: UpdateDownloadState | undefined, t: Translate):
       const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0
       return t("正在下载更新 {percent}%", { percent })
     }
+    case "ready":
+      return t("安装包已准备好")
     case "launching":
       return t("正在启动安装程序…")
     case "restarting":
@@ -50,9 +52,27 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
   const { t } = useI18n()
   const [update, setUpdate] = useState<UpdateState | undefined>(snapshot.runtime?.update)
   const [checking, setChecking] = useState(false)
+  const [preparing, setPreparing] = useState(false)
   const [switching, setSwitching] = useState(false)
+  const prepareRequested = useRef(false)
   useEffect(() => { setUpdate(snapshot.runtime?.update) }, [snapshot.runtime?.update])
   const channel = update?.channel || "stable"
+  const available = update?.state === "available"
+  const download = update?.download
+  const ready = available && download?.state === "ready"
+  const downloading = download?.state === "downloading"
+  const launching = download?.state === "launching"
+  const launched = download?.state === "launched"
+  const installing = preparing || downloading || launching
+  useEffect(() => {
+    if (prepareRequested.current) return
+    if (!available || update?.signature !== "verified") return
+    if (["downloading", "ready", "launching", "launched"].includes(download?.state || "")) return
+    prepareRequested.current = true
+    void postAction("/api/actions/update-prepare").catch(() => {
+      // 后台准备失败时保留当前状态，用户仍可手动重试。
+    })
+  }, [available, download?.state, update?.signature])
   const check = async () => {
     setChecking(true)
     try {
@@ -64,10 +84,25 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
     }
   }
   const install = async () => {
+    if (installing || launched) return
+    setPreparing(true)
     try {
-      await postAction("/api/actions/update-install")
+      await postAction(ready ? "/api/actions/update-launch" : "/api/actions/update-install")
+      setUpdate((current) => current ? {
+        ...current,
+        download: {
+          state: ready ? "launched" : "downloading",
+          received: ready ? current.download?.received ?? 0 : 0,
+          total: ready ? current.download?.total ?? current.size ?? 0 : current.size ?? 0,
+          version: current.latest ?? null,
+          error: null,
+          path: ready ? current.download?.path ?? null : null,
+        },
+      } : current)
     } catch {
       // 失败状态由服务端返回并在下一次刷新中体现。
+    } finally {
+      setPreparing(false)
     }
   }
   const switchChannel = async (target: "stable" | "beta") => {
@@ -83,9 +118,6 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
       setSwitching(false)
     }
   }
-  const available = update?.state === "available"
-  const download = update?.download
-  const installing = download?.state === "downloading" || download?.state === "launching"
   const downloadMessage = downloadLabel(download, t)
   const upToDate = update?.state === "up_to_date"
   const checkFailed = update?.state === "unavailable" || update?.state === "unsupported"
@@ -118,14 +150,25 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
               {available ? <Download className="mt-0.5 size-4 shrink-0 text-primary" /> : checkFailed ? <AlertCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CheckCircle2 className={cn("mt-0.5 size-4 shrink-0", upToDate ? "text-emerald-600" : "text-muted-foreground")} />}
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="text-sm">{updateLabel(update, t)}</p>
-                <p className="text-xs text-muted-foreground">{available ? t("下载并校验后会打开系统安装程序；录音库与设置保留。") : t("需要手动安装时，可从官网下载最新安装包。")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {available
+                    ? ready
+                      ? t("安装包已下载并校验完成。点击“打开安装程序”即可开始安装；录音库与设置保留。")
+                      : downloading
+                        ? t("安装包正在后台下载并校验，完成后即可一键打开安装程序。")
+                        : t("下载并校验后会打开系统安装程序；录音库与设置保留。")
+                    : t("需要手动安装时，可从官网下载最新安装包。")}
+                </p>
               </div>
               {!available && <a href="https://0ma.ai/plugscribe/download" className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{t("手动下载")}<ArrowUpRight className="size-3" /></a>}
             </div>
             {available && (
               <div className="flex flex-wrap gap-2 border-t px-4 py-3">
-                <Button onClick={install} disabled={installing}>{installing ? <LoaderCircle className="animate-spin" /> : <Download />}{installing ? t("正在准备更新…") : t("下载并安装")}</Button>
-                {update?.download_url && <Button variant="outline" asChild><a href={update.download_url}>{t("仅下载安装包")}<ArrowUpRight /></a></Button>}
+                <Button onClick={install} disabled={installing || launched}>
+                  {installing ? <LoaderCircle className="animate-spin" /> : ready ? <PackageOpen /> : <Download />}
+                  {launched ? t("安装包已打开") : installing ? t("正在准备更新…") : ready ? t("打开安装程序") : t("下载并安装")}
+                </Button>
+                {!ready && update?.download_url && <Button variant="outline" asChild><a href={update.download_url}>{t("仅下载安装包")}<ArrowUpRight /></a></Button>}
               </div>
             )}
             {downloadMessage && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{downloadMessage}</p>}

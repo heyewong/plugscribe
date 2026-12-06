@@ -29,13 +29,14 @@ interface AppSidebarProps {
   settingsActive: boolean
   aboutActive: boolean
   onAbout: () => void
+  updateAttention: boolean
 }
 
 function deviceName(device: DeviceState, fallback: string) {
   return device.display_name || [device.manufacturer, device.model].filter(Boolean).join(" ") || fallback
 }
 
-export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevice, onSettings, settingsActive, aboutActive, onAbout }: AppSidebarProps) {
+export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevice, onSettings, settingsActive, aboutActive, onAbout, updateAttention }: AppSidebarProps) {
   const { t } = useI18n()
   const devices = snapshot.devices !== undefined
     ? snapshot.devices
@@ -120,8 +121,17 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip={t("关于 PlugScribe")} isActive={aboutActive} onClick={onAbout}>
-              <Info /><span>{t("关于 PlugScribe")}</span>
+            <SidebarMenuButton
+              tooltip={updateAttention ? t("关于 PlugScribe · 有新版本") : t("关于 PlugScribe")}
+              isActive={aboutActive}
+              onClick={onAbout}
+            >
+              <span className="relative grid size-4 shrink-0 place-items-center">
+                <Info className="size-4" />
+                {updateAttention && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-red-500 ring-2 ring-sidebar" />}
+              </span>
+              <span>{t("关于 PlugScribe")}</span>
+              {updateAttention && <span className="sr-only">{t("有新版本可用")}</span>}
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

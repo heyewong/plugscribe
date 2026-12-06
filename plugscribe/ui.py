@@ -731,8 +731,14 @@ def make_handler(service: Any):
                     self._json(service.enqueue("scan"))
                 elif path == "/api/actions/update-check":
                     self._json(service.update_status(force=True))
+                elif path == "/api/actions/update-prepare":
+                    result = service.update_prepare()
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
                 elif path == "/api/actions/update-install":
                     result = service.update_install(force=True)
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
+                elif path == "/api/actions/update-launch":
+                    result = service.update_launch()
                     self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT)
                 elif path == "/api/actions/update-channel":
                     result = service.set_update_channel(str(values.get("channel") or ""))

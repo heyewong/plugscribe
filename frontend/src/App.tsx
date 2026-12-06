@@ -15,6 +15,8 @@ const AboutPage = lazy(() => import("@/pages/about-page").then((module) => ({ de
 
 const SettingsPage = lazy(() => import("@/pages/settings-page").then((module) => ({ default: module.SettingsPage })))
 
+const UPDATE_SEEN_KEY = "plugscribe.update-seen-version"
+
 export default function App() {
   const snapshot = useQuery({ queryKey: ["snapshot"], queryFn: fetchSnapshot })
 
@@ -32,6 +34,18 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null)
   const aboutActive = location.pathname === "/about"
   const settingsActive = location.pathname.startsWith("/settings")
+  const update = snapshot.runtime?.update
+  const updateVersion = update?.latest || ""
+  const updateActionable = update?.state === "available" && update.signature === "verified"
+  const updateReady = update?.download?.state === "ready"
+  const [seenUpdateVersion, setSeenUpdateVersion] = useState(() => {
+    try {
+      return window.localStorage.getItem(UPDATE_SEEN_KEY) || ""
+    } catch {
+      return ""
+    }
+  })
+  const updateAttention = Boolean(updateVersion) && (updateActionable || updateReady) && seenUpdateVersion !== updateVersion
 
   useEffect(() => {
     const configured = snapshot.settings?.ui_language
@@ -41,6 +55,16 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
   useEffect(() => {
     if (!snapshot.configured && !settingsActive && !aboutActive) navigate("/settings", { replace: true })
   }, [navigate, settingsActive, aboutActive, snapshot.configured])
+
+  useEffect(() => {
+    if (!aboutActive || !updateVersion || seenUpdateVersion === updateVersion) return
+    try {
+      window.localStorage.setItem(UPDATE_SEEN_KEY, updateVersion)
+    } catch {
+      // 本地存储不可用时仅隐藏本次红点。
+    }
+    setSeenUpdateVersion(updateVersion)
+  }, [aboutActive, updateVersion, seenUpdateVersion])
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -63,10 +87,21 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
     setSelectedDevice(id)
     navigate("/")
   }
+  const openAbout = () => {
+    if (updateVersion) {
+      try {
+        window.localStorage.setItem(UPDATE_SEEN_KEY, updateVersion)
+      } catch {
+        // 本地存储不可用时不阻断进入关于页。
+      }
+      setSeenUpdateVersion(updateVersion)
+    }
+    navigate("/about")
+  }
 
   return (
     <SidebarProvider style={{ "--sidebar-width": "14.5rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}>
-      <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} aboutActive={aboutActive} onAbout={() => navigate("/about")} />
+      <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} aboutActive={aboutActive} onAbout={openAbout} updateAttention={updateAttention} />
       <SidebarInset className="h-svh overflow-hidden">
         <AnnouncementBanner snapshot={snapshot} onRefresh={onRefresh} />
         <Routes>

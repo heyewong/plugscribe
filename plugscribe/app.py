@@ -101,8 +101,9 @@ class AppService:
         self.update_checker = UpdateChecker(release_version, channel_provider=self.update_channel)
         self._update_lock = threading.Lock()
         self._update_download: dict[str, Any] = {
-            "state": "idle", "received": 0, "total": 0, "version": None, "error": None, "path": None,
+            "state": "idle", "received": 0, "total": 0, "version": None, "feed": None, "error": None, "path": None,
         }
+        self._update_prefetch_attempted: set[str] = set()
         if credential_store is None:
             from .credentials import default_credential_store, development_credential_store
             credential_store = development_credential_store() or default_credential_store()
@@ -820,6 +821,7 @@ class AppService:
     def update_status(self, *, force: bool = False) -> dict[str, Any]:
         status = dict(self.update_checker.status(force=force))
         status["channel"] = self.update_channel()
+        self._maybe_prefetch_update(status)
         status["download"] = self.update_download_state()
         status["dismissed_announcement"] = self.database.get_state("dismissed_announcement") if self.database else None
         return status
@@ -876,29 +878,110 @@ class AppService:
         with self._update_lock:
             self._update_download.update(changes)
 
-    def update_install(self, *, force: bool = False) -> dict[str, Any]:
-        status = self.update_checker.status(force=force)
-        if status.get("state") != "available":
-            return {"accepted": False, "message": "当前没有可安装的新版本"}
-        if status.get("signature") != "verified":
-            return {"accepted": False, "message": "更新信息未通过签名校验，已拒绝自动安装"}
-        if self._has_active_work():
-            return {"accepted": False, "message": "正在处理录音，完成后再更新"}
+    @staticmethod
+    def _installable(status: dict[str, Any]) -> bool:
+        return status.get("state") == "available" and status.get("signature") == "verified"
+
+    def _maybe_prefetch_update(self, status: dict[str, Any]) -> None:
+        if not self._installable(status):
+            return
+        version = str(status.get("latest") or "")
+        if not version:
+            return
         with self._update_lock:
-            if self._update_download["state"] in {"downloading", "launching", "restarting"}:
-                return {"accepted": False, "message": "更新正在处理中"}
+            if self._update_download.get("version") == version and self._update_download["state"] in {
+                "downloading", "ready", "launching", "restarting", "launched",
+            }:
+                return
+            if version in self._update_prefetch_attempted:
+                return
+            self._update_prefetch_attempted.add(version)
+        self._start_update_download(status, launch_after=False)
+
+    def _start_update_download(self, status: dict[str, Any], *, launch_after: bool) -> bool:
+        version = str(status.get("latest") or "")
+        with self._update_lock:
+            state = self._update_download["state"]
+            if state in {"downloading", "launching", "restarting"}:
+                return False
+            if state == "ready" and self._update_download.get("version") == version:
+                return False
             self._update_download = {
                 "state": "downloading",
                 "received": 0,
                 "total": int(status.get("size") or 0),
-                "version": status.get("latest"),
+                "version": version,
                 "feed": status.get("feed"),
                 "error": None,
                 "path": None,
             }
         entry = {key: status.get(key) for key in ("filename", "download_url", "size", "sha256")}
-        threading.Thread(target=self._run_update_install, args=(entry,), name="plugscribe-update-install", daemon=True).start()
+        entry.update({"version": version, "feed": status.get("feed")})
+        threading.Thread(
+            target=self._run_update_download,
+            args=(entry, launch_after),
+            name="plugscribe-update-install",
+            daemon=True,
+        ).start()
+        return True
+
+    def update_prepare(self, *, force: bool = False) -> dict[str, Any]:
+        status = self.update_checker.status(force=force)
+        if not self._installable(status):
+            return {"accepted": False, "message": "当前没有可下载的新版本"}
+        with self._update_lock:
+            if self._update_download["state"] == "ready" and self._update_download.get("version") == status.get("latest"):
+                return {"accepted": True, "message": "安装包已下载并校验"}
+        if not self._start_update_download(status, launch_after=False):
+            return {"accepted": True, "message": "更新正在处理中"}
+        return {"accepted": True, "message": "已开始下载更新安装包"}
+
+    def update_install(self, *, force: bool = False) -> dict[str, Any]:
+        status = self.update_checker.status(force=force)
+        if not self._installable(status):
+            return {"accepted": False, "message": "当前没有可安装的新版本"}
+        if self._has_active_work():
+            return {"accepted": False, "message": "正在处理录音，完成后再更新"}
+        with self._update_lock:
+            prepared = self._update_download["state"] == "ready" and self._update_download.get("version") == status.get("latest")
+        if prepared:
+            return self._launch_prepared_update(status)
+        if not self._start_update_download(status, launch_after=True):
+            return {"accepted": False, "message": "更新正在处理中"}
         return {"accepted": True, "message": "已开始下载更新"}
+
+    def update_launch(self) -> dict[str, Any]:
+        status = self.update_checker.status(force=False)
+        if not self._installable(status):
+            return {"accepted": False, "message": "当前没有可安装的新版本"}
+        if self._has_active_work():
+            return {"accepted": False, "message": "正在处理录音，完成后再更新"}
+        with self._update_lock:
+            download = dict(self._update_download)
+        if download["state"] != "ready" or download.get("version") != status.get("latest"):
+            return {"accepted": False, "message": "安装包尚未下载完成"}
+        return self._launch_prepared_update(status)
+
+    def _launch_prepared_update(self, status: dict[str, Any]) -> dict[str, Any]:
+        config = self.config
+        if config is None:
+            return {"accepted": False, "message": "尚未完成设置，无法启动更新"}
+        with self._update_lock:
+            download = dict(self._update_download)
+        filename = status.get("filename")
+        path = Path(str(download.get("path") or ""))
+        expected = config.app_data_dir / "updates" / str(filename or "")
+        if (
+            download["state"] != "ready"
+            or not filename
+            or path.resolve() != expected.resolve()
+            or not path.is_file()
+            or (status.get("size") and path.stat().st_size != int(status["size"]))
+        ):
+            self._set_update_download(state="failed", error="安装包缺失或校验状态已失效，请重新下载")
+            return {"accepted": False, "message": "安装包缺失或校验状态已失效，请重新下载"}
+        self._set_update_download(state="launching")
+        return {"accepted": self._launch_downloaded(path, status), "message": "正在启动安装程序"}
 
     def _has_active_work(self) -> bool:
         database = self.database
@@ -909,7 +992,7 @@ class AppService:
                 return True
         return False
 
-    def _run_update_install(self, entry: dict[str, Any]) -> None:
+    def _run_update_download(self, entry: dict[str, Any], launch_after: bool) -> None:
         config = self.config
         if config is None:
             self._set_update_download(state="failed", error="尚未完成设置，无法下载更新")
@@ -923,14 +1006,23 @@ class AppService:
         except InstallError as error:
             self._set_update_download(state="failed", error=short_error(error))
             return
-        self._set_update_download(state="launching", path=str(path), received=path.stat().st_size, total=path.stat().st_size)
+        self._set_update_download(path=str(path), received=path.stat().st_size, total=path.stat().st_size)
+        if not launch_after:
+            self._set_update_download(state="ready")
+            return
+        self._set_update_download(state="launching")
+        self._launch_downloaded(path, {
+            "feed": entry.get("feed"),
+            "version": entry.get("version"),
+        })
 
+    def _launch_downloaded(self, path: Path, status: dict[str, Any]) -> bool:
         # Every platform hands the verified installer to the operating system.
         # In-place bundle swapping stays out of the update path until the app
         # is signed and notarized; silently restarting an unsigned bundle is
         # exactly what Gatekeeper/SmartScreen is designed to stop.
-        feed = str(self._update_download.get("feed") or "")
-        version = str(self._update_download.get("version") or "")
+        feed = str(status.get("feed") or "")
+        version = str(status.get("version") or "")
         if feed == "stable" and version and self.update_channel() != "stable":
             self._write_pending_channel(version, "stable")
 
@@ -938,8 +1030,9 @@ class AppService:
             launch_installer(path, launcher=self._opener)
         except (InstallError, OSError) as error:
             self._set_update_download(state="failed", error=short_error(error))
-            return
+            return False
         self._set_update_download(state="launched")
+        return True
 
     def _pending_channel_path(self) -> Path | None:
         config = self.config

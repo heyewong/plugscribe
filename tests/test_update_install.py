@@ -269,12 +269,46 @@ class AppServiceInstallTests(unittest.TestCase):
         self.assertEqual(self.built, [])
         self.assertEqual(self.launched, [])
 
-    def test_update_status_exposes_download_state(self):
+    def test_update_status_prefetches_installer_without_launching(self):
         self.install_available()
         status = self.service.update_status(force=True)
         self.assertEqual(status["state"], "available")
         self.assertIn("download", status)
-        self.assertEqual(status["download"]["state"], "idle")
+        self.assertIn(status["download"]["state"], {"downloading", "ready"})
+        state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "ready")
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(self.launched, [])
+
+    def test_launch_opens_the_prepared_package_without_downloading_again(self):
+        self.install_available()
+        self.service.update_status(force=True)
+        state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "ready")
+
+        result = self.service.update_launch()
+        self.assertTrue(result["accepted"])
+        state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "launched")
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(len(self.launched), 1)
+        self.assertTrue(str(self.launched[0]).endswith("PlugScribe-unsigned-arm64.dmg"))
+
+    def test_prepare_downloads_without_launching(self):
+        self.install_available()
+        result = self.service.update_prepare(force=True)
+        self.assertTrue(result["accepted"])
+        state = self.wait_for_terminal()
+        self.assertEqual(state["state"], "ready")
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(self.launched, [])
+
+    def test_launch_without_prepared_package_is_rejected(self):
+        self.install_available()
+        result = self.service.update_launch()
+        self.assertFalse(result["accepted"])
+        self.assertEqual(self.built, [])
+        self.assertEqual(self.launched, [])
 
     def test_stable_install_writes_pending_promotion(self):
         self.install_stable_available()
