@@ -59,9 +59,24 @@ beta.13 会按 SemVer 选择更高的 `0.1.0` 并自动转正。
 
 安装包仍未做代码签名，系统可能提示确认。
 
+## 真机验收
+
+macOS Apple 芯片已完成 `beta.12 → beta.13` 实机更新：
+
+- 已安装 `0.1.0-beta.12`（build `0.1.0.12`）从 beta feed 发现 `0.1.0-beta.13`，
+  签名状态 `verified`。
+- 旧客户端走原有 `update-install` 路径，后台下载 47,883,689 B 安装包；
+  本地 SHA-256 为 `0ffb0738…f3f35`，与清单一致。
+- 下载完成后系统安装包自动打开，挂载卷内 `PlugScribe.app` 的 build 为 `0.1.0.13`。
+- 覆盖安装后重启，运行时 `release_version` 为 `0.1.0-beta.13`；强制检查更新返回
+  `up_to_date`，beta feed 指向同一版本。
+
+注意：beta.12 不含新的预下载接口，因此这次走的是旧版“下载后打开安装包”路径；
+“发现新版本后在后台预下载、关于页显示准备完成”从 beta.13 起生效。
+
 ## 仍未覆盖
 
 - 实体双卷录音笔的插入识别、弹出与重插。
 - 未安装 WebView2 Runtime 的全新 Windows 离线首装。
 - macOS Intel 真机。
-- beta.12 → beta.13 的 macOS / Windows 真机更新链路待本轮验收回填。
+- Windows 的 beta.12 → beta.13 覆盖安装更新链路。
