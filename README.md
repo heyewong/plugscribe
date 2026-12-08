@@ -6,7 +6,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/heyewong/plugscribe/actions/workflows/ci.yml/badge.svg)](https://github.com/heyewong/plugscribe/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/heyewong/plugscribe?include_prereleases&label=release)](https://github.com/heyewong/plugscribe/releases)
+[![Release](https://img.shields.io/github/v/release/heyewong/plugscribe?label=release)](https://github.com/heyewong/plugscribe/releases)
 [![License](https://img.shields.io/github/license/heyewong/plugscribe.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2d3339)](#download)
 
@@ -71,7 +71,7 @@ PlugScribe reduces that entire workflow to one step: **Plug in your recorder, an
 
 ## Download
 
-Grab the latest public beta (`0.1.0-beta.13`) from [GitHub Releases](https://github.com/heyewong/plugscribe/releases) or our [Official Download Mirror](https://0ma.ai/plugscribe/download) (identical SHA-256).
+Grab the latest stable release (`0.1.0`) from [GitHub Releases](https://github.com/heyewong/plugscribe/releases) or our [Official Download Mirror](https://0ma.ai/plugscribe/download) (identical SHA-256).
 
 | **Platform** | **Architecture** | **Supported Engines** |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ npm run build
 
 ## Roadmap & Contributing
 
-- **Completed:** USB auto-discovery & verified SHA-256 sync, local `whisper.cpp` / MiniMax / STT Hub engines, pause-aware chunking & cross-chunk speaker alignment, macOS local voiceprint profiles, and cross-platform desktop beta.
+- **Completed:** USB auto-discovery & verified SHA-256 sync, local `whisper.cpp` / MiniMax / STT Hub engines, pause-aware chunking & cross-chunk speaker alignment, macOS local voiceprint profiles, and the first stable cross-platform desktop release.
 - **Up Next:** Custom domain dictionaries, structured meeting summary & action-item templates, PlugScribe Hub (NAS), and mobile OTG companion.
 
 Tested PlugScribe with your voice recorder? **[Open an Issue to share your device model](https://github.com/heyewong/plugscribe/issues/new)** so we can build a community compatibility list! Contributions and bug reports are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues should follow [SECURITY.md](SECURITY.md) and be reported privately.

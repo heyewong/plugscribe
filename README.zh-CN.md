@@ -5,7 +5,7 @@
 [**English**](README.md) | **简体中文**
 
 [![CI](https://github.com/heyewong/plugscribe/actions/workflows/ci.yml/badge.svg)](https://github.com/heyewong/plugscribe/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/heyewong/plugscribe?include_prereleases&label=release)](https://github.com/heyewong/plugscribe/releases)
+[![Release](https://img.shields.io/github/v/release/heyewong/plugscribe?label=release)](https://github.com/heyewong/plugscribe/releases)
 [![License](https://img.shields.io/github/license/heyewong/plugscribe.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2d3339)](#下载)
 
@@ -78,7 +78,7 @@ PlugScribe 把这串动作压缩成一句话：
 
 ## 下载
 
-前往 [Releases](https://github.com/heyewong/plugscribe/releases) 或 [官方下载页](https://0ma.ai/plugscribe/download) 获取最新公开测试版。GitHub Release 与官方下载页发布同一批安装包，SHA-256 一致。
+前往 [Releases](https://github.com/heyewong/plugscribe/releases) 或 [官方下载页](https://0ma.ai/plugscribe/download) 获取最新正式版 `0.1.0`。GitHub Release 与官方下载页发布同一批安装包，SHA-256 一致。
 
 | 平台 | 架构 | 可用转录引擎 |
 | --- | --- | --- |
@@ -161,7 +161,7 @@ npm run build
 - [x] 本机 `whisper.cpp`、MiniMax 与私有 STT Hub 转录
 - [x] 长录音静音跳过、自然停顿切片、断点续传与跨段说话人对齐
 - [x] 本机说话人分离与声纹档案
-- [x] macOS / Windows 桌面公测
+- [x] macOS / Windows 首个桌面正式版
 - [ ] 中文专有名词自定义词典
 - [ ] 结构化会议纪要、行动待办与大纲模板
 - [ ] PlugScribe Hub（NAS）与移动端 OTG 伴侣
