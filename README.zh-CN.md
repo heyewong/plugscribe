@@ -78,7 +78,7 @@ PlugScribe 把这串动作压缩成一句话：
 
 ## 下载
 
-前往 [Releases](https://github.com/heyewong/plugscribe/releases) 或 [官方下载页](https://0ma.ai/plugscribe/download) 获取最新正式版 `0.1.0`。GitHub Release 与官方下载页发布同一批安装包，SHA-256 一致。
+前往 [Releases](https://github.com/heyewong/plugscribe/releases) 或 [官方下载页](https://0ma.ai/plugscribe/download) 获取最新正式版 `0.1.1`。GitHub Release 与官方下载页发布同一批安装包，SHA-256 一致。
 
 | 平台 | 架构 | 可用转录引擎 |
 | --- | --- | --- |

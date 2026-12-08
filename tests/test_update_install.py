@@ -294,6 +294,20 @@ class AppServiceInstallTests(unittest.TestCase):
         self.assertEqual(len(self.launched), 1)
         self.assertTrue(str(self.launched[0]).endswith("PlugScribe-unsigned-arm64.dmg"))
 
+    def test_launching_a_prepared_stable_build_records_the_beta_promotion(self):
+        self.service.set_update_channel("beta")
+        self.install_stable_available()
+        self.service.update_prepare(force=True)
+        self.assertEqual(self.wait_for_terminal()["state"], "ready")
+
+        result = self.service.update_launch()
+        self.assertTrue(result["accepted"])
+        pending_path = self.config.app_data_dir / "updates" / "pending-channel.json"
+        self.assertEqual(
+            json.loads(pending_path.read_text(encoding="utf-8")),
+            {"version": "1.1.0", "target_channel": "stable"},
+        )
+
     def test_prepare_downloads_without_launching(self):
         self.install_available()
         result = self.service.update_prepare(force=True)

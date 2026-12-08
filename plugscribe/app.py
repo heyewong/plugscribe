@@ -981,7 +981,13 @@ class AppService:
             self._set_update_download(state="failed", error="安装包缺失或校验状态已失效，请重新下载")
             return {"accepted": False, "message": "安装包缺失或校验状态已失效，请重新下载"}
         self._set_update_download(state="launching")
-        return {"accepted": self._launch_downloaded(path, status), "message": "正在启动安装程序"}
+        return {
+            "accepted": self._launch_downloaded(path, {
+                "feed": status.get("feed"),
+                "version": status.get("latest") or status.get("version"),
+            }),
+            "message": "正在启动安装程序",
+        }
 
     def _has_active_work(self) -> bool:
         database = self.database
@@ -1022,7 +1028,7 @@ class AppService:
         # is signed and notarized; silently restarting an unsigned bundle is
         # exactly what Gatekeeper/SmartScreen is designed to stop.
         feed = str(status.get("feed") or "")
-        version = str(status.get("version") or "")
+        version = str(status.get("version") or status.get("latest") or "")
         if feed == "stable" and version and self.update_channel() != "stable":
             self._write_pending_channel(version, "stable")
 
