@@ -52,9 +52,9 @@ class WindowsVolumeDiscoveryTests(unittest.TestCase):
     def test_non_windows_is_empty(self):
         self.assertEqual(removable_drive_roots(api=FakeAPI({}), platform="darwin"), ())
 
-    def test_pipeline_dynamic_roots_case_insensitive_deduplication(self):
+    def test_pipeline_scan_roots_only_returns_configured_sources(self):
         pipeline = Pipeline.__new__(Pipeline)
         pipeline.config = SimpleNamespace(source_dirs=(Path("/tmp/Recorder"), Path("/tmp/recorder")))
         with patch("plugscribe.pipeline.platform_support.is_windows", return_value=True), \
              patch("plugscribe.pipeline.removable_drive_roots", return_value=(Path("/tmp/RECORDER"), Path("/tmp/Other"))):
-            self.assertEqual(pipeline.scan_roots(), (Path("/tmp/Recorder"), Path("/tmp/Other")))
+            self.assertEqual(pipeline.scan_roots(), (Path("/tmp/Recorder"),))

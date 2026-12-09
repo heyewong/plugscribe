@@ -36,6 +36,7 @@ interface FormValues {
   sources: string[]
   output_dir: string
   model_path: string
+  auto_transcribe: boolean
   scan_interval_seconds: number
   stable_window_seconds: number
   include_timestamps: boolean
@@ -92,6 +93,7 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     sources: sources.length ? sources : sourceDir ? [sourceDir] : [],
     output_dir: string("output_dir", snapshot.output_dir || ""),
     model_path: string("model_path"),
+    auto_transcribe: boolean("auto_transcribe", true),
     scan_interval_seconds: number("scan_interval_seconds", 10),
     stable_window_seconds: number("stable_window_seconds", 5),
     include_timestamps: boolean("include_timestamps", true),
@@ -416,7 +418,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
           <main className="mx-auto w-full max-w-[680px] px-5 py-8 lg:py-10">
             {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} supportsLocal={supportsLocal} onClearMiniMax={clearMiniMaxKey} onClearSttHub={clearSttHubKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
-            {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} />}
+            {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} onSaved={onSaved} />}
             {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} locale={locale} onLocaleChange={changeUiLanguage} />}
           </main>
         </div>
@@ -444,8 +446,17 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
   const { t } = useI18n()
   const remote = form.transcription_provider !== "local"
   const hub = form.transcription_provider === "stt-hub"
+  const providerLabel = hub ? "STT Hub" : form.transcription_provider === "minimax" ? "MiniMax" : t("本机 Whisper")
   return <>
     <PaneTitle title={t("转录")} />
+    <section className={cn("mb-6 rounded-xl border px-5 py-4", remote ? "border-amber-500/30 bg-amber-500/5" : "bg-card")}>
+      <div className="text-sm font-medium">{t("当前转录服务：{provider}", { provider: providerLabel })}</div>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        {remote
+          ? t("使用远程服务转录会消耗 API 预算。暂停自动转录不会停止导入，但不会自动调用远程接口。")
+          : t("音频在本机处理，不消耗 API 预算。")}
+      </p>
+    </section>
     <section className="rounded-xl border bg-card px-5">
       <SettingRow label={t("转录服务")}>
         <select className="h-9 w-48 rounded-md border bg-background px-3 text-sm" value={form.transcription_provider} onChange={(event) => {
@@ -586,10 +597,60 @@ function TitlesPane({ form, set, apiKey, setApiKey, checking, onCheck }: { form:
   </>
 }
 
-function FilesPane({ form, set, choose, addSource, removeSource, devices }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][] }) {
+interface VolumeCandidate {
+  root: string
+  label?: string
+  identity?: string | null
+  removable?: boolean
+  configured?: boolean
+  needs_confirmation?: boolean
+}
+
+function FilesPane({ form, set, choose, addSource, removeSource, devices, onSaved }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][]; onSaved: () => void }) {
   const { t } = useI18n()
+  const [candidates, setCandidates] = useState<VolumeCandidate[]>([])
+  const [pendingVolumes, setPendingVolumes] = useState<VolumeCandidate[]>([])
+  const [authorizing, setAuthorizing] = useState<string | null>(null)
+
+  const loadVolumes = () => {
+    fetch("/api/volumes/candidates", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((value) => {
+        setCandidates(Array.isArray(value.items) ? value.items : [])
+        setPendingVolumes(Array.isArray(value.pending) ? value.pending : [])
+      })
+      .catch(() => {})
+  }
+
+  useEffect(loadVolumes, [])
+
+  const authorize = async (volume: VolumeCandidate) => {
+    setAuthorizing(volume.root)
+    try {
+      await postAction("/api/settings/authorize-volume", { root: volume.root })
+      if (!volume.configured && !form.sources.includes(volume.root)) {
+        const sources = [...form.sources, volume.root]
+        set("sources", sources)
+        if (!form.source_dir) set("source_dir", volume.root)
+      }
+      toast.success(t("已允许该设备自动转录"))
+      await loadVolumes()
+      onSaved()
+    } catch (error) {
+      toast.error(error instanceof Error ? t(error.message) : t("授权失败"))
+    } finally {
+      setAuthorizing(null)
+    }
+  }
+
+  const removableVolumes = [...pendingVolumes, ...candidates]
   return <>
     <PaneTitle title={t("文件与设备")} />
+    <section className="mb-6 rounded-xl border bg-card px-5">
+      <SettingRow label={t("自动转录")} hint={t("关闭后仍会安全导入录音，但不会自动调用转录服务。重新开启后会处理已导入的录音。")}>
+        <Switch checked={form.auto_transcribe} onCheckedChange={(value) => set("auto_transcribe", value)} />
+      </SettingRow>
+    </section>
     <section className="overflow-hidden rounded-xl border bg-card">
       <div className="flex items-start justify-between gap-4 px-5 py-4">
         <div className="min-w-0">
@@ -606,6 +667,27 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices }: { fo
         </div>
       )) : <div className="border-t px-5 py-4 text-xs text-muted-foreground">{t("尚未添加来源")}</div>}
     </section>
+    {removableVolumes.length > 0 && <>
+      <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("检测到可移动设备")}</h3>
+      <section className="overflow-hidden rounded-xl border border-amber-500/30 bg-amber-500/5">
+        <p className="px-5 py-3 text-xs leading-5 text-muted-foreground">
+          {t("可移动盘默认不会自动扫描。确认设备身份后，才会加入来源并自动转录。")}
+        </p>
+        {removableVolumes.map((volume, index) => (
+          <div key={`${volume.root}-${index}`} className="flex items-center gap-3 border-t px-5 py-3">
+            <HardDrive className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">{volume.label || volume.root}</div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{volume.root}</div>
+            </div>
+            <Button size="sm" variant="outline" disabled={authorizing === volume.root} onClick={() => authorize(volume)}>
+              {authorizing === volume.root && <Loader2 className="animate-spin" />}
+              {volume.configured ? t("确认此设备") : t("允许自动转录")}
+            </Button>
+          </div>
+        ))}
+      </section>
+    </>}
     <section className="mt-6 rounded-xl border bg-card px-5 py-1">
       <div className="py-4"><div className="mb-2 text-sm font-medium">{t("录音库位置")}</div><PathField value={form.output_dir} onChange={(value) => set("output_dir", value)} onChoose={() => choose("output_dir")} /></div>
     </section>

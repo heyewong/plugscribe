@@ -25,6 +25,7 @@ from .util import (
     source_metadata,
 )
 from . import platform_support
+from .volume_identity import volume_identity, volume_is_removable
 from .windows_volumes import removable_drive_roots
 
 
@@ -58,10 +59,13 @@ class Pipeline:
         self.interruption_event = interruption_event
 
     def scan_roots(self) -> tuple[Path, ...]:
-        """Configured roots plus safe removable-recorder roots on Windows."""
+        """Return only explicitly configured roots.
+
+        Removable volumes discovered on Windows are candidates for the user to
+        authorize, never scan roots on their own.  Plugging in an unrelated
+        disk must not create import or transcription work.
+        """
         roots = list(self.config.source_dirs)
-        if platform_support.is_windows():
-            roots.extend(removable_drive_roots())
         result: list[Path] = []
         seen: set[str] = set()
         for root in roots:
@@ -71,6 +75,52 @@ class Pipeline:
                 seen.add(key)
                 result.append(path)
         return tuple(result)
+
+    def volume_status(self, root: Path) -> dict[str, Any]:
+        """Describe whether *root* may be scanned without another confirmation."""
+        path = Path(root)
+        removable = volume_is_removable(path)
+        identity = volume_identity(path)
+        authorized = self.config.authorized_volumes
+        if not removable:
+            needs_confirmation = False
+        elif authorized is None:
+            # Legacy config: the configured source itself is the authorization.
+            needs_confirmation = False
+        elif identity is None:
+            # Identity extraction failed; never block an explicitly configured
+            # source forever, but keep the guard for volumes we can identify.
+            needs_confirmation = False
+        else:
+            needs_confirmation = identity not in authorized
+        return {
+            "root": str(path),
+            "identity": identity,
+            "removable": removable,
+            "authorized": not needs_confirmation,
+            "needs_confirmation": needs_confirmation,
+        }
+
+    def discover_volume_candidates(self) -> tuple[dict[str, Any], ...]:
+        """Return removable audio volumes that are not configured sources."""
+        if not platform_support.is_windows():
+            return ()
+        configured = {str(Path(root).resolve()).casefold() for root in self.config.source_dirs}
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for root in removable_drive_roots():
+            resolved = root.resolve()
+            key = str(resolved).casefold()
+            if key in configured or key in seen:
+                continue
+            seen.add(key)
+            status = self.volume_status(resolved)
+            candidates.append({
+                **status,
+                "label": resolved.name or str(resolved),
+                "configured": False,
+            })
+        return tuple(candidates)
 
     def _is_stable(self, path: Path) -> bool:
         size, mtime_ns = metadata_signature(path)
@@ -448,11 +498,16 @@ class Pipeline:
             roots = (matching[0],)
         actions: list[dict[str, str]] = []
         all_seen_paths: set[str] = set()
+        pending_volumes: list[dict[str, Any]] = []
         available = False
         files_seen = 0
         for root in roots:
             source_id, device_id = self._source_for_root(root, connected=root.is_dir())
             self.db.mark_source_presence(source_id, connected=root.is_dir())
+            status = self.volume_status(root)
+            if status["needs_confirmation"]:
+                pending_volumes.append({**status, "source_id": source_id})
+                continue
             if not root.is_dir():
                 continue
             available = True
@@ -492,6 +547,7 @@ class Pipeline:
             "source_available": available,
             "files_seen": files_seen,
             "actions": actions,
+            "pending_volumes": pending_volumes,
             "message": "等待设备：来源目录不可用" if not available else "",
         }
 

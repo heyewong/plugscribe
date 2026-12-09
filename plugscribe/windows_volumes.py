@@ -18,6 +18,14 @@ class WinVolumeAPI:
     def GetDriveTypeW(self, path: str) -> int:
         return int(ctypes.windll.kernel32.GetDriveTypeW(path))
 
+    def GetVolumeInformationW(self, path: str) -> int | None:
+        """Return the volume serial number, or None when it cannot be read."""
+        serial = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            str(path), None, 0, ctypes.byref(serial), None, None, None, 0
+        )
+        return int(serial.value) if ok else None
+
 
 def _contains_audio(path: Path) -> bool:
     if not path.is_dir():

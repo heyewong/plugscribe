@@ -686,6 +686,9 @@ def make_handler(service: Any):
             if path == "/api/devices":
                 self._json({"items": service.devices()})
                 return
+            if path == "/api/volumes/candidates":
+                self._json(service.volume_candidates())
+                return
             if path.startswith("/api/action/"):
                 action = service.action(path.removeprefix("/api/action/"))
                 self._json(action or {"error": "找不到操作"}, HTTPStatus.OK if action else HTTPStatus.NOT_FOUND)
@@ -760,6 +763,11 @@ def make_handler(service: Any):
                     if not isinstance(values.get("enabled"), bool):
                         raise ValueError("登录启动开关参数无效")
                     self._json(service.login_start(values["enabled"]))
+                elif path == "/api/settings/authorize-volume":
+                    if not isinstance(values.get("root"), str) or not values["root"].strip():
+                        raise ValueError("设备路径参数无效")
+                    result = service.authorize_volume(values["root"])
+                    self._json(result, HTTPStatus.OK if result.get("accepted") else HTTPStatus.BAD_REQUEST)
                 elif path == "/api/settings/ui-language":
                     self._json(service.set_ui_language(str(values.get("ui_language") or "")))
                 elif path == "/api/settings/title-provider":

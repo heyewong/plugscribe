@@ -29,6 +29,7 @@ steps:
     environment:
       UV_LINK_MODE: copy
       UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
+      PLUGSCRIBE_VERSION: 0.1.2-beta.1
       PLUGSCRIBE_BUILD_DEPS:
         from_secret: plugscribe_windows_build_deps
       PLUGSCRIBE_CI_ARTIFACTS:

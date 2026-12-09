@@ -30,6 +30,7 @@ steps:
       - bash packaging/macos/ci.sh
     environment:
       UV_LINK_MODE: copy
+      PLUGSCRIBE_VERSION: 0.1.2-beta.1
       HTTP_PROXY: http://127.0.0.1:7897
       HTTPS_PROXY: http://127.0.0.1:7897
       NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16

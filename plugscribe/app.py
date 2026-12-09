@@ -21,6 +21,7 @@ from . import channels, desktop_exit, update_replace
 from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
+from .volume_identity import volume_identity
 
 
 def release_version() -> str:
@@ -191,7 +192,7 @@ class AppService:
             self._config = config
             self._pipeline = pipeline
             self._config_error = None
-        pipeline.db.set_state("config_version", 2)
+        pipeline.db.set_state("config_version", 3)
         pipeline.db.set_state("worker_status", "stopped")
 
     def _load_from_disk(self) -> None:
@@ -409,6 +410,28 @@ class AppService:
             values = merged
         elif self.config is not None and not values.get("update_channel") and self.config.update_channel:
             values = {**values, "update_channel": self.config.update_channel}
+        raw_sources = values.get("sources")
+        if isinstance(raw_sources, (list, tuple)) and raw_sources:
+            sources = [Path(str(item)) for item in raw_sources if str(item).strip()]
+        elif values.get("source_dir"):
+            sources = [Path(str(values["source_dir"]))]
+        else:
+            sources = []
+        legacy_authorization = self.config is not None and self.config.authorized_volumes is None
+        authorized = set(self.config.authorized_volumes or ()) if self.config else set()
+        missing_identity = False
+        for root in sources:
+            identity = volume_identity(root)
+            if identity:
+                authorized.add(identity)
+            else:
+                missing_identity = True
+        # Keeping a legacy config at ``None`` preserves the old
+        # "configured source is authorized" behavior when a recorder is
+        # unplugged while its settings are saved. The explicit list is
+        # written once every configured source can be identified.
+        if sources and not (legacy_authorization and missing_identity):
+            values = {**values, "authorized_volumes": sorted(authorized)}
         result = self.preflight(values, preserve_existing=preserve_existing)
         if not result["ok"]:
             details = [f"{item['label']}：{item['message']}" for item in result["items"] if item["status"] == "error"]
@@ -539,6 +562,55 @@ class AppService:
             result.append(device)
         return result
 
+    def volume_candidates(self) -> dict[str, Any]:
+        """Return removable volumes awaiting explicit authorization."""
+        pipeline = self._pipeline
+        if pipeline is None:
+            return {"items": [], "pending": []}
+        pending = []
+        for root in pipeline.scan_roots():
+            status = pipeline.volume_status(root)
+            if status["needs_confirmation"]:
+                pending.append({**status, "configured": True})
+        return {"items": list(pipeline.discover_volume_candidates()), "pending": pending}
+
+    def authorize_volume(self, root: str) -> dict[str, Any]:
+        """Authorize one detected or configured volume for automatic scanning."""
+        config = self.config
+        pipeline = self._pipeline
+        if config is None or pipeline is None:
+            raise ValueError("请先完成设置")
+        target = Path(str(root)).resolve()
+        target_key = str(target).casefold()
+        configured = {str(Path(item).resolve()).casefold() for item in config.source_dirs}
+        status = pipeline.volume_status(target)
+        if not status["removable"] or not status["identity"]:
+            raise ValueError("无法确认这块设备的身份，请重新插入后再试")
+        is_configured = target_key in configured
+        candidates = {str(Path(item["root"]).resolve()).casefold()
+                      for item in pipeline.discover_volume_candidates()}
+        if not is_configured and target_key not in candidates:
+            raise ValueError("未发现该可移动设备，请重新插入后再试")
+        sources = [str(item) for item in config.source_dirs]
+        if not is_configured:
+            sources.append(str(target))
+        authorized = set(config.authorized_volumes or ())
+        # Legacy configs authorize their existing sources implicitly. Record
+        # those identities now so adding one device cannot untrust another.
+        if config.authorized_volumes is None:
+            for item in config.source_dirs:
+                identity = volume_identity(item)
+                if identity:
+                    authorized.add(identity)
+        authorized.add(status["identity"])
+        values = config.to_dict()
+        values.update({
+            "source_dir": sources[0],
+            "sources": sources,
+            "authorized_volumes": sorted(authorized),
+        })
+        return self.save_configuration(values, preserve_existing=False)
+
     def public_settings(self) -> dict[str, Any]:
         """Return only UI settings; credentials remain write-only."""
         config = self.config
@@ -559,6 +631,7 @@ class AppService:
                 "language": "zh",
                 "ui_language": "zh-CN",
                 "transcription_provider": platform_support.default_provider(),
+                "auto_transcribe": True,
                 "minimax_endpoint": "https://api.minimaxi.com/v1/speech_to_text",
                 "minimax_endpoint_profile": "minimax",
                 "minimax_model": "asr-1.0",
@@ -572,6 +645,7 @@ class AppService:
         allowed = {
             "source_dir", "sources", "output_dir", "model_path", "language", "ui_language",
             "scan_interval_seconds", "stable_window_seconds", "transcription_provider",
+            "auto_transcribe",
             "output_formats", "include_timestamps", "include_speakers",
             "title_enabled", "title_provider", "title_model",
             "minimax_endpoint", "minimax_endpoint_profile", "minimax_model",
@@ -1121,7 +1195,9 @@ class AppService:
                 ),
                 "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
                 "supports_speakers": bool(config and config.transcription_provider == "minimax"),
+                "consumes_api_budget": bool(config and config.transcription_provider != "local"),
             },
+            "auto_transcribe": bool(config.auto_transcribe) if config else True,
             "update": self.update_status(),
         }
 
@@ -1270,9 +1346,11 @@ class AppService:
             aggregate["files_seen"] += int(result.get("files_seen") or 0)
             aggregate["actions"].extend(actions)
             aggregate["batches"].append({"batch_id": batch_id, "source_id": security.get("source_id"), **security})
-        for task_id in dict.fromkeys(imported_task_ids):
-            pipeline.process_task(task_id)
-            self._queue_task_notification(database, task_id)
+        if pipeline.config.auto_transcribe:
+            process_ids = [*imported_task_ids, *self._pending_imported_task_ids(database)]
+            for task_id in dict.fromkeys(process_ids):
+                pipeline.process_task(task_id)
+                self._queue_task_notification(database, task_id)
         self._dispatch_notifications(database)
         aggregate["batch_id"] = aggregate["batches"][-1]["batch_id"] if aggregate["batches"] else None
         return aggregate
@@ -1360,12 +1438,23 @@ class AppService:
                 database.finish_batch(batch_id, import_notification_sent_at=notification["sent_at"])
 
         # Only after the batch import notification has been attempted do we
-        # begin the potentially long-running local transcription work.
-        for task_id in imported_task_ids:
-            pipeline.process_task(task_id)
-            self._queue_task_notification(database, task_id)
-            self._dispatch_notifications(database)
+        # begin the potentially long-running transcription work.  Pausing
+        # auto-transcription leaves verified imports in the queue.
+        if pipeline.config.auto_transcribe:
+            process_ids = [*imported_task_ids, *self._pending_imported_task_ids(database)]
+            for task_id in dict.fromkeys(process_ids):
+                pipeline.process_task(task_id)
+                self._queue_task_notification(database, task_id)
+                self._dispatch_notifications(database)
         return {**result, "batch_id": batch_id}
+
+    @staticmethod
+    def _pending_imported_task_ids(database: Any) -> list[str]:
+        return [
+            str(task["id"])
+            for task in database.list_tasks(limit=200)
+            if task["stage"] == "imported" and task["status"] in {"succeeded", "waiting"}
+        ]
 
     def _queue_task_notification(self, database: Any, task_id: str) -> None:
         task = database.task_by_id(task_id)

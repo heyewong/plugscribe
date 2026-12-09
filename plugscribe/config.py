@@ -77,6 +77,14 @@ class Config:
     scan_interval_seconds: float = 10.0
     stable_window_seconds: float = 5.0
     retry_backoff_seconds: float = 5.0
+    # Pausing only stops the transcription stage; imports still complete so a
+    # recorder can be ejected safely.
+    auto_transcribe: bool = True
+    # Hardware identities explicitly authorized for automatic scanning.
+    # ``None`` marks a legacy config that predates volume authorization; its
+    # configured sources are trusted as-is and the list is written on the next
+    # settings save.
+    authorized_volumes: tuple[str, ...] | None = None
     threads: int = 4
     extensions: frozenset[str] = field(default_factory=lambda: SUPPORTED_EXTENSIONS)
     transcription_provider: str = "local"
@@ -140,7 +148,7 @@ class Config:
     def to_dict(self) -> dict[str, Any]:
         """Return the persisted, non-secret application settings."""
         values = {
-            "config_version": 2,
+            "config_version": 3,
             "source_dir": str(self.source_dir),
             "sources": [str(item) for item in self.sources],
             "output_dir": str(self.output_dir),
@@ -153,6 +161,7 @@ class Config:
             "scan_interval_seconds": self.scan_interval_seconds,
             "stable_window_seconds": self.stable_window_seconds,
             "retry_backoff_seconds": self.retry_backoff_seconds,
+            "auto_transcribe": self.auto_transcribe,
             "threads": self.threads,
             "extensions": sorted(self.extensions),
             "transcription_provider": self.transcription_provider,
@@ -181,6 +190,8 @@ class Config:
             "title_provider": self.title_provider,
             "title_model": self.title_model,
         }
+        if self.authorized_volumes is not None:
+            values["authorized_volumes"] = sorted(set(self.authorized_volumes))
         # Windows beta.3 stores both remote credentials in Credential Manager.
         # Do not even persist legacy token-file paths in a Windows config;
         # older macOS installations still round-trip these compatibility
@@ -329,6 +340,16 @@ class Config:
             if value not in SUPPORTED_MINIMAX_CHUNKING:
                 raise ValueError(f"不支持的 {label} 切片方式：{value}")
 
+        raw_authorized = values.get("authorized_volumes")
+        if raw_authorized is None:
+            authorized_volumes: tuple[str, ...] | None = None
+        else:
+            if not isinstance(raw_authorized, (list, tuple)):
+                raise ValueError("authorized_volumes 必须是字符串列表")
+            authorized_volumes = tuple(dict.fromkeys(
+                str(item).strip() for item in raw_authorized if str(item).strip()
+            ))
+
         def boolean(name: str, default: bool) -> bool:
             value = values.get(name, default)
             if isinstance(value, str):
@@ -361,6 +382,8 @@ class Config:
             scan_interval_seconds=float(values.get("scan_interval_seconds", 10)),
             stable_window_seconds=float(values.get("stable_window_seconds", 5)),
             retry_backoff_seconds=float(values.get("retry_backoff_seconds", 5)),
+            auto_transcribe=boolean("auto_transcribe", True),
+            authorized_volumes=authorized_volumes,
             threads=int(values.get("threads", 4)),
             extensions=extensions,
             transcription_provider=provider,
@@ -449,7 +472,7 @@ def write_example(path: str | Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     source_default = Path.home() / "Music" / "PlugScribe-inbox"
     example = {
-        "config_version": 2,
+        "config_version": 3,
         "source_dir": str(expand_path(source_default)),
         "sources": [str(expand_path(source_default))],
         "output_dir": str(expand_path(platform_support.default_library_dir())),
@@ -462,6 +485,7 @@ def write_example(path: str | Path) -> Path:
         "scan_interval_seconds": 10,
         "stable_window_seconds": 5,
         "retry_backoff_seconds": 5,
+        "auto_transcribe": True,
         "threads": 4,
         "transcription_provider": "minimax" if platform_support.is_windows() else "local",
         "minimax_api_key_file": "",
