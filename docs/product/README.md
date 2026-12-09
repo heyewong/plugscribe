@@ -15,6 +15,7 @@ SwiftUI 仍暂停，NAS Hub 保留为远期方向。
 8. [`V0.1.0.md`](./V0.1.0.md)：首个稳定版的发布记录，已被 `0.1.1` 取代。
 9. [`BETA13.md`](./BETA13.md)：stable 候选版（beta.13）的内容、验收与安装包。
 10. [`BETA12.md`](./BETA12.md)：上一发布版（beta.12），首个双通道更新器版本；更早的 Windows 真机验收见 [`BETA8.md`](./BETA8.md)。
+11. [`0.1.2-BETA.md`](./0.1.2-BETA.md)：0.1.2 止血候选，自动转录触发保护与可移动盘授权；stable 晋升待真机插盘验收。
 
 各版本候选记录保留当时的范围与验收：[`BETA4.md`](./BETA4.md)、[`BETA5.md`](./BETA5.md)、[`BETA6.md`](./BETA6.md)、[`BETA8.md`](./BETA8.md)、[`BETA9.md`](./BETA9.md)、[`BETA10.md`](./BETA10.md)、[`BETA11.md`](./BETA11.md)、[`BETA12.md`](./BETA12.md)。
 
