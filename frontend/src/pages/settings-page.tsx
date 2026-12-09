@@ -10,6 +10,8 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -18,9 +20,11 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, fetchVoiceprints, postAction } from "@/lib/api"
+import { deviceTitle, isRecorderDevice } from "@/lib/devices"
 import { useI18n, type Locale } from "@/lib/i18n"
+import { useVolumeCandidates } from "@/hooks/use-volume-candidates"
 import { cn } from "@/lib/utils"
-import type { Snapshot, VoiceprintProfile } from "@/types"
+import type { Snapshot, VolumeCandidate, VoiceprintProfile } from "@/types"
 
 type Pane = "transcription" | "titles" | "files" | "general"
 
@@ -73,6 +77,12 @@ const panes: Array<{ id: Pane; label: string; icon: typeof AudioLines }> = [
   { id: "files", label: "文件与设备", icon: HardDrive },
   { id: "general", label: "启动与诊断", icon: SlidersHorizontal },
 ]
+
+const paneIds = new Set<Pane>(panes.map((pane) => pane.id))
+
+function paneFromSearch(value: string | null): Pane | null {
+  return value && paneIds.has(value as Pane) ? value as Pane : null
+}
 
 function settingsFrom(snapshot: Snapshot): FormValues {
   const value = snapshot.settings || {}
@@ -162,8 +172,11 @@ function paneForPreflight(item: PreflightItem): Pane {
 
 export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const { t, locale, setLocale } = useI18n()
+  const [searchParams] = useSearchParams()
+  const requestedPane = paneFromSearch(searchParams.get("pane"))
+  const focusVolume = searchParams.get("volume")
   const initial = useMemo(() => settingsFrom(snapshot), [snapshot])
-  const [pane, setPane] = useState<Pane>("transcription")
+  const [pane, setPane] = useState<Pane>(requestedPane || "transcription")
   const [form, setForm] = useState(initial)
   const [apiKey, setApiKey] = useState("")
   const [saving, setSaving] = useState(false)
@@ -174,6 +187,10 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
   const allowSnapshotReset = useRef(false)
   const dirty = JSON.stringify(editableSettings(form)) !== JSON.stringify(editableSettings(initial)) || Boolean(apiKey)
   const supportsLocal = snapshot.runtime?.platform?.supports_local_transcription !== false
+
+  useEffect(() => {
+    if (requestedPane) setPane(requestedPane)
+  }, [requestedPane])
 
   useEffect(() => {
     const changed = previousInitial.current !== null && JSON.stringify(previousInitial.current) !== JSON.stringify(initial)
@@ -418,7 +435,7 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
           <main className="mx-auto w-full max-w-[680px] px-5 py-8 lg:py-10">
             {pane === "transcription" && <TranscriptionPane form={form} set={set} choose={choosePath} supportsLocal={supportsLocal} onClearMiniMax={clearMiniMaxKey} onClearSttHub={clearSttHubKey} onCheckMiniMax={checkMiniMax} onChangeMiniMaxKey={changeMiniMaxKey} minimaxChecking={minimaxChecking} onInstallModel={installLocalModel} installingModel={installingModel} />}
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
-            {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} onSaved={onSaved} />}
+            {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} focusRoot={focusVolume} onSaved={onSaved} />}
             {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} locale={locale} onLocaleChange={changeUiLanguage} />}
           </main>
         </div>
@@ -446,13 +463,16 @@ function TranscriptionPane({ form, set, choose, supportsLocal, onClearMiniMax, o
   const { t } = useI18n()
   const remote = form.transcription_provider !== "local"
   const hub = form.transcription_provider === "stt-hub"
+  const budgeted = form.transcription_provider === "minimax"
   const providerLabel = hub ? "STT Hub" : form.transcription_provider === "minimax" ? "MiniMax" : t("本机 Whisper")
   return <>
     <PaneTitle title={t("转录")} />
-    <section className={cn("mb-6 rounded-xl border px-5 py-4", remote ? "border-amber-500/30 bg-amber-500/5" : "bg-card")}>
+    <section className={cn("mb-6 rounded-xl border px-5 py-4", budgeted ? "border-amber-500/30 bg-amber-500/5" : "bg-card")}>
       <div className="text-sm font-medium">{t("当前转录服务：{provider}", { provider: providerLabel })}</div>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">
-        {remote
+        {hub
+          ? t("STT Hub 由你自建，转录不消耗第三方 API 预算。")
+          : remote
           ? t("使用远程服务转录会消耗 API 预算。暂停自动转录不会停止导入，但不会自动调用远程接口。")
           : t("音频在本机处理，不消耗 API 预算。")}
       </p>
@@ -597,32 +617,32 @@ function TitlesPane({ form, set, apiKey, setApiKey, checking, onCheck }: { form:
   </>
 }
 
-interface VolumeCandidate {
-  root: string
-  label?: string
-  identity?: string | null
-  removable?: boolean
-  configured?: boolean
-  needs_confirmation?: boolean
-}
-
-function FilesPane({ form, set, choose, addSource, removeSource, devices, onSaved }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][]; onSaved: () => void }) {
+function FilesPane({ form, set, choose, addSource, removeSource, devices, focusRoot, onSaved }: { form: FormValues; set: SetValue; choose: (kind: "source_dir" | "output_dir" | "model_path") => void; addSource: () => void; removeSource: (path: string) => void; devices: Snapshot["device"][]; focusRoot: string | null; onSaved: () => void }) {
   const { t } = useI18n()
-  const [candidates, setCandidates] = useState<VolumeCandidate[]>([])
-  const [pendingVolumes, setPendingVolumes] = useState<VolumeCandidate[]>([])
+  const queryClient = useQueryClient()
+  const { data } = useVolumeCandidates()
+  const candidates = useMemo(() => data?.items || [], [data])
+  const pendingVolumes = useMemo(() => data?.pending || [], [data])
   const [authorizing, setAuthorizing] = useState<string | null>(null)
+  const [highlighted, setHighlighted] = useState<string | null>(null)
+  const rowRefs = useRef(new Map<string, HTMLDivElement>())
+  const focusedRoot = useRef<string | null>(null)
+  const removableVolumes = [...pendingVolumes, ...candidates]
 
-  const loadVolumes = () => {
-    fetch("/api/volumes/candidates", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((value) => {
-        setCandidates(Array.isArray(value.items) ? value.items : [])
-        setPendingVolumes(Array.isArray(value.pending) ? value.pending : [])
-      })
-      .catch(() => {})
-  }
+  useEffect(() => {
+    if (!focusRoot || focusedRoot.current === focusRoot) return
+    const row = rowRefs.current.get(focusRoot.toLocaleLowerCase())
+    if (!row) return
+    focusedRoot.current = focusRoot
+    row.scrollIntoView({ block: "center", behavior: "smooth" })
+    setHighlighted(focusRoot)
+  }, [focusRoot, candidates, pendingVolumes])
 
-  useEffect(loadVolumes, [])
+  useEffect(() => {
+    if (!highlighted) return
+    const timer = window.setTimeout(() => setHighlighted(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [highlighted])
 
   const authorize = async (volume: VolumeCandidate) => {
     setAuthorizing(volume.root)
@@ -634,7 +654,7 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices, onSave
         if (!form.source_dir) set("source_dir", volume.root)
       }
       toast.success(t("已允许该设备自动转录"))
-      await loadVolumes()
+      await queryClient.invalidateQueries({ queryKey: ["volume-candidates"] })
       onSaved()
     } catch (error) {
       toast.error(error instanceof Error ? t(error.message) : t("授权失败"))
@@ -643,7 +663,8 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices, onSave
     }
   }
 
-  const removableVolumes = [...pendingVolumes, ...candidates]
+  const recorderDevices = devices.filter(isRecorderDevice)
+  const localDevices = devices.filter((device) => !isRecorderDevice(device))
   return <>
     <PaneTitle title={t("文件与设备")} />
     <section className="mb-6 rounded-xl border bg-card px-5">
@@ -668,13 +689,24 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices, onSave
       )) : <div className="border-t px-5 py-4 text-xs text-muted-foreground">{t("尚未添加来源")}</div>}
     </section>
     {removableVolumes.length > 0 && <>
-      <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("检测到可移动设备")}</h3>
+      <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("待确认的可移动设备")}</h3>
       <section className="overflow-hidden rounded-xl border border-amber-500/30 bg-amber-500/5">
         <p className="px-5 py-3 text-xs leading-5 text-muted-foreground">
           {t("可移动盘默认不会自动扫描。确认设备身份后，才会加入来源并自动转录。")}
         </p>
         {removableVolumes.map((volume, index) => (
-          <div key={`${volume.root}-${index}`} className="flex items-center gap-3 border-t px-5 py-3">
+          <div
+            key={`${volume.root}-${index}`}
+            ref={(node) => {
+              const key = volume.root.toLocaleLowerCase()
+              if (node) rowRefs.current.set(key, node)
+              else rowRefs.current.delete(key)
+            }}
+            className={cn(
+              "flex items-center gap-3 border-t px-5 py-3 transition-colors",
+              highlighted === volume.root && "bg-amber-500/15 ring-2 ring-inset ring-amber-500/50",
+            )}
+          >
             <HardDrive className="size-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{volume.label || volume.root}</div>
@@ -691,11 +723,33 @@ function FilesPane({ form, set, choose, addSource, removeSource, devices, onSave
     <section className="mt-6 rounded-xl border bg-card px-5 py-1">
       <div className="py-4"><div className="mb-2 text-sm font-medium">{t("录音库位置")}</div><PathField value={form.output_dir} onChange={(value) => set("output_dir", value)} onChoose={() => choose("output_dir")} /></div>
     </section>
-    <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("已知设备")}</h3>
-    <section className="overflow-hidden rounded-xl border bg-card">
-      {devices.map((device, index) => <div key={device.id || index} className={cn("flex items-center gap-3 px-5 py-4", index > 0 && "border-t")}><span className={cn("size-2 rounded-full", device.connected ? "bg-emerald-500" : "bg-muted-foreground/40")} /><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{device.display_name || device.model || t("录音设备")}</div><div className="mt-0.5 truncate text-xs text-muted-foreground">{device.connected ? device.source_dir || t("已连接") : t("未连接")}</div></div></div>)}
-    </section>
+    {recorderDevices.length > 0 && <>
+      <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("可移动录音设备")}</h3>
+      <section className="overflow-hidden rounded-xl border bg-card">
+        {recorderDevices.map((device, index) => <KnownDeviceRow key={device.id || index} device={device} divided={index > 0} />)}
+      </section>
+    </>}
+    {localDevices.length > 0 && <>
+      <h3 className="mb-2 mt-8 px-1 text-xs font-medium text-muted-foreground">{t("本机目录")}</h3>
+      <section className="overflow-hidden rounded-xl border bg-card">
+        {localDevices.map((device, index) => <KnownDeviceRow key={device.id || index} device={device} divided={index > 0} />)}
+      </section>
+    </>}
   </>
+}
+
+function KnownDeviceRow({ device, divided }: { device: Snapshot["device"]; divided: boolean }) {
+  const { t } = useI18n()
+  const recorder = isRecorderDevice(device)
+  const paths = (device.sources || []).map((source) => source.root_path).filter(Boolean)
+  return <div className={cn("flex items-center gap-3 px-5 py-4", divided && "border-t")} title={paths.length ? paths.join("\n") : device.source_dir || undefined}>
+    {recorder ? <AudioLines className="size-4 shrink-0 text-muted-foreground" /> : <FolderOpen className="size-4 shrink-0 text-muted-foreground" />}
+    <div className="min-w-0 flex-1">
+      <div className="truncate text-sm font-medium">{deviceTitle(device) || t(recorder ? "可移动录音设备" : "本机目录")}</div>
+      <div className="mt-0.5 truncate text-xs text-muted-foreground">{t(recorder ? "可移动录音设备" : "本机目录")} · {device.connected ? t("已连接") : t("未连接")}</div>
+    </div>
+    <span className={cn("size-2 shrink-0 rounded-full", device.connected ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+  </div>
 }
 
 function GeneralPane({ form, set, snapshot, locale, onLocaleChange }: { form: FormValues; set: SetValue; snapshot: Snapshot; locale: Locale; onLocaleChange: (locale: Locale) => void }) {

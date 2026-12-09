@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import io
 import os
 import tempfile
 import unittest
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from plugscribe.config import Config
 from plugscribe.credentials import MemoryCredentialStore
@@ -245,6 +248,80 @@ class SttHubIntegrationTests(unittest.TestCase):
         with patch("plugscribe.transcription.urlopen", return_value=response):
             with self.assertRaisesRegex(TranscriptionError, r"stt-hub 语音识别失败：unsupported_option"):
                 transcriber._request_chunk(self.chunk, "test-token")
+
+    def test_stt_hub_sync_timeout_polls_job_until_result(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        headers = Message()
+        headers["X-STT-Job-ID"] = "tr_timeout"
+        timeout_error = HTTPError(
+            "http://10.0.0.10:8188/v1/speech_to_text",
+            504,
+            "Gateway Timeout",
+            headers,
+            io.BytesIO(json.dumps({"error": {"code": "upstream_timeout"}}).encode()),
+        )
+        calls: list[str] = []
+
+        def fake_urlopen(request, timeout):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                raise timeout_error
+            if len(calls) == 2:
+                return _Response({"status": "processing"})
+            if len(calls) == 3:
+                return _Response({"status": "completed"})
+            return _Response({
+                "text": "轮询结果",
+                "segments": [{"start": 0, "end": 1, "text": "轮询结果"}],
+            })
+
+        with patch("plugscribe.transcription.urlopen", side_effect=fake_urlopen), \
+                patch("plugscribe.transcription.time.sleep"):
+            result = transcriber._request_chunk(self.chunk, "test-token")
+
+        self.assertEqual(result["text"], "轮询结果")
+        self.assertEqual(calls[1], "http://10.0.0.10:8188/v1/transcriptions/tr_timeout")
+        self.assertEqual(calls[-1], "http://10.0.0.10:8188/v1/transcriptions/tr_timeout/result")
+
+    def test_stt_hub_timeout_retries_same_idempotency_key(self):
+        transcriber = MiniMaxTranscriber(
+            self.key_file,
+            "ffmpeg",
+            endpoint="http://10.0.0.10:8188/v1/speech_to_text",
+            endpoint_profile="stt-hub",
+        )
+        timeout_error = HTTPError(
+            "http://10.0.0.10:8188/v1/speech_to_text",
+            504,
+            "Gateway Timeout",
+            {},
+            io.BytesIO(json.dumps({"error": {"code": "upstream_timeout"}}).encode()),
+        )
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append(request)
+            if len(calls) == 1:
+                raise timeout_error
+            return _Response({
+                "text": "恢复结果",
+                "segments": [{"start": 0, "end": 1, "text": "恢复结果"}],
+            })
+
+        with patch("plugscribe.transcription.urlopen", side_effect=fake_urlopen), \
+                patch("plugscribe.transcription.time.sleep"):
+            result = transcriber._request_chunk(self.chunk, "test-token")
+
+        self.assertEqual(result["text"], "恢复结果")
+        keys = [request.get_header("Idempotency-key") for request in calls]
+        self.assertEqual(len(keys), 2)
+        self.assertTrue(keys[0])
+        self.assertEqual(keys[0], keys[1])
 
     def test_stt_hub_nested_error_code_is_not_rendered_as_raw_dict(self):
         transcriber = MiniMaxTranscriber(

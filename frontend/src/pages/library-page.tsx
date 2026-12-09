@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { isActiveRecording, postAction } from "@/lib/api"
+import { deviceTitle, isRecorderDevice } from "@/lib/devices"
 import { groupLabel, recordingDate, recordingTitle } from "@/lib/format"
 import { useI18n } from "@/lib/i18n"
 import type { LibraryFilter } from "@/components/app-sidebar"
@@ -83,7 +84,8 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
     }
   }
 
-  const title = selectedDevice ? device?.display_name || device?.model || t("设备录音") : filter === "active" ? t("处理中") : filter === "failed" ? t("需处理") : t("录音库")
+  const selectedTitle = device ? deviceTitle(device) || t(isRecorderDevice(device) ? "可移动录音设备" : "本机目录") : t("设备录音")
+  const title = selectedDevice ? selectedTitle : filter === "active" ? t("处理中") : filter === "failed" ? t("需处理") : t("录音库")
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">

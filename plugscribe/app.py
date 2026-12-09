@@ -21,7 +21,7 @@ from . import channels, desktop_exit, update_replace
 from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
-from .volume_identity import volume_identity
+from .volume_identity import volume_identity, volume_is_removable
 
 
 def release_version() -> str:
@@ -347,12 +347,23 @@ class AppService:
         self._wake.set()
         return {"accepted": True, "action_id": action_id, "task_id": task_id, "message": message, "error": None}
 
-    def preflight(self, values: dict[str, Any], *, preserve_existing: bool = False) -> dict[str, Any]:
+    def preflight(
+        self,
+        values: dict[str, Any],
+        *,
+        preserve_existing: bool = False,
+        require_transcription_credentials: bool = True,
+    ) -> dict[str, Any]:
         if preserve_existing and self.config is not None:
             merged = self.config.to_dict()
             merged.update(values)
             values = merged
-        return run_preflight(values, self.config_path, credential_store=self._credential_store)
+        return run_preflight(
+            values,
+            self.config_path,
+            credential_store=self._credential_store,
+            require_transcription_credentials=require_transcription_credentials,
+        )
 
     def login_start(self, value: bool) -> dict[str, Any]:
         config = self.config
@@ -403,7 +414,13 @@ class AppService:
         """Compatibility wrapper for callers that only offer directories."""
         return self.choose_path(kind)
 
-    def save_configuration(self, values: dict[str, Any], *, preserve_existing: bool = False) -> dict[str, Any]:
+    def save_configuration(
+        self,
+        values: dict[str, Any],
+        *,
+        preserve_existing: bool = False,
+        require_transcription_credentials: bool = True,
+    ) -> dict[str, Any]:
         if preserve_existing and self.config is not None:
             merged = self.config.to_dict()
             merged.update(values)
@@ -432,7 +449,11 @@ class AppService:
         # written once every configured source can be identified.
         if sources and not (legacy_authorization and missing_identity):
             values = {**values, "authorized_volumes": sorted(authorized)}
-        result = self.preflight(values, preserve_existing=preserve_existing)
+        result = self.preflight(
+            values,
+            preserve_existing=preserve_existing,
+            require_transcription_credentials=require_transcription_credentials,
+        )
         if not result["ok"]:
             details = [f"{item['label']}：{item['message']}" for item in result["items"] if item["status"] == "error"]
             return {"accepted": False, "action_id": None, "task_id": None,
@@ -548,6 +569,8 @@ class AppService:
             device_sources = [item for item in sources if item.get("device_id") == device["id"]]
             if not device_sources:
                 continue
+            source_root = device_sources[0].get("root_path")
+            device["removable"] = volume_is_removable(source_root) if source_root else None
             device["sources"] = device_sources
             source_ids = [str(item["id"]) for item in device_sources if item.get("id")]
             if source_ids:
@@ -609,7 +632,11 @@ class AppService:
             "sources": sources,
             "authorized_volumes": sorted(authorized),
         })
-        return self.save_configuration(values, preserve_existing=False)
+        return self.save_configuration(
+            values,
+            preserve_existing=False,
+            require_transcription_credentials=False,
+        )
 
     def public_settings(self) -> dict[str, Any]:
         """Return only UI settings; credentials remain write-only."""
@@ -1195,7 +1222,11 @@ class AppService:
                 ),
                 "available": bool(config and ((config.model_path.is_file()) if config.transcription_provider == "local" else True)),
                 "supports_speakers": bool(config and config.transcription_provider == "minimax"),
-                "consumes_api_budget": bool(config and config.transcription_provider != "local"),
+                "consumes_api_budget": bool(
+                    config
+                    and config.transcription_provider == "minimax"
+                    and config.minimax_endpoint_profile != "stt-hub"
+                ),
             },
             "auto_transcribe": bool(config.auto_transcribe) if config else True,
             "update": self.update_status(),

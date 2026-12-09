@@ -1,6 +1,6 @@
 import { mockSnapshot } from "@/mock-data"
 import { storedLocale, translate } from "@/lib/i18n"
-import type { Recording, Snapshot, UpdateState, VoiceprintProfile } from "@/types"
+import type { Recording, Snapshot, UpdateState, VolumeCandidate, VoiceprintProfile } from "@/types"
 
 export function isActiveRecording(recording: Recording): boolean {
   return recording.status === "running" || ["waiting", "waiting_stable", "importing", "imported", "transcribing", "exporting"].includes(recording.stage)
@@ -160,4 +160,15 @@ export const isDemoMode = useDemo
 export async function fetchVoiceprints(): Promise<{ supported: boolean; profiles: VoiceprintProfile[] }> {
   if (useDemo) return { supported: true, profiles: [] }
   return parseResponse(await fetch("/api/voiceprints", { cache: "no-store" }))
+}
+
+export async function fetchVolumeCandidates(): Promise<{ items: VolumeCandidate[]; pending: VolumeCandidate[] }> {
+  if (useDemo) return { items: [], pending: [] }
+  const value = await parseResponse<{ items?: unknown; pending?: unknown }>(
+    await fetch("/api/volumes/candidates", { cache: "no-store" }),
+  )
+  return {
+    items: Array.isArray(value.items) ? value.items as VolumeCandidate[] : [],
+    pending: Array.isArray(value.pending) ? value.pending as VolumeCandidate[] : [],
+  }
 }

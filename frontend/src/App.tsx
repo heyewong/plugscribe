@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import { AlertCircle, Loader2 } from "lucide-react"
 import { AppSidebar, type LibraryFilter } from "@/components/app-sidebar"
+import { VolumeAuthorizationBanner } from "@/components/volume-authorization-banner"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -103,6 +104,7 @@ function Shell({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh: () => v
     <SidebarProvider style={{ "--sidebar-width": "14.5rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}>
       <AppSidebar snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} onFilter={openLibrary} onDevice={openDevice} onSettings={() => navigate("/settings")} settingsActive={settingsActive} aboutActive={aboutActive} onAbout={openAbout} updateAttention={updateAttention} />
       <SidebarInset className="h-svh overflow-hidden">
+        <VolumeAuthorizationBanner />
         <AnnouncementBanner snapshot={snapshot} onRefresh={onRefresh} />
         <Routes>
           <Route path="/" element={<LibraryPage snapshot={snapshot} filter={filter} selectedDevice={selectedDevice} />} />

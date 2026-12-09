@@ -1,4 +1,4 @@
-import { Activity, AlertCircle, AudioLines, CheckCircle2, Info, Library, Settings2 } from "lucide-react"
+import { Activity, AlertCircle, AudioLines, CheckCircle2, FolderOpen, Info, Library, Settings2 } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
 import {
   Sidebar,
@@ -14,6 +14,7 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/components/ui/sidebar"
+import { deviceTitle, isRecorderDevice } from "@/lib/devices"
 import { useI18n } from "@/lib/i18n"
 import type { DeviceState, Snapshot } from "@/types"
 
@@ -32,12 +33,9 @@ interface AppSidebarProps {
   updateAttention: boolean
 }
 
-function deviceName(device: DeviceState, fallback: string) {
-  return device.display_name || [device.manufacturer, device.model].filter(Boolean).join(" ") || fallback
-}
-
 export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevice, onSettings, settingsActive, aboutActive, onAbout, updateAttention }: AppSidebarProps) {
   const { t } = useI18n()
+  const deviceName = (device: DeviceState) => deviceTitle(device) || t(isRecorderDevice(device) ? "可移动录音设备" : "本机目录")
   const devices = snapshot.devices !== undefined
     ? snapshot.devices
     : [{ ...snapshot.device, id: snapshot.device.id || "primary" }]
@@ -88,16 +86,17 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
         {devices.length > 0 && <>
           <SidebarSeparator />
           <SidebarGroup>
-            <SidebarGroupLabel>{t("设备")}</SidebarGroupLabel>
+            <SidebarGroupLabel>{t("录音来源")}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {devices.slice(0, 5).map((device, index) => {
                 const id = device.id || `device-${index}`
+                const recorder = isRecorderDevice(device)
                 return (
                   <SidebarMenuItem key={id}>
-                    <SidebarMenuButton tooltip={deviceName(device, t("录音设备"))} isActive={!settingsActive && !aboutActive && selectedDevice === id} onClick={() => onDevice(id)}>
-                      <span className="relative grid size-4 place-items-center"><AudioLines /><i className={`absolute -right-1 -top-1 size-1.5 rounded-full ring-2 ring-sidebar ${device.connected ? "bg-emerald-500" : "bg-muted-foreground/45"}`} /></span>
-                      <span>{deviceName(device, t("录音设备"))}</span>
+                    <SidebarMenuButton tooltip={deviceName(device)} isActive={!settingsActive && !aboutActive && selectedDevice === id} onClick={() => onDevice(id)}>
+                      <span className="relative grid size-4 place-items-center">{recorder ? <AudioLines /> : <FolderOpen />}<i className={`absolute -right-1 -top-1 size-1.5 rounded-full ring-2 ring-sidebar ${device.connected ? "bg-emerald-500" : "bg-muted-foreground/45"}`} /></span>
+                      <span>{deviceName(device)}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )
@@ -109,7 +108,7 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
       </SidebarContent>
       <SidebarFooter className="gap-1 px-2 pb-3">
         {securedBatch && (
-          <div className="mx-1 flex items-center gap-2 rounded-md px-2 py-2 text-xs text-emerald-700 dark:text-emerald-400 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title={t("{device}：最近一次完整扫描中的录音均有校验通过的本地副本", { device: deviceName(statusDevice, t("录音设备")) })}>
+          <div className="mx-1 flex items-center gap-2 rounded-md px-2 py-2 text-xs text-emerald-700 dark:text-emerald-400 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title={t("{device}：最近一次完整扫描中的录音均有校验通过的本地副本", { device: deviceName(statusDevice) })}>
             <CheckCircle2 className="size-4 shrink-0" />
             <span className="truncate group-data-[collapsible=icon]:hidden">{securedCount === 1 ? t("最近核验 1 条已入库") : t("最近核验 {count} 条已入库", { count: securedCount })}</span>
           </div>

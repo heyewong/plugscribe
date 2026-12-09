@@ -72,11 +72,29 @@ export interface DeviceState {
   model?: string | null
   manufacturer?: string | null
   display_name?: string | null
+  removable?: boolean | null
   volume?: string | null
   source_dir?: string | null
+  sources?: DeviceSource[]
   all_supported_recordings_secured?: boolean
   safe_to_disconnect?: boolean
   batch?: BatchState | null
+}
+
+export interface DeviceSource {
+  id?: string
+  display_name?: string | null
+  root_path?: string | null
+}
+
+export interface VolumeCandidate {
+  root: string
+  label?: string
+  identity?: string | null
+  removable?: boolean
+  authorized?: boolean
+  configured?: boolean
+  needs_confirmation?: boolean
 }
 
 export interface BatchState {

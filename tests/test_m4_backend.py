@@ -108,6 +108,21 @@ class M4BackendTests(unittest.TestCase):
         # platform's volume identity rather than assuming POSIX path shape.
         self.assertEqual(service.devices()[0]["stable_key"], f"filesystem-volume:{volume_root_for(source.resolve())}")
 
+    def test_devices_report_whether_the_source_volume_is_removable(self):
+        root = Path(self.tmp.name)
+        source = root / "recordings"
+        source.mkdir()
+        config = Config(source_dir=source, output_dir=root / "output",
+                        app_data_dir=root / "app-data", model_path=root / "model.bin")
+        service = AppService(root / "config.json", initial_config=config,
+                             pipeline_factory=lambda value: Pipeline(value, transcriber=object()),
+                             credential_store=MemoryCredentialStore())
+        service._pipeline._source_for_root(source, connected=True)
+        with patch("plugscribe.app.volume_is_removable", return_value=True):
+            self.assertTrue(service.devices()[0]["removable"])
+        with patch("plugscribe.app.volume_is_removable", return_value=False):
+            self.assertFalse(service.devices()[0]["removable"])
+
     def test_device_metadata_uses_recorder_model_not_recording_folder(self):
         root = Path(self.tmp.name)
         source = root / "REC_FILE"

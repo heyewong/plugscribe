@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import time
 import unittest
@@ -140,6 +141,39 @@ class VolumeAuthorizationTests(unittest.TestCase):
             service._run_scan()
         self.assertEqual(self.transcriber.calls, 1)
         self.assertEqual(service.database.list_tasks()[0]["stage"], "completed")
+
+    def test_authorizing_a_volume_does_not_require_transcription_credentials(self):
+        rogue = self.root / "rogue-drive"
+        candidate = rogue / "RECORD"
+        candidate.mkdir(parents=True)
+        write_wav(candidate / "recording.wav")
+        ffmpeg = self.root / "ffmpeg"
+        ffprobe = self.root / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        for executable in (ffmpeg, ffprobe):
+            executable.write_text("#!/bin/sh\n", encoding="utf-8")
+            executable.chmod(0o755)
+        config = replace(
+            self.config,
+            ffmpeg=str(ffmpeg),
+            transcription_provider="minimax",
+            minimax_api_key_file=None,
+        )
+        service = AppService(
+            self.root / "config.json",
+            initial_config=config,
+            pipeline_factory=lambda value: Pipeline(value, transcriber=self.transcriber, clock=time.time),
+            credential_store=MemoryCredentialStore(),
+            notifier=lambda *_args: None,
+        )
+        root = str(candidate.resolve())
+        with patch("plugscribe.pipeline.volume_is_removable", return_value=True), \
+             patch("plugscribe.pipeline.volume_identity", return_value="windows-volume-serial:rogue"), \
+             patch("plugscribe.pipeline.Pipeline.discover_volume_candidates", return_value=({"root": root},)), \
+             patch.object(service, "start"):
+            result = service.authorize_volume(root)
+        self.assertTrue(result["accepted"], result)
+        self.assertIn("windows-volume-serial:rogue", service.config.authorized_volumes or ())
+        self.assertIn(root, {str(Path(item).resolve()) for item in service.config.source_dirs})
 
     def test_windows_volume_identity_uses_serial_number(self):
         self.assertEqual(

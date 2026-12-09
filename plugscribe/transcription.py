@@ -6,11 +6,13 @@ from difflib import SequenceMatcher
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from .config import Config, STT_HUB_MODEL_ALIASES, validate_minimax_endpoint
@@ -74,6 +76,11 @@ class Transcript:
 
 class TranscriptionError(RuntimeError):
     pass
+
+
+STT_HUB_JOB_TIMEOUT_SECONDS = 900
+STT_HUB_JOB_POLL_INITIAL_SECONDS = 1.0
+STT_HUB_JOB_POLL_MAX_SECONDS = 5.0
 
 
 def _normalised_segment_text(value: str) -> str:
@@ -498,6 +505,16 @@ class MiniMaxTranscriber:
             return None
         return self.cache_dir / (hashlib.sha256(task_id.encode()).hexdigest() + ".generation.json")
 
+    def _idempotency_key(self, chunk: Path) -> str:
+        material = json.dumps({
+            "endpoint": self.endpoint,
+            "profile": self.endpoint_profile,
+            "model": self.request_model,
+            "language": self.language,
+            "chunk_sha256": file_hash(chunk),
+        }, sort_keys=True)
+        return "plugscribe-" + hashlib.sha256(material.encode()).hexdigest()[:48]
+
     def start_new_attempt(self, task_id: str) -> None:
         """Explicit retranscription bypasses old chunks; later retries resume it."""
         path = self._generation_path(task_id)
@@ -543,6 +560,54 @@ class MiniMaxTranscriber:
             pass
         return raw.decode("utf-8", errors="replace").strip()[-800:] or "接口未返回错误详情"
 
+    def _wait_stt_hub_job(self, job_id: str, api_key: str) -> dict[str, Any]:
+        """Wait for a job whose synchronous request exceeded the server wait limit."""
+        parsed = urlsplit(self.endpoint)
+        base_url = f"{parsed.scheme}://{parsed.netloc}"
+        job_url = f"{base_url}/v1/transcriptions/{quote(job_id, safe='')}"
+        headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        deadline = time.monotonic() + STT_HUB_JOB_TIMEOUT_SECONDS
+        delay = STT_HUB_JOB_POLL_INITIAL_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                request = Request(job_url, headers=headers)
+                with urlopen(request, timeout=30) as response:
+                    job = json.loads(response.read().decode("utf-8"))
+            except HTTPError as error:
+                error.close()
+                if error.code in {401, 403, 404}:
+                    raise TranscriptionError(
+                        f"{self.provider_label} 任务状态读取失败（HTTP {error.code}）"
+                    ) from error
+                time.sleep(delay)
+                delay = min(delay * 1.5, STT_HUB_JOB_POLL_MAX_SECONDS)
+                continue
+            except (URLError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+                time.sleep(delay)
+                delay = min(delay * 1.5, STT_HUB_JOB_POLL_MAX_SECONDS)
+                continue
+            if not isinstance(job, dict):
+                raise TranscriptionError(f"{self.provider_label} 任务状态不是对象")
+            status = str(job.get("status") or "")
+            if status == "completed":
+                try:
+                    request = Request(job_url + "/result", headers=headers)
+                    with urlopen(request, timeout=30) as response:
+                        result = json.loads(response.read().decode("utf-8"))
+                except (HTTPError, URLError, OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+                    raise TranscriptionError(
+                        f"{self.provider_label} 任务结果读取失败"
+                    ) from error
+                if not isinstance(result, dict):
+                    raise TranscriptionError(f"{self.provider_label} 任务结果不是对象")
+                return result
+            if status in {"failed", "cancelled"}:
+                detail = job.get("error") or status
+                raise TranscriptionError(f"{self.provider_label} 转录任务{status}：{detail}")
+            time.sleep(delay)
+            delay = min(delay * 1.5, STT_HUB_JOB_POLL_MAX_SECONDS)
+        raise TranscriptionError(f"{self.provider_label} 转录任务等待超时")
+
     def _request_chunk(self, chunk: Path, api_key: str) -> dict[str, Any]:
         fields = {
             "model": self.request_model,
@@ -553,41 +618,59 @@ class MiniMaxTranscriber:
         if self.language:
             fields["language"] = self.language
         body, boundary = self._multipart(fields, chunk)
-        request = Request(
-            self.endpoint,
-            data=body,
-            method="POST",
-            headers={
+        idempotency_key = self._idempotency_key(chunk) if self.endpoint_profile == "stt-hub" else None
+        deadline = (
+            time.monotonic() + STT_HUB_JOB_TIMEOUT_SECONDS
+            if self.endpoint_profile == "stt-hub"
+            else None
+        )
+        delay = STT_HUB_JOB_POLL_INITIAL_SECONDS
+        while True:
+            headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
                 "Accept": "application/json",
                 "language": self.language,
-            },
-        )
-        try:
-            with urlopen(request, timeout=300) as response:
-                raw = response.read()
-        except HTTPError as error:
-            raw = error.read()
-            error.close()
-            if self.endpoint_profile == "minimax" and error.code == 422:
-                try:
-                    failure = json.loads(raw)
-                    detail = failure.get("error", {})
-                    message = str(detail.get("message", ""))
-                    if (detail.get("type") == "unprocessable_entity_error"
-                            and "No clear speaker was detected" in message
-                            and "(711)" in message):
-                        # A noise-only window is a completed empty chunk, not
-                        # a failure of the remaining recording. Cache it normally.
-                        return {"text": "", "segments": [], "no_speech": True}
-                except (ValueError, TypeError, AttributeError):
-                    pass
-            raise TranscriptionError(f"{self.provider_label} 语音识别失败（HTTP {error.code}）：{self._response_error(raw)}") from error
-        except URLError as error:
-            raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error.reason}") from error
-        except OSError as error:
-            raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error}") from error
+            }
+            if idempotency_key:
+                headers["Idempotency-Key"] = idempotency_key
+            request = Request(self.endpoint, data=body, method="POST", headers=headers)
+            try:
+                with urlopen(request, timeout=300) as response:
+                    raw = response.read()
+                break
+            except HTTPError as error:
+                raw = error.read()
+                error.close()
+                if self.endpoint_profile == "stt-hub" and error.code == 504:
+                    job_id = error.headers.get("X-STT-Job-ID") if error.headers else None
+                    if job_id:
+                        return self._wait_stt_hub_job(job_id, api_key)
+                    if deadline is not None and time.monotonic() < deadline:
+                        # The server keeps the accepted job after its 30-second
+                        # synchronous wait. Re-send the same idempotent request
+                        # so the next wait observes the existing job.
+                        time.sleep(delay)
+                        delay = min(delay * 1.5, STT_HUB_JOB_POLL_MAX_SECONDS)
+                        continue
+                if self.endpoint_profile == "minimax" and error.code == 422:
+                    try:
+                        failure = json.loads(raw)
+                        detail = failure.get("error", {})
+                        message = str(detail.get("message", ""))
+                        if (detail.get("type") == "unprocessable_entity_error"
+                                and "No clear speaker was detected" in message
+                                and "(711)" in message):
+                            # A noise-only window is a completed empty chunk, not
+                            # a failure of the remaining recording. Cache it normally.
+                            return {"text": "", "segments": [], "no_speech": True}
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                raise TranscriptionError(f"{self.provider_label} 语音识别失败（HTTP {error.code}）：{self._response_error(raw)}") from error
+            except URLError as error:
+                raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error.reason}") from error
+            except OSError as error:
+                raise TranscriptionError(f"{self.provider_label} 网络请求失败：{error}") from error
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:

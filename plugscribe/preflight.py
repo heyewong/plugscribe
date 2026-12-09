@@ -64,7 +64,13 @@ def config_from_values(values: dict[str, Any], config_path: Path) -> Config:
     return Config.from_dict(values, base_dir=config_path.parent)
 
 
-def run_preflight(values: dict[str, Any], config_path: Path, *, credential_store: Any | None = None) -> dict[str, Any]:
+def run_preflight(
+    values: dict[str, Any],
+    config_path: Path,
+    *,
+    credential_store: Any | None = None,
+    require_transcription_credentials: bool = True,
+) -> dict[str, Any]:
     """Validate settings before they are written or activated.
 
     A missing source is deliberately a warning: a recorder can be unplugged
@@ -153,10 +159,11 @@ def run_preflight(values: dict[str, Any], config_path: Path, *, credential_store
         if not key_ok:
             key_ok = bool(key_file and key_file.is_file() and os.access(key_file, os.R_OK) and key_file.stat().st_size > 0)
         key_label = "stt-hub Token" if is_stt_hub else "MiniMax API Key"
+        key_status = "ok" if key_ok else ("error" if require_transcription_credentials else "warning")
         items.append(Check(
-            "stt_hub_api_key" if is_stt_hub else "minimax_api_key", key_label, "ok" if key_ok else "error",
+            "stt_hub_api_key" if is_stt_hub else "minimax_api_key", key_label, key_status,
             f"{key_label} 已安全配置" if stored_key else (f"{key_label} 文件可读取且未写入配置" if key_ok else f"{key_label} 文件不存在、为空或不可读"),
-            f"请在设置中输入并保存 {key_label}" if not key_ok else "",
+            f"请在设置中输入并保存 {key_label}；配置前自动转录会失败" if not key_ok else "",
         ))
         model_label = "stt-hub 模型" if is_stt_hub else "MiniMax 模型"
         items.append(Check("minimax_model", model_label, "ok", f"使用 {config.minimax_model}"))
@@ -167,7 +174,8 @@ def run_preflight(values: dict[str, Any], config_path: Path, *, credential_store
                            f"模型可读取：{config.model_path}" if model_ok else f"模型不存在或不可读：{config.model_path}",
                            "准备本地模型后在设置中填写路径" if not model_ok else ""))
     else:
-        items.append(Check("model", "本地模型", "ok", "当前使用 MiniMax，不需要本地模型"))
+        remote_label = "STT Hub" if config.minimax_endpoint_profile == "stt-hub" else "MiniMax"
+        items.append(Check("model", "本地模型", "ok", f"当前使用远程转录（{remote_label}），不需要本地模型"))
 
     errors = [item for item in items if item.status == "error"]
     return {
