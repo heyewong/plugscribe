@@ -166,8 +166,13 @@ class VolumeAuthorizationTests(unittest.TestCase):
             notifier=lambda *_args: None,
         )
         root = str(candidate.resolve())
+        def fake_identity(path):
+            resolved = Path(path).resolve()
+            return "windows-volume-serial:rogue" if resolved == candidate.resolve() else "windows-volume-serial:existing"
+
         with patch("plugscribe.pipeline.volume_is_removable", return_value=True), \
-             patch("plugscribe.pipeline.volume_identity", return_value="windows-volume-serial:rogue"), \
+             patch("plugscribe.pipeline.volume_identity", side_effect=fake_identity), \
+             patch("plugscribe.app.volume_identity", side_effect=fake_identity), \
              patch("plugscribe.pipeline.Pipeline.discover_volume_candidates", return_value=({"root": root},)), \
              patch.object(service, "start"):
             result = service.authorize_volume(root)
