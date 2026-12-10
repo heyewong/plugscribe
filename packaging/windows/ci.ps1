@@ -45,7 +45,8 @@ foreach ($field in $Checks.Keys) {
   if ($actual -ne $expected) { throw "$($Installer.Name): manifest $field is '$actual', expected '$expected'" }
 }
 
-$ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $env:USERPROFILE 'plugscribe-ci-artifacts' }
+$WorkRoot = if ($env:PLUGSCRIBE_WORK_ROOT) { $env:PLUGSCRIBE_WORK_ROOT } else { Join-Path $env:USERPROFILE 'plugscribe-work' }
+$ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $WorkRoot 'ci-artifacts' }
 $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $Pipeline, $Commit.ToLowerInvariant())
 New-Item -ItemType Directory -Force $ArtifactDir | Out-Null
 Copy-Item $Installer.FullName (Join-Path $ArtifactDir $Installer.Name) -Force

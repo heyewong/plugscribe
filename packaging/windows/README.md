@@ -22,7 +22,8 @@ installed package and user-facing settings for Whisper/CUDA terms. Keep package
 and user data separate: `%LOCALAPPDATA%\PlugScribe` and Documents data must
 survive uninstall and upgrade. Do not tag or publish until all gates pass.
 
-Woodpecker runs `prepare_dependencies.ps1` first. It reads `%USERPROFILE%\plugscribe-build-deps`
-(or `PLUGSCRIBE_BUILD_DEPS`), verifies `dependency_manifest.json`, and stages only
+Woodpecker runs `prepare_dependencies.ps1` first. It reads
+`%PLUGSCRIBE_WORK_ROOT%\cache\build-deps` (default `%USERPROFILE%\plugscribe-work\cache\build-deps`;
+or `PLUGSCRIBE_BUILD_DEPS`), verifies `dependency_manifest.json`, and stages only
 verified dependencies. Push, manual, and tag jobs create a local candidate installer,
 hash, and audit report; they never publish or create a source archive.

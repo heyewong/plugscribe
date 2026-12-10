@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$Cache = if ($env:PLUGSCRIBE_BUILD_DEPS) { $env:PLUGSCRIBE_BUILD_DEPS } else { Join-Path $env:USERPROFILE 'plugscribe-build-deps' }
+$WorkRoot = if ($env:PLUGSCRIBE_WORK_ROOT) { $env:PLUGSCRIBE_WORK_ROOT } else { Join-Path $env:USERPROFILE 'plugscribe-work' }
+$Cache = if ($env:PLUGSCRIBE_BUILD_DEPS) { $env:PLUGSCRIBE_BUILD_DEPS } else { Join-Path $WorkRoot 'cache/build-deps' }
 $Manifest = Get-Content (Join-Path $PSScriptRoot 'dependency_manifest.json') | ConvertFrom-Json
 $Ffmpeg = Join-Path $Root 'third_party/ffmpeg'; $WebView = Join-Path $Root 'third_party/webview2'
 New-Item -ItemType Directory -Force $Ffmpeg, $WebView | Out-Null

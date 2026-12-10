@@ -4,6 +4,11 @@ __pycache__/
 config.json
 my_config.json
 .DS_Store
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 artifacts/benchmarks/
 frontend/node_modules/
 build/macos/

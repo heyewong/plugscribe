@@ -5,13 +5,19 @@ same place and stage their own candidate directory.
 
 | Lane | Entry | Output |
 | --- | --- | --- |
-| macOS (arm64 + x86_64) | `packaging/macos/ci.sh` | `release/PlugScribe-v<version>-macos-<arch>/` → staged DMGs |
-| Windows (x64) | `packaging/windows/ci.ps1` | `build/windows-beta3/installer/` → staged installer |
+| macOS (arm64 + x86_64) | `packaging/macos/ci.sh` | ephemeral `release/PlugScribe-v<version>-macos-<arch>/` → staged DMGs in `PLUGSCRIBE_WORK_ROOT/ci-artifacts/` |
+| Windows (x64) | `packaging/windows/ci.ps1` | ephemeral `build/windows-beta3/installer/` → staged installer in `PLUGSCRIBE_WORK_ROOT/ci-artifacts/` |
 
 Each lane ends by staging its own candidate: it verifies the payload it just
 built, copies it with its checksum, and writes `RELEASE-CANDIDATE.json`. The
 workflow steps only run the lane; publishing is a separate tag-gated step that
 reads the staged directory.
+
+`PLUGSCRIBE_WORK_ROOT` defaults to `~/plugscribe-work` on macOS and
+`%USERPROFILE%\plugscribe-work` on Windows. Developer-machine dependency caches
+default to `<work-root>/cache/build-deps`. The in-repo `build/` and `release/`
+trees are transient and must be removed or moved into the work root when the
+task ends.
 
 ## Release version
 

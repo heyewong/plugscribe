@@ -15,7 +15,8 @@ $Commit = $env:CI_COMMIT_SHA.ToLowerInvariant()
 $Version = $Tag.Substring(1)
 $IsPrerelease = $Tag.Substring(1) -match '-'
 $Channel = if ($IsPrerelease) { ($Tag.Substring(1) -split '-', 2)[1].Split('.')[0] } else { 'stable' }
-$ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $env:USERPROFILE 'plugscribe-ci-artifacts' }
+$WorkRoot = if ($env:PLUGSCRIBE_WORK_ROOT) { $env:PLUGSCRIBE_WORK_ROOT } else { Join-Path $env:USERPROFILE 'plugscribe-work' }
+$ArtifactRoot = if ($env:PLUGSCRIBE_CI_ARTIFACTS) { $env:PLUGSCRIBE_CI_ARTIFACTS } else { Join-Path $WorkRoot 'ci-artifacts' }
 $ArtifactDir = Join-Path $ArtifactRoot ("windows/{0}-{1}" -f $env:CI_PIPELINE_NUMBER, $Commit)
 
 $Installer = Get-Item (Join-Path $ArtifactDir "PlugScribe-$Version-windows-x64.exe") -ErrorAction SilentlyContinue

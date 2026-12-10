@@ -25,3 +25,108 @@
 - `docs/product/WINDOWS_BETA3.md` 所列自动化与真机门槛是 beta.3 发布判断的权威来源。未全部通过时，不创建标签、不创建公开 Release、不更新下载站；继续完成可由执行者完成的验证。
 - 每个公开版本的安装包必须同时上传 Forgejo Release 与 GitHub Release：同字节、同一资产集合（三份安装包加 `SHA256SUMS.txt`），并逐项核对大小与 SHA-256。只完成一端不算发布。规范见 `docs/product/UPDATE_MANIFEST.md`「产物镜像（双远端）」。
 - 对录音设备保持只读。任何可能删除、移动或改名设备原件的操作均不属于常规验收。
+
+## 12. 工作区与产物归置（跨平台）
+
+> 背景：多机开发中，构建输出、一次性安装包、测试夹具和脚本曾散落在盘根、
+> 公共目录、系统临时目录与用户主目录，导致无法判断哪些可删、回滚证据混杂。
+> 以下规则不绑定任何具体机器、盘符或用户名；换机后按同一套执行。
+
+### 12.1 基本原则
+
+- **单一归属**：每台开发/验收机只允许一个 PlugScribe 工作根。所有构建、夹具、
+  日志、截图、安装包默认只放在工作根内。
+- **生命周期**：每个任务目录必须能回答“谁创建、为什么、什么时候删”。
+  没有保留理由的产物在任务结束时清理。
+- **不污染**：系统目录、用户主目录顶层、公共共享目录、程序安装目录和
+  仓库工作树都不承载临时产物。
+- **可审计**：任何时刻都能按路径清单列出 PlugScribe 占用，并按 manifest 判定
+  保留或删除。
+- **可平移**：规则只依赖“主目录 + 环境变量”，不依赖主机名、盘符或
+  具体用户名；换机只改 `PLUGSCRIBE_WORK_ROOT`。
+
+### 12.2 工作根
+
+- 工作根由环境变量 `PLUGSCRIBE_WORK_ROOT` 指定；未设置时使用平台默认值：
+  - Windows：`%USERPROFILE%\plugscribe-work`
+  - macOS：`~/plugscribe-work`
+- 工作根可以放在独立数据盘，但同一台机器只能有一个，且必须可写、可审计。
+  脚本不得把盘符、卷名或用户名写死。
+- 工作根内按 `YYYYMMDD-<任务名>/` 建任务目录，固定子目录：`src/`、
+  `build/`、`artifacts/`、`evidence/`、`tmp/`。
+- 需要跨机器复现时，只迁移任务目录、manifest 和保留清单；不迁移系统
+  临时目录里的残留。
+
+### 12.3 禁止写入位置
+
+以下位置不得存放 PlugScribe 测试产物：
+
+- 任意文件系统根目录（Windows 盘根、macOS `/`），以及用户主目录顶层
+  的散落文件（唯一工作根目录本身除外）。
+- 公共共享目录（Windows `C:\Users\Public`、macOS `/Users/Shared`）。
+- 程序安装目录（Windows `C:\Program Files*`、macOS `/Applications`）只
+  允许真实安装验收使用，不得放构建输出、夹具、日志或一次性安装包。
+- 仓库工作树内只放源码和仓库定义的生成目录；构建产物、安装包、日志、
+  数据库不得写进工作树。
+- 用户数据目录（`Application Support/PlugScribe`、`%LOCALAPPDATA%\PlugScribe`、
+  `Documents/PlugScribe`）属于用户数据，不是测试仓库。测试必须使用隔离的 HOME、
+  数据根、数据库和端口。
+
+### 12.4 临时文件与夹具
+
+- 系统临时目录（`%TEMP%`、`C:\Windows\Temp`、`/tmp`、`/var/tmp`、
+  `$TMPDIR`）只允许放当天临时文件，命名带 `plugscribe-tmp-<任务>-` 前缀，
+  任务结束前删除。
+- 测试夹具、隔离 HOME、临时数据库、端口分配统一放在任务目录的 `tmp/` 下。
+- 任务结束必须确认没有残留进程、监听端口、计划任务/LaunchAgent 和测试服务。
+
+### 12.5 Windows 专项
+
+- 开发与浸泡用计划任务统一放在 `\PlugScribe\Dev\` 或 `\PlugScribe\Soak\` 子路径，
+  任务名包含任务标识和到期时间，任务结束必须注销。
+- 禁止把名为 `Production*` 的任务指向临时脚本或临时构建。
+- 真实安装验收按第 6 节执行；验收后清理测试安装目录，并核对启动项、
+  服务、端口和用户数据未被测试污染。
+- 一次性安装包验收后只保留 SHA-256 和发布记录，二进制删除。
+
+### 12.6 macOS 专项
+
+- 测试用 LaunchAgent 使用任务专用 label（如 `com.plugscribe.dev.<任务>`），
+  只在该任务期间加载，结束 `bootout` 并删除 plist；不得写入或覆盖用户
+  真实登录项。
+- 测试 App 副本、挂载卷和安装器产物只放在工作根或一次性虚拟机/独立卷；
+  不得直接覆盖 `/Applications/PlugScribe.app`。
+- 完整安装器验收优先使用一次性 macOS VM、独立用户或可丢弃卷；只能在
+  当前机器执行时，先按第 6 节完成备份与恢复核对。
+- 测试不得触碰 `~/Library/Application Support/PlugScribe` 中的真实用户数据；
+  使用隔离 HOME 或临时目录。
+
+### 12.7 保留与清理
+
+- 安装包和构建产物只保留当前候选；验收后在 `evidence/` 记录产物 SHA-256
+  和源提交，二进制默认删除。
+- 回滚备份放在工作根内指定备份目录（或记录在 manifest 的外部位置），
+  保留份数和期限必须写明，并定期验证哈希和可读性。
+- 证据只保留结论性内容（manifest、哈希、摘要、关键日志）；大体积原始
+  日志和截图按期限清理。
+- 每个任务目录必须有 `MANIFEST.json`，至少包含：任务名、负责人、用途、
+  源提交、创建时间、保留期限、保留清单。
+
+### 12.8 审计与完成定义
+
+- 开工前记录禁止位置中 PlugScribe 相关项的基线；收尾时扫描同一范围，新增项和
+  体积增量写入 `evidence/`。
+- 收尾审计必须满足：禁止位置新增 PlugScribe 项为 0；工作根外无新增目录；
+  超期任务目录已清理或续期。
+- 审计不通过不算完成，与“已提交并推送”同级，不得以“以后清理”代替。
+- 换机或交接前先跑一次全量审计，按 manifest 决定迁移、归档或删除。
+
+### 12.9 PlugScribe 落地
+
+- 本仓库的 `build/`、`release/` 和 `artifacts/` 只是任务期间的临时输出；
+  任务收尾必须移入工作根或删除，不得作为长期产物目录。
+- 开发机上的 `PLUGSCRIBE_CI_ARTIFACTS`、`PLUGSCRIBE_BUILD_DEPS` 和
+  `PLUGSCRIBE_DIARIZATION_ARCHIVE` 必须指向 `PLUGSCRIBE_WORK_ROOT` 内路径。
+  CI runner 可由 runner 自己提供隔离路径，但不得回落到用户主目录顶层。
+- 当前候选只用工作根 `artifacts/` 保留安装包本体；`evidence/` 保存
+  `RELEASE_MANIFEST.json`、`SHA256SUMS.txt`、`RELEASE-CANDIDATE.json` 和源提交。

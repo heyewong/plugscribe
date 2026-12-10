@@ -64,6 +64,7 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         prep = (root / "packaging/windows/prepare_dependencies.ps1").read_text()
         workflow = (root / ".woodpecker/windows.yml").read_text()
         self.assertIn("PLUGSCRIBE_BUILD_DEPS", prep)
+        self.assertIn("PLUGSCRIBE_WORK_ROOT", prep)
         self.assertIn("Get-FileHash", prep)
         self.assertIn("packaging/windows/ci.ps1", workflow)
         self.assertIn("platform: windows/amd64", workflow)
@@ -87,6 +88,7 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("PLUGSCRIBE_BUILD_PYTHON", ci)
         self.assertIn("PLUGSCRIBE_BUILD_DEPS", workflow)
         self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", workflow)
+        self.assertIn("PLUGSCRIBE_WORK_ROOT", ci)
         self.assertIn("exit $LASTEXITCODE", workflow)
         # Staging moved out of the workflow and into the lane script, so the
         # step itself is only "run ci.ps1".
