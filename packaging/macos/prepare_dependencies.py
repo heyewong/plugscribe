@@ -42,10 +42,16 @@ def prepare(architecture: str) -> Path:
     settings = DEFAULTS[architecture]
     manifest = Path(__file__).with_name(settings["manifest"])
     destination = ROOT / "build" / "macos" / settings["destination"]
+    work_root = Path(
+        os.environ.get(
+            "PLUGSCRIBE_WORK_ROOT",
+            str(Path.home() / "plugscribe-work"),
+        )
+    ).expanduser()
     cache = Path(
         os.environ.get(
             settings["cache_env"],
-            str(Path.home() / "plugscribe-build-deps" / settings["cache_name"]),
+            str(work_root / "cache" / "build-deps" / settings["cache_name"]),
         )
     ).expanduser().resolve()
     files = json.loads(manifest.read_text(encoding="utf-8"))["files"]

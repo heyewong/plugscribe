@@ -65,6 +65,8 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertNotIn("audit_release.py", script)
         self.assertIn('ARTIFACT_DIR="$ARTIFACT_ROOT/macos/', script)
         self.assertIn("PLUGSCRIBE_CI_ARTIFACTS", script)
+        self.assertIn("PLUGSCRIBE_WORK_ROOT", script)
+        self.assertNotIn('$HOME/plugscribe-ci-artifacts', script)
         self.assertIn("PLUGSCRIBE_MACOS_BUILD_DEPS", workflow)
         self.assertIn("PLUGSCRIBE_NODE_BIN_DIR", workflow)
         self.assertIn("Node.js 20.19 or newer is required", script)

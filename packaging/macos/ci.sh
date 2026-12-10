@@ -54,7 +54,9 @@ npm --prefix frontend ci
 npm --prefix frontend run lint
 npm --prefix frontend run build
 
-DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$HOME/plugscribe-build-deps/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"}
+WORK_ROOT=${PLUGSCRIBE_WORK_ROOT:-"$HOME/plugscribe-work"}
+BUILD_DEPS_ROOT=${PLUGSCRIBE_BUILD_DEPS:-"$WORK_ROOT/cache/build-deps"}
+DIARIZATION_ARCHIVE=${PLUGSCRIBE_DIARIZATION_ARCHIVE:-"$BUILD_DEPS_ROOT/sherpa-onnx-v1.13.8-osx-universal2-shared-no-tts.tar.bz2"}
 
 build_release() {
   arch=$1
@@ -88,7 +90,7 @@ for arch in arm64 x86_64; do
 done
 
 COMMIT_LOWER=$(printf '%s' "$COMMIT" | tr '[:upper:]' '[:lower:]')
-ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
+ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$WORK_ROOT/ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${PIPELINE}-${COMMIT_LOWER}"
 
 # Staging re-runs the release gate with --verify-dmg, cross-checks the manifest

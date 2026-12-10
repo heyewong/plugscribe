@@ -23,7 +23,8 @@ else
   PRERELEASE=false
   CHANNEL=stable
 fi
-ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$HOME/plugscribe-ci-artifacts"}
+WORK_ROOT=${PLUGSCRIBE_WORK_ROOT:-"$HOME/plugscribe-work"}
+ARTIFACT_ROOT=${PLUGSCRIBE_CI_ARTIFACTS:-"$WORK_ROOT/ci-artifacts"}
 ARTIFACT_DIR="$ARTIFACT_ROOT/macos/${CI_PIPELINE_NUMBER}-${COMMIT}"
 
 # Assets come from the command line, then PLUGSCRIBE_RELEASE_ASSETS (space
