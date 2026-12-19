@@ -105,7 +105,7 @@ Windows 只显示：
 - 普通提交只生成内部构建产物；版本标签还会把安装包、SHA-256 与审计结果上传到对应的 Forgejo Release。
 - 公开下载站（0ma-release / 0ma.ai）仍按发布决定人工更新，不随 CI 自动上线。
 - Release 与网站只发布 Windows 安装包，不生成或上传源码压缩包。
-- FFmpeg 与 WebView2 离线安装器从受控构建资源或缓存取得，构建前校验固定 SHA-256；不依赖临时公网下载。
+- FFmpeg 与 WebView2 构件从受控构建资源或缓存取得，构建前校验固定 SHA-256；不依赖临时公网下载。WebView2 自 0.1.2 起采用 Evergreen Bootstrapper（见文末「2026-12-20 WebView2 分发决策」）：目标环境需具备互联网连接，未预装 Runtime 时安装器在线拉取补齐。
 - CI 不保存或调用真实 MiniMax Key、STT Hub Token 和用户录音；服务测试使用 mock 或专用测试凭据。
 - 将来取得代码签名证书后，在上传发布站之前增加签名与签名校验步骤，不改变前面的构建和审计链路。
 
@@ -135,3 +135,12 @@ Windows 只显示：
 - [Microsoft：分发 WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)：Windows 10 设备仍可能没有 WebView2，安装器应检测，并按联网/离线场景部署 Evergreen Runtime。
 - [Microsoft：Windows Known Folders](https://learn.microsoft.com/windows/win32/shell/known-folders)：机器相关数据使用 Local AppData，用户拥有的普通文件使用 Documents。
 - [Microsoft：CredReadW](https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw)：凭据从当前 Windows 登录会话的用户凭据集中读取。
+
+## 2026-12-20 WebView2 分发决策（0.1.2）
+
+0.1.2 起，Windows 安装包的 WebView2 构件改为官方 **Evergreen Bootstrapper**（约 2 MB，官方下载链接 `https://go.microsoft.com/fwlink/p/?LinkId=2124703`），不再随包携带完整离线 Runtime。
+
+- 背景：旧离线安装器的官方 fwlink（linkid=2124269）已失效；0.1.1 所带离线构件（约 210 MB）使安装包达 334 MB。河公子决定 0.1.2 采用引导程序，安装包约 123 MB。
+- 部署前提调整：目标环境需具备互联网连接——若系统未预装 WebView2 Runtime，安装器检测到缺失后将在线拉取补齐；不再承诺纯离线环境开箱即用。上文「仍需人工完成」中的干净环境完整离线安装项对本版不再适用。
+- 供应链校验不变：`packaging/windows/dependency_manifest.json` 固定引导程序 SHA-256（`AA0D34BC63AE42C4F6164C2EE6ECFDF573004A2D073234EF23394A8D8ADA2577`），构建缓存由受控资源供给，CI 构建前逐项校验；不依赖临时公网下载。
+- 已安装 WebView2 的机器不受影响：安装器检测已存在 Runtime 时跳过引导程序。
