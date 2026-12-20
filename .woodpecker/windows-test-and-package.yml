@@ -1,5 +1,17 @@
+# Workflow name: windows-test-and-package  (taken from this filename)
+#
+# Runs only for a tag (a real release build) or a manual run (an on-demand
+# installer build). Plain pushes never trigger this workflow; the lightweight
+# GitHub Actions CI is the feedback loop for code and docs changes.
+#
+# Steps:
+#   test-and-build-windows-installer      run the Windows tests, build the
+#                                         x64 installer, stage the candidate
+#   upload-windows-installer-to-forgejo   tag only: upload the installer to
+#                                         the Forgejo Release; the `release`
+#                                         workflow mirrors it to GitHub
 when:
-  - event: [push, manual, tag]
+  - event: [manual, tag]
 labels:
   platform: windows/amd64
 clone:
@@ -21,7 +33,7 @@ clone:
       tags: true
       lfs: false
 steps:
-  windows-test-and-package:
+  - name: test-and-build-windows-installer
     image: powershell
     commands:
       - '$ErrorActionPreference = "Stop"'
@@ -33,12 +45,11 @@ steps:
         from_secret: plugscribe_windows_build_deps
       PLUGSCRIBE_CI_ARTIFACTS:
         from_secret: plugscribe_windows_ci_artifacts
-  # The release token is a protected secret allowed only for tag and manual
-  # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
-  # full test and package path instead of being rejected on the way in.
-  publish-release:
+  # The release token is a protected secret allowed only for tag pipelines.
+  # Keeping it in its own tag-gated step keeps the build step free of it.
+  - name: upload-windows-installer-to-forgejo
     image: powershell
-    depends_on: [windows-test-and-package]
+    depends_on: [test-and-build-windows-installer]
     when:
       - event: [tag]
     commands:

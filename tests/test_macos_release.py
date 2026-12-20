@@ -37,7 +37,7 @@ class MacOSReleaseTests(unittest.TestCase):
 
     def test_woodpecker_macos_pipeline_is_private_and_fail_closed(self):
         root = Path(__file__).parents[1]
-        workflow = (root / ".woodpecker/macos.yml").read_text(encoding="utf-8")
+        workflow = (root / ".woodpecker/macos-test-and-package.yml").read_text(encoding="utf-8")
         script = (root / "packaging/macos/ci.sh").read_text(encoding="utf-8")
         preparation = (root / "packaging/macos/prepare_dependencies.py").read_text(encoding="utf-8")
         manifest = json.loads((root / "packaging/macos/dependency_manifest.json").read_text(encoding="utf-8"))
@@ -49,7 +49,6 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("lfs: false", workflow)
         self.assertIn("packaging/macos/ci.sh", workflow)
         self.assertNotIn("gitea_token", workflow.lower())
-        self.assertNotIn("upload", workflow.lower())
         self.assertIn("set -euo pipefail", script)
         self.assertIn("CI_COMMIT_SHA", script)
         self.assertIn("CI_PIPELINE_NUMBER", script)
@@ -76,8 +75,9 @@ class MacOSReleaseTests(unittest.TestCase):
         # The clone carries its own read-only secret; the protected release token
         # stays confined to the tag-gated publish step.
         self.assertIn("from_secret: plugscribe_clone_token", workflow)
-        self.assertIn("publish-release:", workflow)
-        before, _, after = workflow.partition("publish-release:")
+        self.assertIn("upload-macos-installers-to-forgejo", workflow)
+        before, _, after = workflow.partition("upload-macos-installers-to-forgejo")
+        self.assertNotIn("publish_forgejo_release.sh", before)
         self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
@@ -92,7 +92,7 @@ class MacOSReleaseTests(unittest.TestCase):
     def test_macos_pipeline_builds_and_publishes_both_architectures(self):
         root = Path(__file__).parents[1]
         script = (root / "packaging/macos/ci.sh").read_text(encoding="utf-8")
-        workflow = (root / ".woodpecker/macos.yml").read_text(encoding="utf-8")
+        workflow = (root / ".woodpecker/macos-test-and-package.yml").read_text(encoding="utf-8")
         publisher = (root / "packaging/macos/publish_forgejo_release.sh").read_text(encoding="utf-8")
         manifest = json.loads((root / "packaging/macos/dependency_manifest_x86_64.json").read_text(encoding="utf-8"))
 

@@ -12,7 +12,7 @@ htmlcov/
 artifacts/benchmarks/
 frontend/node_modules/
 build/macos/
-release/
+/release/
 build/
 artifacts/windows/
 third_party/

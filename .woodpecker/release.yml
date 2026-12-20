@@ -1,0 +1,55 @@
+# Workflow name: release  (taken from this filename)
+#
+# Fan-in release: runs only for a tag, and only after both
+# macos-test-and-package and windows-test-and-package succeeded for the same
+# tag. Manual runs never reach this workflow.
+#
+# It downloads the three installers from the Forgejo Release, writes one
+# global SHA256SUMS.txt, uploads it to Forgejo, then mirrors the same bytes
+# (three installers + SHA256SUMS.txt) to the GitHub Release and verifies both
+# asset sets.
+when:
+  - event: tag
+
+depends_on:
+  - macos-test-and-package
+  - windows-test-and-package
+
+labels:
+  platform: darwin/arm64
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    environment:
+      CI_NETRC_MACHINE:
+        from_secret: plugscribe_forgejo_host
+      CI_NETRC_USERNAME:
+        from_secret: plugscribe_forgejo_user
+      CI_NETRC_PASSWORD:
+        from_secret: plugscribe_clone_token
+    settings:
+      partial: false
+      tags: true
+      lfs: false
+
+steps:
+  - name: publish-release-to-forgejo-and-github
+    image: bash
+    commands:
+      - |
+        set -euo pipefail
+        python3 packaging/release/publish_release.py
+    environment:
+      HTTP_PROXY: http://127.0.0.1:7897
+      HTTPS_PROXY: http://127.0.0.1:7897
+      NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16
+      FORGEJO_API_ROOT:
+        from_secret: plugscribe_forgejo_api_root
+      FORGEJO_REPOSITORY:
+        from_secret: plugscribe_forgejo_repository
+      FORGEJO_RELEASE_TOKEN:
+        from_secret: forgejo_release_token
+      GITHUB_RELEASE_TOKEN:
+        from_secret: github_release_token
+      PLUGSCRIBE_GITHUB_REPOSITORY: heyewong/plugscribe

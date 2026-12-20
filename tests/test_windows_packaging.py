@@ -62,7 +62,7 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertEqual(set(manifest["files"]), {"ffmpeg.exe", "ffprobe.exe", "LICENSES.txt", "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"})
         self.assertTrue(all(len(value) == 64 for value in manifest["files"].values()))
         prep = (root / "packaging/windows/prepare_dependencies.ps1").read_text()
-        workflow = (root / ".woodpecker/windows.yml").read_text()
+        workflow = (root / ".woodpecker/windows-test-and-package.yml").read_text()
         self.assertIn("PLUGSCRIBE_BUILD_DEPS", prep)
         self.assertIn("PLUGSCRIBE_WORK_ROOT", prep)
         self.assertIn("Get-FileHash", prep)
@@ -76,8 +76,8 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         # reference the protected release token; the clone uses its own
         # read-only secret.
         self.assertIn("from_secret: plugscribe_clone_token", workflow)
-        self.assertIn("publish-release:", workflow)
-        before, _, after = workflow.partition("publish-release:")
+        self.assertIn("upload-windows-installer-to-forgejo", workflow)
+        before, _, after = workflow.partition("upload-windows-installer-to-forgejo")
         self.assertNotIn("from_secret: forgejo_release_token", before)
         self.assertIn("from_secret: forgejo_release_token", after)
         self.assertIn("event: [tag]", after)
@@ -136,7 +136,7 @@ class WindowsPackagingAuditTests(unittest.TestCase):
 
     def test_windows_pipeline_publishes_installer_on_tag(self):
         root = Path(__file__).parents[1]
-        workflow = (root / ".woodpecker/windows.yml").read_text(encoding="utf-8")
+        workflow = (root / ".woodpecker/windows-test-and-package.yml").read_text(encoding="utf-8")
         publisher = (root / "packaging/windows/publish_forgejo_release.ps1").read_text(encoding="utf-8")
         lane = (root / "packaging/windows/ci.ps1").read_text(encoding="utf-8")
         self.assertIn("publish_forgejo_release.ps1", workflow)

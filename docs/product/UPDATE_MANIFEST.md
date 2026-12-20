@@ -71,12 +71,29 @@ python packaging/update/update_manifest.py validate release.json --channel stabl
 
 ## CI 与发布步骤
 
-两个 Woodpecker 配置（`.woodpecker/macos.yml`、`.woodpecker/windows.yml`）在 `push`、`manual`、`tag` 上都触发，但结构上区分「验证」与「发布」：
+Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workflow 只在需要时启动，
+普通 `push` 不再触发任何物理机打包：
 
-- **构建步骤**（`macos-test-and-package`、`windows-test-and-package`）不引用任何受保护 secret，所以普通 push 也会跑整套测试、打包与审计，只是不上传；受保护 secret 若出现在整条流水线里，Woodpecker 会在流水线创建阶段直接拒绝该事件。
-- **发布步骤**（`publish-release`）只在 `tag` 事件运行，引用受保护 secret `forgejo_release_token`（该 secret 本身只允许 `manual`/`tag` 事件），负责把已暂存的安装包上传到 Forgejo Release。tag 含 prerelease 时归入对应通道，`vX.Y.Z` 归入 stable。
-- **clone 步骤**自带只读仓库令牌 secret `plugscribe_clone_token`：clone 在隔离的 HOME 下执行，读不到 agent 的 `~/.netrc`，不显式提供凭据时私有仓库的 push 流水线会在 fetch 阶段失败。
-- 发布版本一律来自 tag（`CI_COMMIT_TAG`）；打包脚本里的默认版本只用于本地或推送构建打标签，改动时跟着最新发布版本更新。
+- **`macos-test-and-package`**（`.woodpecker/macos-test-and-package.yml`）与
+  **`windows-test-and-package`**（`.woodpecker/windows-test-and-package.yml`）只在
+  `tag` 与 `manual` 事件触发：日常改代码／改文档只走 GitHub Actions 的轻量 CI（单测与
+  前端 lint/build），不会让两台物理机开始打包。
+  - 构建步骤（`test-and-build-macos-installers` / `test-and-build-windows-installer`）
+    不引用受保护的 release token：跑整套测试、打包与审计，产物落到本机候选目录。
+  - 上传步骤（`upload-macos-installers-to-forgejo` / `upload-windows-installer-to-forgejo`）
+    只在 `tag` 事件运行，引用只允许 `tag` 事件的 `forgejo_release_token`，把已暂存的
+    安装包上传到 Forgejo Release。`manual` 运行只构建、不上传。
+- **`release`**（`.woodpecker/release.yml`）是汇总发布：只在 `tag` 触发，并
+  `depends_on: [macos-test-and-package, windows-test-and-package]`——两个平台 workflow
+  都在同一个 tag 上成功后才启动。它从 Forgejo Release 取回三份安装包，生成全局
+  `SHA256SUMS.txt`，先上传到 Forgejo Release，再把同一批字节（三份安装包 +
+  `SHA256SUMS.txt`）镜像到 GitHub Release（不存在就创建），并逐项复核两端的资产集合、
+  大小与 SHA-256。已有资产只在字节一致时才接受（幂等），不一致直接失败。
+  它使用 `forgejo_release_token` 与只允许 `tag` 事件的 `github_release_token`。
+- **clone 步骤**自带只读仓库令牌 secret `plugscribe_clone_token`：clone 在隔离的 HOME 下
+  执行，读不到 agent 的 `~/.netrc`。
+- 发布版本一律来自 tag（`CI_COMMIT_TAG`）：`vX.Y.Z` 归入 stable，带 prerelease 后缀的
+  归入对应通道。
 
 ## 产物镜像（双远端）
 

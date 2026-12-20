@@ -1,5 +1,17 @@
+# Workflow name: macos-test-and-package  (taken from this filename)
+#
+# Runs only for a tag (a real release build) or a manual run (an on-demand
+# installer build). Plain pushes never trigger this workflow; the lightweight
+# GitHub Actions CI is the feedback loop for code and docs changes.
+#
+# Steps:
+#   test-and-build-macos-installers       run the test suite, build the arm64
+#                                         and Intel DMGs, stage the candidate
+#   upload-macos-installers-to-forgejo    tag only: upload the two DMGs to the
+#                                         Forgejo Release; the `release`
+#                                         workflow mirrors them to GitHub
 when:
-  - event: [push, manual, tag]
+  - event: [manual, tag]
 
 labels:
   platform: darwin/arm64
@@ -24,7 +36,7 @@ clone:
       lfs: false
 
 steps:
-  macos-test-and-package:
+  - name: test-and-build-macos-installers
     image: bash
     commands:
       - bash packaging/macos/ci.sh
@@ -43,12 +55,11 @@ steps:
         from_secret: plugscribe_macos_ci_artifacts
       PLUGSCRIBE_NODE_BIN_DIR:
         from_secret: plugscribe_node_bin_dir
-  # The release token is a protected secret allowed only for tag and manual
-  # pipelines. Keeping it in its own tag-gated step lets ordinary pushes run the
-  # full test and package path instead of being rejected before they start.
-  publish-release:
+  # The release token is a protected secret allowed only for tag pipelines.
+  # Keeping it in its own tag-gated step keeps the build step free of it.
+  - name: upload-macos-installers-to-forgejo
     image: bash
-    depends_on: [macos-test-and-package]
+    depends_on: [test-and-build-macos-installers]
     when:
       - event: [tag]
     commands:
