@@ -12,8 +12,13 @@
 #
 # A merge conflict fails this job and is resolved by hand. It never runs for
 # push / tag / pull_request events.
+#
+# `manual` runs only this workflow when picked in the Woodpecker "Run
+# pipeline" dialog (or via woodpecker-cli pipeline create --workflow
+# sync-github-main) — the other workflows are manual too, so pick just this
+# one to sync immediately instead of waiting for the next cron tick.
 when:
-  - event: cron
+  - event: [cron, manual]
 
 labels:
   platform: darwin/arm64

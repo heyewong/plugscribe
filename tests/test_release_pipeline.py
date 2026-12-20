@@ -70,20 +70,32 @@ class FakeGithub:
         self.release = None
         self.created: list[dict] = []
         self.uploads: list[str] = []
+        self.published = False
 
     def get_release_by_tag(self, tag: str):
         return self.release if self.release and self.release["tag_name"] == tag else None
 
-    def create_release(self, *, tag, commit, name, body, prerelease):
+    def get_release(self, release_id: int):
+        return self.release if self.release and self.release.get("id") == release_id else None
+
+    def create_release(self, *, tag, commit, name, body, prerelease, draft=False):
         self.created.append(
-            {"tag": tag, "commit": commit, "name": name, "body": body, "prerelease": prerelease}
+            {"tag": tag, "commit": commit, "name": name, "body": body,
+             "prerelease": prerelease, "draft": draft}
         )
         self.release = {
             "id": 77,
             "tag_name": tag,
             "assets": [],
+            "draft": draft,
             "upload_url": "https://uploads.example/repos/o/r/releases/77/assets{?name,label}",
         }
+        return self.release
+
+    def publish_release(self, release_id: int):
+        assert self.release and self.release["id"] == release_id
+        self.release["draft"] = False
+        self.published = True
         return self.release
 
     def upload_asset(self, release, path: Path, name: str):
@@ -117,6 +129,9 @@ class ReleasePublishTests(unittest.TestCase):
         self.assertEqual(forgejo.uploads, [CHECKSUM_NAME])
         self.assertEqual(len(github.created), 1)
         self.assertFalse(github.created[0]["prerelease"])
+        self.assertTrue(github.created[0]["draft"])
+        self.assertTrue(github.published)
+        self.assertFalse(github.release["draft"])
         self.assertEqual(github.created[0]["tag"], TAG)
         self.assertEqual(github.created[0]["commit"], COMMIT)
         self.assertEqual(

@@ -231,14 +231,16 @@ class GithubReleaseClient:
         except urllib.error.URLError as exc:
             raise ReleasePublishError(f"GitHub release lookup failed: {exc.reason}") from exc
 
-    def create_release(self, *, tag: str, commit: str, name: str, body: str, prerelease: bool) -> dict:
+    def create_release(
+        self, *, tag: str, commit: str, name: str, body: str, prerelease: bool, draft: bool = False
+    ) -> dict:
         payload = json.dumps(
             {
                 "tag_name": tag,
                 "target_commitish": commit,
                 "name": name,
                 "body": body,
-                "draft": False,
+                "draft": draft,
                 "prerelease": prerelease,
             }
         ).encode("utf-8")
@@ -255,6 +257,39 @@ class GithubReleaseClient:
             raise ReleasePublishError(f"GitHub release creation failed with HTTP {exc.code}") from exc
         except urllib.error.URLError as exc:
             raise ReleasePublishError(f"GitHub release creation failed: {exc.reason}") from exc
+
+    def get_release(self, release_id: int) -> dict | None:
+        url = f"{self.api_base}/repos/{self.repository}/releases/{release_id}"
+        request = urllib.request.Request(url, headers=self._headers())
+        try:
+            with self.opener(request, timeout=120) as response:
+                return _json(response.read())
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise ReleasePublishError(f"GitHub release lookup failed with HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise ReleasePublishError(f"GitHub release lookup failed: {exc.reason}") from exc
+
+    def publish_release(self, release_id: int) -> dict:
+        """Flip a draft release to published (draft=false) after its assets are complete."""
+
+        payload = json.dumps({"draft": False}).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.api_base}/repos/{self.repository}/releases/{release_id}",
+            data=payload,
+            method="PATCH",
+            headers={**self._headers(), "Content-Type": "application/json"},
+        )
+        try:
+            with self.opener(request, timeout=120) as response:
+                return _json(response.read())
+        except urllib.error.HTTPError as exc:
+            raise ReleasePublishError(
+                f"GitHub release publication failed with HTTP {exc.code}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise ReleasePublishError(f"GitHub release publication failed: {exc.reason}") from exc
 
     def upload_asset(self, release: dict, path: Path, name: str) -> dict:
         template = release.get("upload_url") or (
@@ -337,14 +372,21 @@ def publish_release(*, tag: str, commit: str, forgejo, github, workdir: Path) ->
 
     prerelease = "-" in version
     gh_release = github.get_release_by_tag(tag)
+    created_draft = False
     if gh_release is None:
+        # Draft first: a release is only visible once every asset has been
+        # uploaded and verified. This also covers the window where the tag
+        # already reached GitHub through the push mirror while the installers
+        # are still being built.
         gh_release = github.create_release(
             tag=tag,
             commit=commit,
             name=f"PlugScribe {tag}",
             body=release_body(tag),
             prerelease=prerelease,
+            draft=True,
         )
+        created_draft = True
 
     gh_assets = {asset["name"]: asset for asset in gh_release.get("assets", [])}
     for name in expected_names:
@@ -375,7 +417,7 @@ def publish_release(*, tag: str, commit: str, forgejo, github, workdir: Path) ->
     expected_digests[CHECKSUM_NAME] = checksum_digest
     expected_sizes = {name: records[name][0] for name in names}
     expected_sizes[CHECKSUM_NAME] = len(checksum_bytes)
-    github_after = github.get_release_by_tag(tag)
+    github_after = github.get_release(gh_release["id"])
     forgejo_after = forgejo.get_release_by_tag(tag)
     for label, release in (("GitHub", github_after), ("Forgejo", forgejo_after)):
         if release is None:
@@ -396,6 +438,12 @@ def publish_release(*, tag: str, commit: str, forgejo, github, workdir: Path) ->
                 raise ReleasePublishError(
                     f"GitHub Release {tag} asset {name} does not have the expected SHA-256"
                 )
+
+    if created_draft:
+        github.publish_release(gh_release["id"])
+        published = github.get_release_by_tag(tag)
+        if published is None or published.get("draft"):
+            raise ReleasePublishError(f"GitHub Release {tag} was not published")
 
     return {
         "tag": tag,

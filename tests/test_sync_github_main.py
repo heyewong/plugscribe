@@ -145,7 +145,7 @@ class SyncWorkflowShapeTests(unittest.TestCase):
         workflow = (ROOT / ".woodpecker" / "sync-github-main.yml").read_text(encoding="utf-8")
         lines = workflow.splitlines()
         index = next(i for i, line in enumerate(lines) if line.strip() == "when:")
-        self.assertEqual(lines[index + 1].strip(), "- event: cron")
+        self.assertEqual(lines[index + 1].strip(), "- event: [cron, manual]")
         self.assertIn("packaging/release/sync_github_main.py", workflow)
         self.assertIn("from_secret: plugscribe_forgejo_sync_token", workflow)
         self.assertIn("from_secret: plugscribe_clone_token", workflow)

@@ -103,7 +103,8 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 - GitHub 仍然接受 PR：GitHub Actions 的 `CI` 对 PR 跑单测与前端 lint/build。PR 合并到
   GitHub main 后，GitHub main 会领先于 Forgejo main。GitHub 云端 runner 到不了内网
   Forgejo，所以回推不在 GitHub Action 里做。
-- **反向同步**由 Woodpecker repo 4 的 cron `github-main-sync`（每 10 分钟，`event: cron`）
+- **反向同步**由 Woodpecker repo 4 的 cron `github-main-sync`（每 10 分钟，`event: [cron, manual]`；
+  手动触发时在 Run pipeline 里只选 `sync-github-main`）
   执行 `.woodpecker/sync-github-main.yml`：fetch GitHub main → GitHub 领先则 fast-forward
   Forgejo main；双方都前进时把 GitHub main 合并进 Forgejo main（冲突会让该 cron 失败，
   需人工处理）→ 推回 Forgejo main。随后 Forgejo → GitHub push mirror 镜像回 GitHub，
@@ -115,7 +116,7 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 ### 安全边界（PR 与内网 Woodpecker）
 
 - 内网 Woodpecker 只在受信任事件上跑：打包 workflow 只有 `tag`（正式发布）与 `manual`
-  （仓库管理员在 Woodpecker 手动触发）；`sync-github-main` 只有 `cron`。`push` 和
+  （仓库管理员在 Woodpecker 手动触发）；`sync-github-main` 只有 `cron` 与 `manual`。`push` 和
   `pull_request` 都不会为它们创建流水线。Woodpecker repo 4 的 `allow_pr` 已关闭，
   PR 不创建流水线。
 - GitHub Actions 的 `CI` 只跑 GitHub 公共 runner：`permissions: contents: read`，不引用
@@ -123,7 +124,7 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
   审批（fork-pr-contributor-approval = `all_external_contributors`）。不要用
   `pull_request_target` 或把 PR 代码交给内网 self-hosted runner。
 - 受保护 secret 按事件限定：`github_release_token` 只允许 `tag`，
-  `plugscribe_forgejo_sync_token` 只允许 `cron`，`forgejo_release_token` 只允许
+  `plugscribe_forgejo_sync_token` 只允许 `cron`/`manual`，`forgejo_release_token` 只允许
   `tag`/`manual`，`plugscribe_clone_token` 是只读 clone token。
 - GitHub Actions 的 action 引用钉到 commit SHA（ci.yml 里带 `# v7` 注释），仓库打开
   `sha_pinning_required`。
@@ -137,7 +138,8 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 
 两个 Release 的资产集合必须一致：三份安装包（macOS arm64 / macOS Intel / Windows x64）加
 `SHA256SUMS.txt`。文件名、大小与 SHA-256 必须和更新清单一致；GitHub 端只做同字节镜像，
-不重新构建。上传后逐项核对两份资产清单，任一远端缺失或大小不符都不得进入控制面 promote。
+不重新构建。GitHub Release 先以 draft 建立、上传并校验完 4 个资产后才 publish；上传后逐项核对
+两份资产清单，任一远端缺失或大小不符都不得进入控制面 promote。
 
 GitHub Release 仅用于人工下载与归档，不参与客户端更新；应用内更新仍只读
 `release.0ma.ai/plugscribe/<channel>/latest.json`。
