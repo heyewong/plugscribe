@@ -95,6 +95,39 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 - 发布版本一律来自 tag（`CI_COMMIT_TAG`）：`vX.Y.Z` 归入 stable，带 prerelease 后缀的
   归入对应通道。
 
+### 仓库拓扑：Forgejo 主仓库 + GitHub 单向镜像
+
+- **Forgejo `huanghe/plugscribe` 是唯一主仓库**。GitHub `heyewong/plugscribe` 是它的
+  单向 push mirror（Forgejo 仓库设置 → Push mirror：`sync_on_commit` + 10 分钟间隔，
+  branch filter `main`）。以后只推 Forgejo，不再两边双推。
+- GitHub 仍然接受 PR：GitHub Actions 的 `CI` 对 PR 跑单测与前端 lint/build。PR 合并到
+  GitHub main 后，GitHub main 会领先于 Forgejo main。GitHub 云端 runner 到不了内网
+  Forgejo，所以回推不在 GitHub Action 里做。
+- **反向同步**由 Woodpecker repo 4 的 cron `github-main-sync`（每 10 分钟，`event: cron`）
+  执行 `.woodpecker/sync-github-main.yml`：fetch GitHub main → GitHub 领先则 fast-forward
+  Forgejo main；双方都前进时把 GitHub main 合并进 Forgejo main（冲突会让该 cron 失败，
+  需人工处理）→ 推回 Forgejo main。随后 Forgejo → GitHub push mirror 镜像回 GitHub，
+  此时是 no-op（GitHub 已有这些提交）。
+- GitHub main 的 `enforce_admins` 已关闭（管理员 token 的 push 可绕过必需状态检查，供
+  mirror 使用）；PR 仍受 7 项必需状态检查约束。GitHub 侧的其它非 main 分支属于镜像，
+  以 Forgejo 为准。
+
+### 安全边界（PR 与内网 Woodpecker）
+
+- 内网 Woodpecker 只在受信任事件上跑：打包 workflow 只有 `tag`（正式发布）与 `manual`
+  （仓库管理员在 Woodpecker 手动触发）；`sync-github-main` 只有 `cron`。`push` 和
+  `pull_request` 都不会为它们创建流水线。Woodpecker repo 4 的 `allow_pr` 已关闭，
+  PR 不创建流水线。
+- GitHub Actions 的 `CI` 只跑 GitHub 公共 runner：`permissions: contents: read`，不引用
+  任何 secret；`pull_request` 工作流拿不到 secret。所有外部贡献者的 fork PR 需要维护者
+  审批（fork-pr-contributor-approval = `all_external_contributors`）。不要用
+  `pull_request_target` 或把 PR 代码交给内网 self-hosted runner。
+- 受保护 secret 按事件限定：`github_release_token` 只允许 `tag`，
+  `plugscribe_forgejo_sync_token` 只允许 `cron`，`forgejo_release_token` 只允许
+  `tag`/`manual`，`plugscribe_clone_token` 是只读 clone token。
+- GitHub Actions 的 action 引用钉到 commit SHA（ci.yml 里带 `# v7` 注释），仓库打开
+  `sha_pinning_required`。
+
 ## 产物镜像（双远端）
 
 每个公开版本必须把同一份构建产物同时发布到两个 Release，缺一即视为发布未完成：
