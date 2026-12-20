@@ -48,3 +48,9 @@ npm run build
 ## 安全问题
 
 不要为安全漏洞开公开 issue。请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## GitHub PR 与 CI
+
+- 在 GitHub 上开 PR 时，GitHub Actions 的 `CI` 会跑各平台单测与前端 lint/build；外部贡献者的 PR 需要维护者批准后才会运行。
+- GitHub 只是镜像仓库：PR 合并到 GitHub `main` 后，内网的定时同步会把 GitHub main 合回 Forgejo 主仓库，再由 push mirror 镜像回来。
+- 请不要在 PR 里修改 `.woodpecker/`、发布脚本或 GitHub Actions workflow；这类改动需要维护者另行审查。
