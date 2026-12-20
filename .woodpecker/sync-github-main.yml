@@ -1,0 +1,52 @@
+# Workflow name: sync-github-main  (taken from this filename)
+#
+# GitHub-hosted runners cannot reach the internal Forgejo, so the reverse
+# direction of the mirror runs here, on the internal Mac agent, from a cron
+# (Woodpecker repo 4 cron "github-main-sync"):
+#
+#   a GitHub pull request is merged on GitHub
+#     -> GitHub main advances
+#     -> this cron fetches GitHub main and fast-forwards (or merges) Forgejo main
+#     -> the Forgejo -> GitHub push mirror mirrors the result back (no-op,
+#        GitHub already has those commits)
+#
+# A merge conflict fails this job and is resolved by hand. It never runs for
+# push / tag / pull_request events.
+when:
+  - event: cron
+
+labels:
+  platform: darwin/arm64
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    environment:
+      CI_NETRC_MACHINE:
+        from_secret: plugscribe_forgejo_host
+      CI_NETRC_USERNAME:
+        from_secret: plugscribe_forgejo_user
+      CI_NETRC_PASSWORD:
+        from_secret: plugscribe_clone_token
+    settings:
+      partial: false
+      tags: true
+      lfs: false
+
+steps:
+  - name: merge-github-main-into-forgejo
+    image: bash
+    commands:
+      - |
+        set -euo pipefail
+        python3 packaging/release/sync_github_main.py
+    environment:
+      HTTP_PROXY: http://127.0.0.1:7897
+      HTTPS_PROXY: http://127.0.0.1:7897
+      NO_PROXY: 127.0.0.1,localhost,192.168.0.0/16
+      GITHUB_MAIN_URL: https://github.com/heyewong/plugscribe.git
+      FORGEJO_PUSH_REMOTE: http://192.168.0.111:3010/huanghe/plugscribe.git
+      FORGEJO_SYNC_USERNAME:
+        from_secret: plugscribe_forgejo_user
+      FORGEJO_SYNC_TOKEN:
+        from_secret: plugscribe_forgejo_sync_token
