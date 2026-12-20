@@ -128,6 +128,10 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
   `tag`/`manual`，`plugscribe_clone_token` 是只读 clone token。
 - GitHub Actions 的 action 引用钉到 commit SHA（ci.yml 里带 `# v7` 注释），仓库打开
   `sha_pinning_required`。
+- CI 用的 GitHub 凭据是仅限 `heyewong/plugscribe` 的 fine-grained PAT
+  `plugscribe-ci-release-mirror-20261220`（Contents + Workflows: Read and write；
+  Metadata: Read-only；到期 2027-12-19），用于 Forgejo push mirror 与 Woodpecker 的
+  `github_release_token`。旧的全账号 OAuth token 不再用于 CI。
 
 ## 产物镜像（双远端）
 

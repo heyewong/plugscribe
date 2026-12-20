@@ -9,6 +9,11 @@
   push mirror：`sync_on_commit=true`、`interval=10m`、`branch_filter=main`。
 - 本地开发只推 **Forgejo**（`git push forgejo main`），不要双推。
 - GitHub 仍接受 PR：GitHub Actions 的 `CI` 对 PR 跑单测与前端 lint/build。
+- CI 的 GitHub 凭据是只限 `heyewong/plugscribe` 的 fine-grained PAT
+  `plugscribe-ci-release-mirror-20261220`（Contents 与 Workflows: Read and write，
+  Metadata: Read-only，过期 2027-12-19）；它同时用在 Forgejo push mirror 的
+  remote_password 和 Woodpecker 的 `github_release_token` secret。旧的可写全账号
+  OAuth token 不再用于 CI。到期前换新 token 并同时更新这两处。
 - 反向同步是 Woodpecker repo 4 的 cron `github-main-sync`（`*/10 * * * *`），执行
   `.woodpecker/sync-github-main.yml`（`event: [cron, manual]`）：fetch GitHub main →
   GitHub 领先则 fast-forward Forgejo main → 双方都动则 merge（冲突会让它失败，人工处理）
