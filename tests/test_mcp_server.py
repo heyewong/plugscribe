@@ -463,6 +463,9 @@ class RecordingSearchApiTests(unittest.TestCase):
         self.assertEqual(client["args"][-2:], ["--config", str(self.service.config_path)])
         self.assertIn("PYTHONPATH", client["env"])
         self.assertNotIn("secret", json.dumps(snapshot["mcp_client"]).lower())
+        runtime = self.service.runtime()
+        self.assertEqual(runtime["library_id"], self.library_id)
+        self.assertEqual(runtime["mcp_client"], snapshot["mcp_client"])
 
     def test_mcp_discovers_runtime_port_when_configured_base_url_is_stale(self):
         record = runtime_endpoint.read(self.service.config.app_data_dir)

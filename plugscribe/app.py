@@ -1269,6 +1269,8 @@ class AppService:
         worker["active_task"] = active_task
         return {
             "configured": self.configured,
+            "library_id": database.get_state("library_id") if database else None,
+            "mcp_client": self.mcp_client_config(),
             "platform": platform_support.platform_info(),
             "release_version": release_version(),
             "worker": worker,
