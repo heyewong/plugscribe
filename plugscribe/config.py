@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import ipaddress
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +63,95 @@ def validate_minimax_endpoint(endpoint: str, profile: str = "minimax") -> str:
 
 def expand_path(value: str | Path) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(str(value)))).resolve()
+
+
+def _event_hook_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on", "是"}
+    return bool(value)
+
+
+@dataclass(frozen=True)
+class EventHookConfig:
+    """Optional local event-hook delivery settings.
+
+    The block is disabled by default.  Delivery targets are explicit: a local
+    command and/or an HTTP(S) webhook.  Plain HTTP is restricted to loopback
+    hosts unless the operator deliberately allows a remote target.
+    """
+
+    enabled: bool = False
+    events: tuple[str, ...] = ("transcription.completed",)
+    webhook_url: str | None = None
+    command: tuple[str, ...] = ()
+    timeout_seconds: float = 5.0
+    allow_remote_webhook: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.events, tuple):
+            object.__setattr__(self, "events", tuple(self.events))
+        if not isinstance(self.command, tuple):
+            object.__setattr__(self, "command", tuple(self.command))
+        try:
+            timeout = float(self.timeout_seconds)
+        except (TypeError, ValueError) as error:
+            raise ValueError("event_hook.timeout_seconds 必须是数字") from error
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("event_hook.timeout_seconds 必须大于 0")
+        object.__setattr__(self, "timeout_seconds", timeout)
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "EventHookConfig":
+        if value is None:
+            return cls()
+        if not isinstance(value, dict):
+            raise ValueError("event_hook 必须是 JSON 对象")
+        raw_events = value.get("events", ["transcription.completed"])
+        if isinstance(raw_events, str) or not isinstance(raw_events, (list, tuple)):
+            raise ValueError("event_hook.events 必须是字符串列表")
+        events: list[str] = []
+        for item in raw_events:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError("event_hook.events 的每一项都必须是非空字符串")
+            if item.strip() not in events:
+                events.append(item.strip())
+        raw_command = value.get("command", [])
+        if raw_command is None:
+            raw_command = []
+        if isinstance(raw_command, str) or not isinstance(raw_command, (list, tuple)):
+            raise ValueError("event_hook.command 必须是字符串列表，不能用 shell 字符串")
+        command: list[str] = []
+        for item in raw_command:
+            if not isinstance(item, str) or not item:
+                raise ValueError("event_hook.command 的每一项都必须是非空字符串")
+            command.append(item)
+        raw_url = value.get("webhook_url")
+        if raw_url is None:
+            webhook_url = None
+        elif not isinstance(raw_url, str):
+            raise ValueError("event_hook.webhook_url 必须是字符串")
+        else:
+            webhook_url = raw_url.strip() or None
+        return cls(
+            enabled=_event_hook_bool(value.get("enabled", False)),
+            events=tuple(events),
+            webhook_url=webhook_url,
+            command=tuple(command),
+            timeout_seconds=float(value.get("timeout_seconds", 5.0)),
+            allow_remote_webhook=_event_hook_bool(value.get("allow_remote_webhook", False)),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "events": list(self.events),
+            "webhook_url": self.webhook_url or "",
+            "command": list(self.command),
+            "timeout_seconds": self.timeout_seconds,
+            "allow_remote_webhook": self.allow_remote_webhook,
+        }
 
 
 @dataclass(frozen=True)
@@ -126,6 +216,9 @@ class Config:
     # ``source_dir`` remains the compatibility spelling.  New configs may
     # provide ``sources``; source_dirs is normalized in __post_init__.
     sources: tuple[Path, ...] = ()
+    # Optional, default-off local event delivery.  The core only emits thin
+    # references; external adapters live outside the application package.
+    event_hook: EventHookConfig = field(default_factory=EventHookConfig)
 
     def __post_init__(self) -> None:
         if self.ui_language not in {"zh-CN", "en"}:
@@ -189,6 +282,7 @@ class Config:
             "title_enabled": self.title_enabled,
             "title_provider": self.title_provider,
             "title_model": self.title_model,
+            "event_hook": self.event_hook.to_dict(),
         }
         if self.authorized_volumes is not None:
             values["authorized_volumes"] = sorted(set(self.authorized_volumes))
@@ -419,6 +513,7 @@ class Config:
                 else None
             ),
             sources=tuple(source_paths) if source_paths else (source_dir,),
+            event_hook=EventHookConfig.from_dict(values.get("event_hook")),
         )
         if config.scan_interval_seconds <= 0:
             raise ValueError("scan_interval_seconds 必须大于 0")

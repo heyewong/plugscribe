@@ -162,6 +162,8 @@ class AppService:
     def set_dashboard_url(self, url: str) -> None:
         with self._lock:
             self._dashboard_url = url.rstrip("/") + "/"
+            if self._pipeline is not None:
+                self._pipeline.api_base_url = self._dashboard_url.rstrip("/")
 
     def _set_worker_status(self, status: str, error: str | None = None) -> None:
         with self._lock:
@@ -184,6 +186,7 @@ class AppService:
                 self._config_error = short_error(error)
             return
         pipeline.interruption_event = self._stop
+        pipeline.api_base_url = self._dashboard_url.rstrip("/")
         if config.title_enabled:
             from .titles import DeepSeekTitleGenerator, TitleService
             generator = DeepSeekTitleGenerator(self._credential_store, model=config.title_model)

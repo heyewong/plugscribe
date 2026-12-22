@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 import uuid
 import hashlib
@@ -11,6 +12,7 @@ from typing import Any, Callable
 from .config import Config
 from .db import Database
 from .device import device_info, volume_root_for
+from .event_hook import EVENT_TRANSCRIPTION_COMPLETED, EventHookDispatcher
 from .export import Exporter
 from .transcription import build_transcriber
 from .credentials import CredentialStore
@@ -45,6 +47,10 @@ class Pipeline:
         self.config = config
         self.config.app_data_dir.mkdir(parents=True, exist_ok=True)
         self.db = Database(self.config.app_data_dir / "plugscribe.sqlite3")
+        self.api_base_url = "http://127.0.0.1:8765"
+        self.event_hook = EventHookDispatcher(
+            config.event_hook, api_base_url=lambda: self.api_base_url
+        )
         self.transcriber = transcriber or build_transcriber(config, credential_store=credential_store)
         self.exporter = exporter or Exporter(
             config.output_dir,
@@ -410,10 +416,11 @@ class Pipeline:
         task = self.db.task_by_id(task_id)
         try:
             exported = self.exporter.export(task, result)
+            final_stage = "completed" if str(result.get("text") or "").strip() else "no_speech"
             self.db.update_task(
                 task_id,
                 **exported,
-                stage="completed" if str(result.get("text") or "").strip() else "no_speech",
+                stage=final_stage,
                 status="succeeded",
                 failed_stage=None,
                 last_error=None,
@@ -429,6 +436,8 @@ class Pipeline:
                     self.title_service.generate_for_task(task_id)
                 except Exception:
                     pass
+            if final_stage == "completed":
+                self._emit_transcription_completed(task_id)
         except Exception as error:
             if self.interruption_event and self.interruption_event.is_set():
                 self._mark_interrupted(task_id, "export")
@@ -482,6 +491,37 @@ class Pipeline:
             return round(max(0.0, (datetime.now().astimezone() - started).total_seconds()), 3)
         except (TypeError, ValueError):
             return 0.0
+
+    def _emit_transcription_completed(self, task_id: str) -> None:
+        """Enqueue the thin completion event; delivery never touches task state."""
+        try:
+            if not self.event_hook.config.enabled:
+                return
+            task = self.db.task_by_id(task_id)
+            if task is None or task["stage"] != "completed" or task["status"] != "succeeded":
+                return
+            library_id = self.db.get_state("library_id")
+            if not library_id:
+                return
+            self.event_hook.emit(
+                EVENT_TRANSCRIPTION_COMPLETED,
+                library_id=str(library_id),
+                recording_key=str(task["content_hash"]),
+                transcript_revision=task["transcript_hash"] or None,
+            )
+        except Exception as error:
+            import logging
+
+            logging.getLogger("plugscribe.event_hook").warning(
+                json.dumps({
+                    "kind": "event_hook",
+                    "level": "warning",
+                    "code": "event_hook.emit_failed",
+                    "target": "pipeline",
+                    "event_id": None,
+                    "detail": f"{type(error).__name__}: {error}"[:1000],
+                }, ensure_ascii=False, separators=(",", ":"))
+            )
 
     def scan_once(
         self,
