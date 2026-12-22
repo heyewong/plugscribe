@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Manual-only: push / pull_request runs are intentionally disabled.
+  # Trigger from Actions -> CI -> Run workflow (or: gh workflow run CI).
+  workflow_dispatch:
 
 permissions:
   contents: read
