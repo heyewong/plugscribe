@@ -108,6 +108,7 @@ class RecordingService:
             "title_confidence": value.get("title_confidence"),
             "title_error": value.get("title_error"),
             "transcript_hash": value.get("transcript_hash"),
+            "transcript_revision": value.get("transcript_hash"),
             "content_hash": content_hash,
             "imported_at": value.get("imported_at"),
             "completed_at": value.get("completed_at"),

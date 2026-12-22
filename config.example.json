@@ -37,5 +37,15 @@
   "title_provider": "deepseek",
   "title_model": "deepseek-flash",
   "local_diarization": true,
-  "diarization_num_speakers": 0
+  "diarization_num_speakers": 0,
+  "event_hook": {
+    "enabled": false,
+    "events": [
+      "transcription.completed"
+    ],
+    "webhook_url": "",
+    "command": [],
+    "timeout_seconds": 5,
+    "allow_remote_webhook": false
+  }
 }

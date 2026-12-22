@@ -81,3 +81,57 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 ## 5. MCP（后续）
 
 MCP 的搜索 / 读取结果也必须带 `{ref, permalink, title, recorded_at, transcript_revision, quote, start_ms, end_ms}`；有 `start_ms` 时 `permalink` 自动拼 `?t=<start_ms/1000>`。只读，仅对用户显式授权的库开放。当前版本未实现 MCP。
+
+## 6. 事件钩子（Event Hook）载荷规范与安全边界
+
+`event_hook` 是可选的外部通知出口，默认 `enabled: false`。它只在单条录音完成导出、数据库写入 `stage=completed` 后触发；`no_speech` 不触发。重试或重新转录再次进入 `completed` 时，是一次新的完成事件。
+
+### 配置
+
+```json
+{
+  "event_hook": {
+    "enabled": false,
+    "events": ["transcription.completed"],
+    "webhook_url": "",
+    "command": [],
+    "timeout_seconds": 5,
+    "allow_remote_webhook": false
+  }
+}
+```
+
+- `command` 是字符串列表，通过 `stdin` 传入事件 JSON；以 `subprocess.run(..., shell=False)` 执行。
+- `webhook_url` 与 `command` 可以同时配置，也可以只配置其中一个；必须显式配置后才投递。
+- `webhook_url` 只允许 `http` 回环地址（`127.0.0.1` / `localhost` / `::1`）或 HTTPS。非回环的明文 HTTP 会被拒绝并记 warning，除非显式设置 `allow_remote_webhook: true`。Webhook 不跟随重定向。
+- 默认超时 5 秒。投递在后台线程执行；超时、连接失败、非 2xx 或子进程失败只写结构化 warning 日志，不改变录音任务状态或 UI。
+
+### 标准载荷（Thin Payload）
+
+```json
+{
+  "event": "transcription.completed",
+  "event_id": "evt_<uuid4_hex>",
+  "occurred_at": "2026-12-23T00:58:00+08:00",
+  "api_base_url": "http://127.0.0.1:8765",
+  "data": {
+    "library_id": "v_7Q2M9X4TKA",
+    "recording_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ref": "ps:v_7Q2M9X4TKA:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "permalink": "http://plugscribe.internal/v/v_7Q2M9X4TKA/r/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "transcript_revision": "<当前 transcript_hash 或 null>"
+  }
+}
+```
+
+- `event_id` 每次完成事件生成一次，为 `evt_` + UUID4 hex，可用于消费端去重。
+- `api_base_url` 是当前本地 BFF 实际监听的 loopback 地址（由服务设置），不要写死在适配器里。
+- 载荷只有定位符和版本元数据，**不得包含逐字稿、音频或其他大数据**。消费端拿到 `ref` 后，回查只读接口：
+
+```text
+GET {api_base_url}/api/v1/libraries/{library_id}/recordings/{recording_key}
+```
+
+响应中的 `transcript_revision` 对应本次完成时的 `transcript_hash`。示例 Obsidian 适配器见
+`examples/hooks/obsidian_inbox_sink.py`；它默认对已存在 `source_ref` 的卡片幂等跳过，绝不覆盖
+`immutable: true` 的用户笔记。

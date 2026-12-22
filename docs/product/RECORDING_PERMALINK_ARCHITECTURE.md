@@ -184,7 +184,7 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 3. 新增 `GET /api/recordings/by-key/<recording_key>`（返回 `{ref, library_id, recording_key, ...}`）与 `GET /v/<library_id>/r/<recording_key>` 302（透传 `?t=` / `?end=`）；工作台加 `#recording=` 路由并解析 `t`。旧 `#id=` / `tasks.id` 入口保留只读兼容。
 4. 复制引用、导出 frontmatter 统一走 `PUBLIC_CANONICAL_ORIGIN=http://plugscribe.internal`；部署文档写 Redirector/Header Editor 规则和手机 URL Rewrite。
 5. 之后：读 API v1 → 只读 MCP → 等 Hub。Hub 的个人版数据库不能被当网络共享盘。
-6. 留白（不在本期）：本地事件钩子——转录完成（或导出完成）时执行用户配置的本地 Shell 脚本，或 POST 到本机 loopback webhook；payload 仅含 `{ "ref": "...", "permalink": "..." }`。用于「插上录音笔→自动往 Obsidian 写带 source_ref 的笔记卡」，投递、重试与顺序以后另立卡。
+6. 本地事件钩子：转录进入 `completed` 后异步投递 `transcription.completed` 的极简载荷；支持本地命令（stdin JSON）或 Webhook。载荷规范、安全边界与 Obsidian 适配器见 `RECORDING_REFERENCE.md` 第 6 节与 `examples/hooks/`。
 
 ## 不做什么
 
@@ -204,12 +204,12 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 - `library_id` 的首次生成时点与备份口径（`app_state` vs 独立的 `library.json`）在实现卡里定。
 - Hub 是新建一个库还是一个「大库」收编多机：先各库一个 `library_id`，跨库迁移只定语义，不先建表。
 - 早期是否立刻提供 `GET /v/...` 跳转（需要工作台加路由），或只发 `ps:` 文本引用。建议先发文本引用，链接后补。
-- 本地事件钩子（转录完成 / 导出完成后执行本地 Shell 脚本或 POST loopback webhook）只留白：payload 仅 `{ref, permalink}`；不定义投递、重试、顺序。
 
 ## 修订记录
 
 - v1（2026-12-23 00:30）：初稿。
 - v2（2026-12-23 00:35）：默认 `PUBLIC_CANONICAL_ORIGIN` 改 `http://plugscribe.internal`（避免 https 在 webRequest 前卡 TLS 握手、手机端要 MitM）；补 `?t=` 时间轴锚点的 URL 格式、302 透传、前端 seek 与 MCP permalink 规则；落地顺序与未决补本地事件钩子留白。
+- v3（2026-12-23）：实施本地事件钩子与 Obsidian 适配器；`transcription.completed` 薄载荷、异步投递与安全边界见 `RECORDING_REFERENCE.md` 第 6 节。
 
 ## 依据
 
