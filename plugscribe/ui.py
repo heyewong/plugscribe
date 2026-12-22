@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .config import Config
 from .db import Database
 from .device import device_info as _device_info
-from .recordings import _audio_duration
+from .recordings import RecordingService, _audio_duration
 from .references import (
     format_time_anchor,
     format_recording_permalink,
@@ -724,10 +724,47 @@ def make_handler(service: Any):
             if path == "/api/status":
                 self._json(service.snapshot())
                 return
+            if path == "/api/v1/libraries":
+                database = service.database
+                current_library_id = database.get_state("library_id") if database else None
+                items = []
+                if database is not None and current_library_id:
+                    items.append({
+                        "library_id": current_library_id,
+                        "display_name": "PlugScribe 录音库",
+                        "recording_count": database.recording_count(),
+                    })
+                self._json({"items": items, "current_library_id": current_library_id})
+                return
             if path.startswith("/api/v1/libraries/"):
                 parts = path.removeprefix("/api/v1/libraries/").split("/")
                 database = service.database
                 current_library_id = database.get_state("library_id") if database else None
+                if len(parts) == 2 and parts[1] == "recordings":
+                    requested_library_id = parts[0]
+                    if not is_valid_library_id(requested_library_id):
+                        self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
+                        return
+                    if requested_library_id != current_library_id:
+                        self._library_mismatch(requested_library_id, str(current_library_id or ""))
+                        return
+                    query = parse_qs(parsed.query)
+                    try:
+                        limit = int(query.get("limit", ["10"])[0])
+                        offset = int(query.get("offset", ["0"])[0])
+                        result = RecordingService(database).search(
+                            library_id=requested_library_id,
+                            query=query.get("q", query.get("query", [None]))[0],
+                            date_from=query.get("date_from", [None])[0],
+                            date_to=query.get("date_to", [None])[0],
+                            limit=limit,
+                            offset=offset,
+                        )
+                    except (TypeError, ValueError) as error:
+                        self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    self._json(result)
+                    return
                 if len(parts) == 3 and parts[1] == "recordings":
                     requested_library_id, recording_key = parts[0], parts[2]
                     if not is_valid_library_id(requested_library_id) or not is_valid_recording_key(recording_key):

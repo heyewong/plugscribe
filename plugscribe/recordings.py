@@ -7,6 +7,7 @@ service layer the new client can call while the legacy task API remains.
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,48 @@ def _audio_duration(path: str | None) -> float | None:
     if not path or not Path(path).is_file():
         return None
     return _probe_imported_duration(path)
+
+
+def _parse_date_bound(value: str | None, label: str) -> date | None:
+    if value is None or not str(value).strip():
+        return None
+    text = str(value).strip()
+    try:
+        if len(text) == 10:
+            return date.fromisoformat(text)
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+    except ValueError as error:
+        raise ValueError(f"{label} 必须是 YYYY-MM-DD 或 ISO8601 日期") from error
+
+
+def _matching_snippet(text: str, needle: str, *, radius: int = 60) -> str:
+    """Return a short context window around the first case-insensitive match."""
+    lowered = text.lower()
+    index = lowered.find(needle.lower())
+    if index < 0:
+        return ""
+    start = max(0, index - radius)
+    end = min(len(text), index + len(needle) + radius)
+    result = text[start:end].strip()
+    if start > 0:
+        result = "…" + result
+    if end < len(text):
+        result += "…"
+    return result
+
+
+def _payload_summary(payload: dict[str, Any]) -> str:
+    for key in ("summary", "ai_summary", "abstract"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    preview = payload.get("preview")
+    if isinstance(preview, dict):
+        for key in ("summary", "ai_summary", "abstract"):
+            value = preview.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
 
 
 def _transcript_segments(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -171,3 +214,140 @@ class RecordingService:
         return self._dto(row, detail=True) if row is not None else None
 
     get_recording = get
+
+    @staticmethod
+    def _result_payload(row: Any) -> dict[str, Any] | None:
+        path = row["result_path"] if "result_path" in row.keys() else None
+        if not path:
+            return None
+        try:
+            payload = json.loads(Path(str(path)).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def search(
+        self,
+        *,
+        library_id: str,
+        query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        limit: int = 10,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Read-only metadata/content search for the MCP layer.
+
+        The response intentionally contains only metadata, short snippets and
+        timestamped segment matches; it never returns the complete transcript
+        or any local path.
+        """
+        from .references import is_valid_library_id
+
+        if not is_valid_library_id(library_id):
+            raise ValueError("无效的 library_id")
+        low = _parse_date_bound(date_from, "date_from")
+        high = _parse_date_bound(date_to, "date_to")
+        if low is not None and high is not None and low > high:
+            raise ValueError("date_from 不能晚于 date_to")
+        safe_limit = max(1, min(int(limit), 100))
+        safe_offset = max(0, int(offset))
+        needle = str(query or "").strip()
+        needle_cf = needle.casefold()
+
+        rows: list[Any] = []
+        cursor = 0
+        while True:
+            page = self.db.list_recordings(limit=500, offset=cursor)
+            if not page:
+                break
+            rows.extend(page)
+            if len(page) < 500:
+                break
+            cursor += len(page)
+
+        matched: list[dict[str, Any]] = []
+        for row in rows:
+            recorded_at = row["source_mtime"] or row["created_at"]
+            recorded_date: date | None = None
+            try:
+                recorded_date = date.fromisoformat(str(recorded_at)[:10])
+            except (TypeError, ValueError):
+                recorded_date = None
+            if low is not None and (recorded_date is None or recorded_date < low):
+                continue
+            if high is not None and (recorded_date is None or recorded_date > high):
+                continue
+
+            title = str(row["topic_title"] or Path(str(row["original_filename"])).stem)
+            matched_segments: list[dict[str, Any]] = []
+            snippet: str | None = None
+            matched_segment_count = 0
+
+            if needle_cf:
+                payload = self._result_payload(row)
+                segments = _transcript_segments(payload or {})
+                summary = _payload_summary(payload or {})
+                title_hit = needle_cf in title.casefold()
+                summary_hit = bool(summary) and needle_cf in summary.casefold()
+                for segment in segments:
+                    text = str(segment.get("text") or "")
+                    if needle_cf not in text.casefold():
+                        continue
+                    matched_segment_count += 1
+                    if len(matched_segments) >= 10:
+                        continue
+                    start_ms = int(round(float(segment["start"]) * 1000))
+                    end_ms = int(round(float(segment["end"]) * 1000))
+                    matched_segments.append({
+                        "start_ms": start_ms,
+                        "end_ms": end_ms,
+                        "quote": _matching_snippet(text, needle) or text[:240],
+                        "permalink": format_recording_permalink(
+                            library_id, str(row["content_hash"]),
+                            start_ms=start_ms, end_ms=end_ms,
+                        ),
+                    })
+                full_text = str((payload or {}).get("text") or "")
+                text_hit = bool(full_text) and needle_cf in full_text.casefold()
+                if not title_hit and not summary_hit and not matched_segments and not text_hit:
+                    continue
+                if matched_segments:
+                    snippet = matched_segments[0]["quote"]
+                elif summary_hit:
+                    snippet = _matching_snippet(summary, needle) or summary[:240]
+                elif title_hit:
+                    snippet = title[:240]
+                elif text_hit:
+                    snippet = _matching_snippet(full_text, needle) or full_text[:240]
+
+            reference = format_recording_ref(library_id, str(row["content_hash"]))
+            item: dict[str, Any] = {
+                "library_id": library_id,
+                "recording_key": str(row["content_hash"]),
+                "ref": reference,
+                "title": title,
+                "recorded_at": recorded_at,
+                "duration_seconds": _audio_duration(row["imported_path"]),
+                "permalink": format_recording_permalink(library_id, str(row["content_hash"])),
+                "transcript_revision": row["transcript_hash"],
+                "snippet": snippet,
+                "matched_segments": matched_segments,
+            }
+            if matched_segment_count > len(matched_segments):
+                item["matched_segment_total"] = matched_segment_count
+            matched.append(item)
+
+        total = len(matched)
+        return {
+            "library_id": library_id,
+            "query": needle,
+            "date_from": str(date_from) if date_from is not None else None,
+            "date_to": str(date_to) if date_to is not None else None,
+            "total": total,
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "items": matched[safe_offset:safe_offset + safe_limit],
+        }
+
+    search_recordings = search
