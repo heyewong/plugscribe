@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import channels, platform_support
+from .references import is_valid_library_id
 
 
 SUPPORTED_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
@@ -155,6 +156,64 @@ class EventHookConfig:
 
 
 @dataclass(frozen=True)
+class McpConfig:
+    """Read-only local MCP server settings.  Disabled by default."""
+
+    enabled: bool = False
+    allowed_library_ids: tuple[str, ...] = ()
+    api_base_url: str = "http://127.0.0.1:8765"
+    max_transcript_chars: int = 20000
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.allowed_library_ids, tuple):
+            object.__setattr__(self, "allowed_library_ids", tuple(self.allowed_library_ids))
+        url = str(self.api_base_url).strip().rstrip("/")
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("mcp.api_base_url 必须是有效的 HTTP(S) URL")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("mcp.api_base_url 不能包含用户信息、查询参数或片段")
+        object.__setattr__(self, "api_base_url", url)
+        try:
+            maximum = int(self.max_transcript_chars)
+        except (TypeError, ValueError) as error:
+            raise ValueError("mcp.max_transcript_chars 必须是整数") from error
+        if maximum < 1:
+            raise ValueError("mcp.max_transcript_chars 必须大于 0")
+        object.__setattr__(self, "max_transcript_chars", maximum)
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "McpConfig":
+        if value is None:
+            return cls()
+        if not isinstance(value, dict):
+            raise ValueError("mcp 必须是 JSON 对象")
+        raw_ids = value.get("allowed_library_ids", [])
+        if isinstance(raw_ids, str) or not isinstance(raw_ids, (list, tuple)):
+            raise ValueError("mcp.allowed_library_ids 必须是字符串列表")
+        allowed: list[str] = []
+        for item in raw_ids:
+            if not isinstance(item, str) or not is_valid_library_id(item.strip()):
+                raise ValueError("mcp.allowed_library_ids 中有无效的 library_id")
+            if item.strip() not in allowed:
+                allowed.append(item.strip())
+        return cls(
+            enabled=_event_hook_bool(value.get("enabled", False)),
+            allowed_library_ids=tuple(allowed),
+            api_base_url=str(value.get("api_base_url", "http://127.0.0.1:8765")),
+            max_transcript_chars=value.get("max_transcript_chars", 20000),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "allowed_library_ids": list(self.allowed_library_ids),
+            "api_base_url": self.api_base_url,
+            "max_transcript_chars": self.max_transcript_chars,
+        }
+
+
+@dataclass(frozen=True)
 class Config:
     source_dir: Path
     output_dir: Path
@@ -219,6 +278,7 @@ class Config:
     # Optional, default-off local event delivery.  The core only emits thin
     # references; external adapters live outside the application package.
     event_hook: EventHookConfig = field(default_factory=EventHookConfig)
+    mcp: McpConfig = field(default_factory=McpConfig)
 
     def __post_init__(self) -> None:
         if self.ui_language not in {"zh-CN", "en"}:
@@ -283,6 +343,7 @@ class Config:
             "title_provider": self.title_provider,
             "title_model": self.title_model,
             "event_hook": self.event_hook.to_dict(),
+            "mcp": self.mcp.to_dict(),
         }
         if self.authorized_volumes is not None:
             values["authorized_volumes"] = sorted(set(self.authorized_volumes))
@@ -514,6 +575,7 @@ class Config:
             ),
             sources=tuple(source_paths) if source_paths else (source_dir,),
             event_hook=EventHookConfig.from_dict(values.get("event_hook")),
+            mcp=McpConfig.from_dict(values.get("mcp")),
         )
         if config.scan_interval_seconds <= 0:
             raise ValueError("scan_interval_seconds 必须大于 0")

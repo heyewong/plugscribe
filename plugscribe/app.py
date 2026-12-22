@@ -560,6 +560,18 @@ class AppService:
         from .recordings import RecordingService
         return RecordingService(database).get(recording_id)
 
+    def search_recordings(self, *, library_id: str, query: str | None = None,
+                          date_from: str | None = None, date_to: str | None = None,
+                          limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        database = self.database
+        if database is None:
+            return {"library_id": library_id, "query": query, "total": 0, "items": []}
+        from .recordings import RecordingService
+        return RecordingService(database).search(
+            library_id=library_id, query=query, date_from=date_from, date_to=date_to,
+            limit=limit, offset=offset,
+        )
+
     def devices(self) -> list[dict[str, Any]]:
         database = self.database
         if database is None:

@@ -78,9 +78,104 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 
 链接里可带 `?t=<秒>` 指向一句话。不要写 `source_path`、`output_dir`、`127.0.0.1` 或 tailnet 主机名。导出的 `transcript.md` 以 YAML frontmatter 写 `source_ref`。
 
-## 5. MCP（后续）
+## 5. MCP Server 接入指南
 
-MCP 的搜索 / 读取结果也必须带 `{ref, permalink, title, recorded_at, transcript_revision, quote, start_ms, end_ms}`；有 `start_ms` 时 `permalink` 自动拼 `?t=<start_ms/1000>`。只读，仅对用户显式授权的库开放。当前版本未实现 MCP。
+`plugscribe.mcp_server` 是本地 stdio MCP Server，只读，薄包装现有的 `/api/v1` HTTP 接口；它**不直接读取** `plugscribe.sqlite3`。默认关闭；仅在 `config.json` 显式设置 `mcp.enabled: true` 并把 `library_id` 放入 `mcp.allowed_library_ids` 后，工具才允许访问该库。
+
+### 配置与启动
+
+```json
+{
+  "mcp": {
+    "enabled": true,
+    "allowed_library_ids": ["v_6VE74790HW"],
+    "api_base_url": "http://127.0.0.1:8765",
+    "max_transcript_chars": 20000
+  }
+}
+```
+
+- `allowed_library_ids` 必须是实际 `library_id`（`app_data_dir/library.json` 里的值，或 `/api/v1/libraries` 返回的值）。不在白名单的库统一拒绝，即使知道其 `ref`。
+- `api_base_url` 指向正在运行的本地 PlugScribe BFF；后台服务未启动时，工具会返回 `PlugScribe local service is not running on ...` 的 `isError` 结果，而不是崩溃。
+- `max_transcript_chars` 是 `get_transcript` 的默认截断上限。
+- 启动前请先开 PlugScribe 的本地服务（如 `python3 -m plugscribe app --config /path/to/config.json`）。
+
+```bash
+python3 -m plugscribe.mcp_server --config /path/to/config.json
+```
+
+Server 启动时读取 `config.json` 并在 `app_data_dir/library.json` 中校验本机 `library_id`；`mcp.enabled: false` 时以非零退出并拒绝提供服务。stdio 只输出 MCP JSON-RPC 行，日志不会写入 stdout。
+
+### 客户端配置
+
+Claude Desktop / Cursor 的标准 `mcpServers` 写法（用绝对路径指向已安装 PlugScribe 的 Python）：
+
+```json
+{
+  "mcpServers": {
+    "plugscribe": {
+      "command": "/absolute/path/to/python3",
+      "args": [
+        "-m", "plugscribe.mcp_server",
+        "--config", "/absolute/path/to/config.json"
+      ]
+    }
+  }
+}
+```
+
+- Claude Desktop：写入 `claude_desktop_config.json`（macOS 为 `~/Library/Application Support/Claude/claude_desktop_config.json`）后重启应用。
+- Cursor：写入全局 `~/.cursor/mcp.json` 或项目 `.cursor/mcp.json`。
+- OpenCode（当前文档用 `mcp.servers`，不是顶层 `mcpServers`）；它的新版客户端会先探测较新协议，这里使用经典 `initialize` 握手，所以示例加 `"protocol": "legacy"`：
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "plugscribe": {
+        "type": "local",
+        "command": [
+          "/absolute/path/to/python3",
+          "-m", "plugscribe.mcp_server",
+          "--config", "/absolute/path/to/config.json"
+        ],
+        "protocol": "legacy",
+        "disabled": false
+      }
+    }
+  }
+}
+```
+
+### 只读工具
+
+| 工具 | 说明 |
+|---|---|
+| `list_libraries()` | 只列出 `allowed_library_ids` 中的库：`library_id`、`display_name`、`recording_count`。 |
+| `search_recordings(library_id, query=None, date_from=None, date_to=None, limit=10)` | 关键词（标题/摘要/逐字稿）与日期过滤。只返回元数据、短 `snippet`、`matched_segments`；**不返回全文逐字稿**。 |
+| `get_recording(ref)` | 传 `ps:<library_id>:<recording_key>`，返回元数据、AI 摘要（如有）与 `transcript_revision`。 |
+| `get_transcript(ref, start_ms=None, end_ms=None, format="markdown")` | 返回带时间戳与说话人的逐字稿；可分段，超出 `max_transcript_chars` 会截断并提示用 `start_ms` / `end_ms` 继续。 |
+
+`search_recordings` 命中字幕段时，每条 `matched_segments` 含 `start_ms`、`end_ms`、`quote` 以及已经拼好的 `permalink`（例如 `http://plugscribe.internal/v/<library_id>/r/<recording_key>?t=12.3&end=15`）。每条命中本身也始终带 `ref` 与基础 `permalink`。工具只读，不提供删除、修改、重转录或本地音频路径。
+
+服务端搜索接口基于第 3 节：
+
+```text
+GET /api/v1/libraries
+GET /api/v1/libraries/<library_id>/recordings?q=...&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&limit=10
+```
+
+第二个接口同样执行 `library_id` 强校验（被错库引用时 421），响应中的搜索结果不含全文或本地物理路径。
+
+### 给 AI 的引用提示词建议
+
+```text
+使用 PlugScribe 检索录音时，请先 search_recordings，再用 get_recording/get_transcript 读取。
+每条引用必须同时带上返回的 ref 和 permalink。若 matched_segments 有 start_ms，
+请直接使用该段的 permalink（已带 ?t=...，需要 range 时带 &end=），不要自行拼时间，
+也不要只引用录音的根链接。逐字稿被截断时，用 start_ms/end_ms 继续读取。
+```
 
 ## 6. 事件钩子（Event Hook）载荷规范与安全边界
 
