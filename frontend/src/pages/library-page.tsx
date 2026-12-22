@@ -13,6 +13,7 @@ import { isActiveRecording, postAction } from "@/lib/api"
 import { deviceTitle, isRecorderDevice } from "@/lib/devices"
 import { groupLabel, recordingDate, recordingTitle } from "@/lib/format"
 import { useI18n } from "@/lib/i18n"
+import { parseRecordingHash } from "@/lib/reference"
 import type { LibraryFilter } from "@/components/app-sidebar"
 import type { Snapshot } from "@/types"
 
@@ -26,8 +27,10 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
   const { t, locale } = useI18n()
   const [query, setQuery] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [anchor, setAnchor] = useState<{ startSeconds?: number; endSeconds?: number } | null>(null)
   const [desktopDetail, setDesktopDetail] = useState(() => window.matchMedia("(min-width: 1280px)").matches)
   const searchRef = useRef<HTMLInputElement>(null)
+  const lastHashRef = useRef("")
   const queryClient = useQueryClient()
 
   useEffect(() => {
@@ -48,6 +51,37 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
     media.addEventListener("change", update)
     return () => media.removeEventListener("change", update)
   }, [])
+
+  useEffect(() => {
+    const applyHash = () => {
+      if (window.location.hash === lastHashRef.current) return
+      lastHashRef.current = window.location.hash
+      const route = parseRecordingHash(window.location.hash)
+      if (!route) return
+      if (route.libraryId !== undefined && (!snapshot.library_id || route.libraryId !== snapshot.library_id)) {
+        toast.error(t("录音引用不属于当前录音库"))
+        return
+      }
+      const hit = snapshot.tasks.find((item) => item.content_hash === route.recordingKey)
+      if (!hit) {
+        toast.error(t("找不到引用的录音"))
+        return
+      }
+      setSelectedId(hit.id)
+      const duration = typeof hit.duration_seconds === "number" ? hit.duration_seconds : undefined
+      if (route.startSeconds !== undefined && duration !== undefined && route.startSeconds <= duration) {
+        setAnchor({
+          startSeconds: route.startSeconds,
+          endSeconds: route.endSeconds !== undefined && route.endSeconds <= duration ? route.endSeconds : undefined,
+        })
+      } else {
+        setAnchor(null)
+      }
+    }
+    applyHash()
+    window.addEventListener("hashchange", applyHash)
+    return () => window.removeEventListener("hashchange", applyHash)
+  }, [snapshot.library_id, snapshot.tasks, t])
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
@@ -128,7 +162,7 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
                       key={recording.id}
                       recording={recording}
                       selected={selectedId === recording.id}
-                      onSelect={() => setSelectedId(recording.id)}
+                      onSelect={() => { setSelectedId(recording.id); setAnchor(null) }}
                       onRetry={() => action("/api/actions/retry", recording.id)}
                       onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })}
                       onRetranscribe={() => action("/api/actions/retranscribe", recording.id)}
@@ -147,14 +181,14 @@ export function LibraryPage({ snapshot, filter, selectedDevice }: LibraryPagePro
 
       {selectedId && desktopDetail && (
         <aside className="w-[420px] shrink-0 border-l bg-card">
-          <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />
+          <RecordingDetail id={selectedId} fallback={selected} anchorStartSeconds={anchor?.startSeconds} anchorEndSeconds={anchor?.endSeconds} onClose={() => { setSelectedId(null); setAnchor(null) }} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />
         </aside>
       )}
       {!desktopDetail && (
         <Sheet open={Boolean(selectedId)} onOpenChange={(open) => !open && setSelectedId(null)}>
           <SheetContent className="w-full p-0 sm:max-w-[440px]" side="right" showCloseButton={false}>
             <SheetTitle className="sr-only">{t("录音详情")}</SheetTitle>
-            {selectedId && <RecordingDetail id={selectedId} fallback={selected} onClose={() => setSelectedId(null)} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />}
+            {selectedId && <RecordingDetail id={selectedId} fallback={selected} anchorStartSeconds={anchor?.startSeconds} anchorEndSeconds={anchor?.endSeconds} onClose={() => { setSelectedId(null); setAnchor(null) }} onChanged={() => queryClient.invalidateQueries({ queryKey: ["snapshot"] })} />}
           </SheetContent>
         </Sheet>
       )}

@@ -17,6 +17,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .config import Config
 from .db import Database
 from .device import device_info as _device_info
+from .recordings import _audio_duration
+from .references import (
+    format_time_anchor,
+    format_recording_permalink,
+    format_recording_ref,
+    is_valid_library_id,
+    is_valid_recording_key,
+    parse_time_anchor,
+)
 from .util import iter_files, source_metadata
 
 
@@ -30,7 +39,40 @@ STAGE_LABELS = {
 }
 
 
-def _task_json(task: Any, *, include_preview: bool = False) -> dict[str, Any]:
+def _recording_ref_fields(library_id: str | None, content_hash: str) -> dict[str, Any]:
+    try:
+        return {
+            "recording_key": content_hash,
+            "ref": format_recording_ref(library_id, content_hash) if library_id else None,
+            "permalink": format_recording_permalink(library_id, content_hash) if library_id else None,
+        }
+    except ValueError:
+        return {"recording_key": content_hash, "ref": None, "permalink": None}
+
+
+def _recording_anchor_suffix(raw_query: str, duration_seconds: float | None = None) -> str:
+    """Whitelist and canonicalise ?t= / ?end= values for the workbench hash."""
+    query = parse_qs(raw_query, keep_blank_values=True)
+    try:
+        start = parse_time_anchor(query.get("t", [None])[0])
+    except ValueError:
+        start = None
+    # Unknown duration cannot prove a time is in range: ignore the anchor.
+    if start is None or duration_seconds is None or start > float(duration_seconds):
+        return ""
+    try:
+        end = parse_time_anchor(query.get("end", [None])[0])
+    except ValueError:
+        end = None
+    if end is not None and (end <= start or end > float(duration_seconds)):
+        end = None
+    suffix = f"&t={format_time_anchor(start)}"
+    if end is not None:
+        suffix += f"&end={format_time_anchor(end)}"
+    return suffix
+
+
+def _task_json(task: Any, *, include_preview: bool = False, library_id: str | None = None) -> dict[str, Any]:
     result: dict[str, Any] = {
         "id": task["id"], "filename": task["original_filename"], "source_path": task["source_path"],
         "source_size": task["source_size"], "source_mtime": task["source_mtime"],
@@ -44,6 +86,7 @@ def _task_json(task: Any, *, include_preview: bool = False) -> dict[str, Any]:
         "result_path": task["result_path"], "transcript_path": task["transcript_path"],
         "markdown_path": task["markdown_path"], "txt_path": task["txt_path"], "srt_path": task["srt_path"],
     }
+    result.update(_recording_ref_fields(library_id, str(task["content_hash"] or "")))
     if include_preview:
         result["preview"] = _read_transcript_preview(task)
     return result
@@ -68,6 +111,7 @@ def _row_dict(row: Any) -> dict[str, Any] | None:
 def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any] | None = None) -> dict[str, Any]:
     generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
     tasks = database.list_tasks(limit=200)
+    library_id = database.get_state("library_id")
     files: list[dict[str, Any]] = []
     paths = list(iter_files(config.source_dir, config.extensions)) if config.source_dir.is_dir() else []
     for path in paths:
@@ -95,7 +139,7 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
         (str(task["completed_at"]) for task in tasks if task["completed_at"]),
         default=None,
     )
-    current = next((_task_json(task) for task in tasks if task["status"] == "running"), None)
+    current = next((_task_json(task, library_id=library_id) for task in tasks if task["status"] == "running"), None)
     if current and current["started_at"]:
         try:
             current["live_duration_seconds"] = round(max(0.0, (datetime.now().astimezone() - datetime.fromisoformat(current["started_at"])).total_seconds()), 1)
@@ -117,7 +161,8 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
             else "MiniMax 官方 API"
         )
     return {
-        "configured": True, "generated_at": generated_at, "device": _device_info(config.source_dir),
+        "configured": True, "generated_at": generated_at, "library_id": library_id,
+        "device": _device_info(config.source_dir),
         "model": {
             "provider": config.transcription_provider,
             "label": model_label,
@@ -140,7 +185,7 @@ def build_snapshot(config: Config, database: Database, *, runtime: dict[str, Any
         "batch": latest_batch, "current_task": current,
         "settings": config.to_dict(),
         "summary": {"files": len(files), "tasks": len(tasks), "active": active, "failed": failed, "completed": completed},
-        "files": files, "tasks": [_task_json(task) for task in tasks],
+        "files": files, "tasks": [_task_json(task, library_id=library_id) for task in tasks],
     }
 
 
@@ -589,6 +634,19 @@ def make_handler(service: Any):
         def _json(self, value: Any, status: int = 200) -> None:
             self._send(json.dumps(value, ensure_ascii=False), "application/json; charset=utf-8", status)
 
+        def _redirect(self, location: str, status: int = 302) -> None:
+            self.send_response(status)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _library_mismatch(self, requested_library_id: str, current_library_id: str) -> None:
+            self._json({
+                "error": "library_not_on_this_node",
+                "requested_library_id": requested_library_id,
+                "current_library_id": current_library_id,
+            }, 421)
+
         def _write_allowed(self) -> bool:
             port = self.server.server_port
             if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
@@ -642,8 +700,47 @@ def make_handler(service: Any):
                     template = template.replace('<div id="config-error" class="error" style="display:none"></div>', f'<div id="config-error" class="error">配置需要修正：{message}</div>')
                 self._send(_render(template, self.server.plugscribe_token), "text/html; charset=utf-8")
                 return
+            if path.startswith("/v/"):
+                parts = path.split("/")
+                if len(parts) == 5 and parts[1] == "v" and parts[3] == "r":
+                    requested_library_id, recording_key = parts[2], parts[4]
+                    database = service.database
+                    current_library_id = database.get_state("library_id") if database else None
+                    if database is None or not is_valid_library_id(requested_library_id) or not is_valid_recording_key(recording_key):
+                        self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+                        return
+                    if requested_library_id != current_library_id:
+                        self._library_mismatch(requested_library_id, str(current_library_id or ""))
+                        return
+                    task = database.task_by_hash(recording_key)
+                    if task is None:
+                        self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+                        return
+                    suffix = _recording_anchor_suffix(parsed.query, _audio_duration(task["imported_path"]))
+                    self._redirect(f"/#recording={requested_library_id}:{recording_key}{suffix}")
+                    return
+                self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+                return
             if path == "/api/status":
                 self._json(service.snapshot())
+                return
+            if path.startswith("/api/v1/libraries/"):
+                parts = path.removeprefix("/api/v1/libraries/").split("/")
+                database = service.database
+                current_library_id = database.get_state("library_id") if database else None
+                if len(parts) == 3 and parts[1] == "recordings":
+                    requested_library_id, recording_key = parts[0], parts[2]
+                    if not is_valid_library_id(requested_library_id) or not is_valid_recording_key(recording_key):
+                        self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
+                        return
+                    if requested_library_id != current_library_id:
+                        self._library_mismatch(requested_library_id, str(current_library_id or ""))
+                        return
+                    task = database.task_by_hash(recording_key) if database else None
+                    recording = service.recording(task["id"]) if task is not None else None
+                    self._json(recording or {"error": "找不到录音"}, HTTPStatus.OK if recording else HTTPStatus.NOT_FOUND)
+                    return
+                self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
                 return
             if path == "/api/recordings":
                 query = parse_qs(parsed.query)
@@ -659,6 +756,29 @@ def make_handler(service: Any):
                     limit=limit,
                     offset=offset,
                 ))
+                return
+            if path.startswith("/api/recordings/by-key/"):
+                recording_key = path.removeprefix("/api/recordings/by-key/")
+                if "/" in recording_key or not is_valid_recording_key(recording_key):
+                    self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
+                    return
+                database = service.database
+                current_library_id = database.get_state("library_id") if database else None
+                query = parse_qs(parsed.query)
+                requested_library_id = (query.get("library_id") or [None])[0]
+                if requested_library_id is not None:
+                    if not is_valid_library_id(requested_library_id):
+                        self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
+                        return
+                    if requested_library_id != current_library_id:
+                        self._library_mismatch(requested_library_id, str(current_library_id or ""))
+                        return
+                task = database.task_by_hash(recording_key) if database else None
+                if task is None:
+                    self._json({"error": "找不到录音"}, HTTPStatus.NOT_FOUND)
+                    return
+                recording = service.recording(task["id"])
+                self._json(recording or {"error": "找不到录音"}, HTTPStatus.OK if recording else HTTPStatus.NOT_FOUND)
                 return
             if path.startswith("/api/recordings/"):
                 recording_id = path.removeprefix("/api/recordings/")
@@ -703,7 +823,7 @@ def make_handler(service: Any):
                 if path.endswith("/markdown"):
                     self._send(_markdown_for_task(task), "text/plain; charset=utf-8")
                 else:
-                    self._json(_task_json(task, include_preview=True))
+                    self._json(_task_json(task, include_preview=True, library_id=database.get_state("library_id") if database else None))
                 return
             self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
 

@@ -1313,7 +1313,8 @@ class AppService:
                 exporter = Exporter(pipeline.config.output_dir, formats=formats or {"markdown"},
                                     include_timestamps=pipeline.config.include_timestamps,
                                     include_speakers=True,
-                                    language=pipeline.config.ui_language)
+                                    language=pipeline.config.ui_language,
+                                    library_id=pipeline.db.get_state("library_id"))
                 exported = exporter.rewrite(task, updated)
                 pipeline.db.update_task(recording_id, **exported)
             except (OSError, RuntimeError, ValueError) as error:

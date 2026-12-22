@@ -25,6 +25,8 @@ import type { Recording } from "@/types"
 interface RecordingDetailProps {
   id: string
   fallback?: Recording
+  anchorStartSeconds?: number
+  anchorEndSeconds?: number
   onClose: () => void
   onChanged: () => void
 }
@@ -58,7 +60,7 @@ function speakerTurns(segments: TranscriptSegment[]) {
   return turns
 }
 
-export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingDetailProps) {
+export function RecordingDetail({ id, fallback, anchorStartSeconds, anchorEndSeconds, onClose, onChanged }: RecordingDetailProps) {
   const { t, locale } = useI18n()
   const [editingTitle, setEditingTitle] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
@@ -81,6 +83,9 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
   const transcriptSegments = recording?.preview?.transcript_segments || []
   const hasSpeakers = transcriptSegments.some((segment) => segment.speaker)
   const turns = hasSpeakers ? speakerTurns(transcriptSegments) : []
+  const anchorTurnIndex = anchorStartSeconds === undefined ? -1 : turns.findIndex((turn, index) =>
+    anchorStartSeconds >= turn.start && (index === turns.length - 1 || anchorStartSeconds < turns[index + 1].start),
+  )
   const speakerLabels = [...new Set(transcriptSegments.flatMap((segment) => segment.speaker ? [segment.speaker] : []))]
   const names = recording?.preview?.speaker_names || {}
   const speakerSearch = speakerDraft.trim() === names[editingSpeaker || ""] ? "" : speakerDraft.trim()
@@ -111,6 +116,19 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
       onChanged()
     } catch (error) {
       toast.error(error instanceof Error ? t(error.message) : t("操作失败"))
+    }
+  }
+
+  const copyReference = async () => {
+    if (!recording.ref || !recording.permalink) {
+      toast.error(t("这条录音还没有引用"))
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(`[《${recordingTitle(recording)}》 — PlugScribe](${recording.permalink})`)
+      toast.success(t("已复制引用"))
+    } catch {
+      toast.error(t("复制失败"))
     }
   }
 
@@ -230,6 +248,8 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
                 <DropdownMenuSeparator />
                 {recording.txt_path && <DropdownMenuItem onSelect={() => openArtifact("txt")}><ExternalLink />{t("打开纯文本")}</DropdownMenuItem>}
                 {recording.srt_path && <DropdownMenuItem onSelect={() => openArtifact("srt")}><ExternalLink />{t("打开字幕文件")}</DropdownMenuItem>}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={copyReference}><Copy />{t("复制引用")}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -254,11 +274,20 @@ export function RecordingDetail({ id, fallback, onClose, onChanged }: RecordingD
               <h3 className="text-xs font-medium text-muted-foreground">{t("转录文本")}</h3>
               {recording.preview?.text && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => navigator.clipboard.writeText(hasSpeakers ? turns.map((turn) => `${nameFor(turn.speaker)}  ${transcriptTime(turn.start)}\n${turn.text.join("\n")}`).join("\n\n") : recording.preview?.text || "").then(() => toast.success(t("已复制")))}><Copy className="size-3.5" />{t("复制")}</Button>}
             </div>
+            {anchorStartSeconds !== undefined && (
+              <div className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                {t("已定位到 {time}", {
+                  time: anchorEndSeconds !== undefined
+                    ? `${transcriptTime(anchorStartSeconds)}–${transcriptTime(anchorEndSeconds)}`
+                    : transcriptTime(anchorStartSeconds),
+                })}
+              </div>
+            )}
             {recording.preview?.processing?.diarization_warnings?.length ? <p className="mb-3 rounded-md bg-muted p-3 text-xs text-muted-foreground">{t("说话人归属存在待确认片段，请对照音频核实。标签不代表已确认的真实姓名。")}</p> : null}
             {hasSpeakers ? (
               <div className="space-y-4">
                 {turns.map((turn, index) => (
-                  <div key={`${turn.start}-${index}`} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-7">
+                  <div key={`${turn.start}-${index}`} className={`grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-7 ${anchorTurnIndex === index ? "rounded-md bg-amber-50 px-2 -mx-2" : ""}`}>
                     <div className="pt-0.5">
                       {turn.speaker && recording.stage === "completed" ? <Popover open={editingSpeaker === turn.speaker && editingTurn === index} onOpenChange={(open) => { if (open) startSpeakerEdit(turn.speaker!, index); else if (!savingSpeaker) setEditingSpeaker(null) }}>
                         <PopoverTrigger asChild><button type="button" className="group flex max-w-full items-center gap-1 rounded px-1 -ml-1 text-left font-medium text-foreground/80 hover:bg-muted hover:text-foreground" aria-label={t("编辑{name}", { name: nameFor(turn.speaker) })}><span className="break-all">{nameFor(turn.speaker)}</span><Pencil className="size-3 shrink-0 opacity-40 group-hover:opacity-100" /></button></PopoverTrigger>
