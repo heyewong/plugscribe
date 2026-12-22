@@ -11,6 +11,10 @@ download these files. Run `./packaging/windows/build.ps1`; it runs the frontend
 win-x64 shell, builds `PlugScribe-<version>-windows-x64.exe`, and performs the
 offline audit.
 
+The build also runs `PlugScribeMCP.spec` and places the console-mode stdio
+entrypoint at `backend/mcp/PlugScribeMCP.exe` beside the main backend. The in-app
+MCP settings page uses that path in its generated client configuration.
+
 ## Windows 真机验收
 
 On a clean Windows 10 LTSC x64 test machine with no Python, Node, or FFmpeg,

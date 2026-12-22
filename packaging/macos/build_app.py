@@ -74,6 +74,26 @@ def copy_source_package(resources: Path) -> None:
         source.unlink()
 
 
+def write_mcp_launcher(resources: Path) -> Path:
+    """Write a relocatable stdio MCP command for installed-app users."""
+    target = resources / "bin" / "plugscribe-mcp"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        "RESOURCES=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\n"
+        "export PYTHONPATH=\"$RESOURCES/app\"\n"
+        "export PYTHONNOUSERSITE=1\n"
+        "export PYTHONDONTWRITEBYTECODE=1\n"
+        "CONFIG=\"${PLUGSCRIBE_CONFIG:-$HOME/Library/Application Support/PlugScribe/config.json}\"\n"
+        f"exec \"$RESOURCES/../Frameworks/Python.framework/Versions/{FRAMEWORK_VERSION}/bin/python3\" "
+        "-m plugscribe.mcp_server --config \"$CONFIG\" \"$@\"\n"
+    )
+    target.write_text(script, encoding="utf-8")
+    target.chmod(0o755)
+    return target
+
+
 def bundle_local_runtime(resources: Path, runtime_source: Path | None) -> None:
     """Copy audited arm64 whisper.cpp/FFmpeg tools into app resources."""
     if runtime_source is None:
@@ -375,6 +395,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     bundle_local_runtime(resources, local_runtime)
     build_icon(resources)
     python_binary = bundle_framework(contents, framework_source)
+    write_mcp_launcher(resources)
     write_info(contents, version, architecture)
 
     launcher = contents / "MacOS" / "PlugScribe"

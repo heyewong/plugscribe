@@ -1,6 +1,6 @@
 # PlugScribe 录音引用规范
 
-状态：v1（2026-12-23）。面向外部笔记、外部 App 与后续 MCP 的只读引用契约。
+状态：v1（2026-12-23）。面向外部笔记、外部 App 与只读 MCP 的引用契约。
 
 ## 1. 逻辑引用（唯一该长期保存的值）
 
@@ -84,6 +84,8 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 
 ### 配置与启动
 
+推荐在应用的 **设置 → MCP Server** 中配置：启用 MCP Server、允许的录音库、API 地址和单次逐字稿上限。设置页会把当前安装的命令、参数和环境变量生成为可直接复制的 `mcpServers` JSON；app 安装包用户不需要系统 Python，也不需要自己猜安装路径。写出的内容与下面 `config.json` 的 `mcp` 块等价。
+
 ```json
 {
   "mcp": {
@@ -106,9 +108,13 @@ python3 -m plugscribe.mcp_server --config /path/to/config.json
 
 Server 启动时读取 `config.json` 并在 `app_data_dir/library.json` 中校验本机 `library_id`；`mcp.enabled: false` 时以非零退出并拒绝提供服务。stdio 只输出 MCP JSON-RPC 行，日志不会写入 stdout。
 
+运行中的本地服务会在 `app_data_dir/runtime-endpoint.json` 记录实际 loopback 地址、`library_id` 和进程号；MCP Server 启动时会优先使用其中与 `library_id` 匹配的地址，`api_base_url` 是找不到该记录时的回退地址。这是为了适配 app 安装版（Windows 的本地服务使用随机端口）：它只读这一份小 JSON，不直接访问 SQLite。服务正常停止时会移除该记录。
+
 ### 客户端配置
 
-Claude Desktop / Cursor 的标准 `mcpServers` 写法（用绝对路径指向已安装 PlugScribe 的 Python）：
+Claude Desktop / Cursor 的标准 `mcpServers` 写法。源码或 pip 安装时，用绝对路径指向已安装 PlugScribe 的 Python；**app 安装包用户请直接复制设置页生成的配置**（它指向安装包内的 MCP 入口）。
+
+安装包自带的入口分别是 macOS `PlugScribe.app/Contents/Resources/bin/plugscribe-mcp` 与 Windows `PlugScribe\\backend\\mcp\\PlugScribeMCP.exe`；设置页的“复制配置”会给出当前机器的绝对路径。
 
 ```json
 {
@@ -181,6 +187,8 @@ GET /api/v1/libraries/<library_id>/recordings?q=...&date_from=YYYY-MM-DD&date_to
 
 `event_hook` 是可选的外部通知出口，默认 `enabled: false`。它只在单条录音完成导出、数据库写入 `stage=completed` 后触发；`no_speech` 不触发。重试或重新转录再次进入 `completed` 时，是一次新的完成事件。
 
+在应用的 **设置 → 事件钩子** 中可启用并填写 Webhook URL、远程明文 HTTP 开关、本地命令参数（每行一个参数）、投递超时；保存后与下面的 `config.json` 配置等价。该设置页随 app 安装包提供，app 安装用户无需编辑 JSON 文件。
+
 ### 配置
 
 ```json
@@ -228,5 +236,5 @@ GET {api_base_url}/api/v1/libraries/{library_id}/recordings/{recording_key}
 ```
 
 响应中的 `transcript_revision` 对应本次完成时的 `transcript_hash`。示例 Obsidian 适配器见
-`examples/hooks/obsidian_inbox_sink.py`；它默认对已存在 `source_ref` 的卡片幂等跳过，绝不覆盖
-`immutable: true` 的用户笔记。
+`examples/hooks/obsidian_inbox_sink.py`（仓库内的外部消费者案例，不是产品内置功能，不随安装包分发）；
+它默认对已存在 `source_ref` 的卡片幂等跳过，绝不覆盖 `immutable: true` 的用户笔记。

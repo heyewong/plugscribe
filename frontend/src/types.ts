@@ -154,6 +154,14 @@ export interface UpdateState {
   download?: UpdateDownloadState
 }
 
+export interface McpClientConfig {
+  mcpServers: Record<string, {
+    command: string
+    args: string[]
+    env?: Record<string, string>
+  }>
+}
+
 export interface Snapshot {
   configured: boolean
   generated_at?: string
@@ -185,6 +193,7 @@ export interface Snapshot {
   batch?: BatchState | null
   current_task?: Recording | null
   settings?: Record<string, unknown>
+  mcp_client?: McpClientConfig
   summary: { files: number; tasks: number; active: number; failed: number; completed: number }
   files?: Array<Record<string, unknown>>
   tasks: Recording[]

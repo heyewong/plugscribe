@@ -26,6 +26,11 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         self.assertIn("PlugScribe.Shell/PlugScribe.Shell.csproj", build)
         self.assertIn("pyinstaller-dist", build)
         self.assertIn("$PyInstallerDist 'backend", build)
+        self.assertIn("PlugScribeMCP.spec", build)
+        self.assertIn("PlugScribeMCP", (windows / "PlugScribeMCP.spec").read_text(encoding="utf-8"))
+        self.assertIn("plugscribe.mcp_server", (windows / "mcp_entry.py").read_text(encoding="utf-8"))
+        self.assertIn("console=True", (windows / "PlugScribeMCP.spec").read_text(encoding="utf-8"))
+        self.assertIn("$PyInstallerDist 'mcp/*'", build)
         self.assertNotIn("Join-Path $Build 'pyinstaller-work'", build)
         self.assertIn("LICENSES.txt", build)
         self.assertIn("audit_release.py') $Build", build)
@@ -117,16 +122,19 @@ class WindowsPackagingAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "backend/runtime").mkdir(parents=True)
+            (root / "backend/mcp").mkdir(parents=True)
             (root / "shell").mkdir()
             (root / "shell/PlugScribe.exe").write_bytes(b"safe")
+            (root / "backend/mcp/PlugScribeMCP.exe").write_bytes(b"safe")
             for name in ("ffmpeg.exe", "ffprobe.exe", "LICENSES.txt"):
                 (root / "backend/runtime" / name).write_bytes(b"safe")
             self.assertEqual(audit(root), [])
 
     def test_forbidden_payload_and_source_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory); (root / "backend").mkdir(); (root / "shell").mkdir()
+            root = Path(directory); (root / "backend/mcp").mkdir(parents=True); (root / "shell").mkdir()
             (root / "shell/PlugScribe.exe").write_bytes(b"safe")
+            (root / "backend/mcp/PlugScribeMCP.exe").write_bytes(b"safe")
             for name in ("ffmpeg.exe", "ffprobe.exe", "LICENSES.txt"):
                 (root / "backend" / name).write_bytes(b"safe")
             (root / "backend/torch-model.py").write_text("torch", encoding="utf-8")

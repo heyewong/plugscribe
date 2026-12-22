@@ -17,8 +17,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, TextIO
+from urllib.parse import urlsplit
 
 from . import __version__
+from . import runtime_endpoint
 from .config import Config
 from .references import (
     LIBRARY_FILE_NAME,
@@ -109,6 +111,20 @@ def read_local_library_id(app_data_dir: Path) -> str:
     return str(value)
 
 
+def resolve_api_base_url(config: Config, local_library_id: str | None) -> str:
+    """Find the live loopback URL, including the Windows shell's random port."""
+    if local_library_id:
+        record = runtime_endpoint.read(config.app_data_dir)
+        if record and record.get("library_id") == local_library_id:
+            candidate = str(record.get("api_base_url") or "").strip().rstrip("/")
+            parsed = urlsplit(candidate)
+            if parsed.scheme in {"http", "https"} and parsed.hostname and not (
+                parsed.username or parsed.password or parsed.query or parsed.fragment
+            ):
+                return candidate
+    return config.mcp.api_base_url
+
+
 def _display_title(record: dict[str, Any]) -> str:
     value = record.get("topic_title")
     if isinstance(value, str) and value.strip():
@@ -185,7 +201,12 @@ class McpServer:
         self.mcp = config.mcp
         self.local_library_id = local_library_id
         self.allowed_library_ids = frozenset(config.mcp.allowed_library_ids)
-        self.api = api_client or PlugScribeApiClient(config.mcp.api_base_url)
+        if api_client is not None:
+            self.api_base_url = getattr(api_client, "base_url", config.mcp.api_base_url)
+            self.api = api_client
+        else:
+            self.api_base_url = resolve_api_base_url(config, local_library_id)
+            self.api = PlugScribeApiClient(self.api_base_url)
 
     def tool_definitions(self) -> list[dict[str, Any]]:
         if not self.mcp.enabled:
@@ -732,6 +753,15 @@ def _build_argument_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_argument_parser().parse_args(argv)
+    # MCP stdio is UTF-8 JSON-RPC. Windows pipes otherwise inherit a locale
+    # codepage, which can fail on Chinese snippets and transcript text.
+    for stream in (sys.stdin, sys.stdout):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8")
+            except (OSError, ValueError):
+                pass
     try:
         config = Config.load(args.config)
         if not config.mcp.enabled:

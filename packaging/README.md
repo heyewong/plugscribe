@@ -8,6 +8,11 @@ same place and stage their own candidate directory.
 | macOS (arm64 + x86_64) | `packaging/macos/ci.sh` | ephemeral `release/PlugScribe-v<version>-macos-<arch>/` → staged DMGs in `PLUGSCRIBE_WORK_ROOT/ci-artifacts/` |
 | Windows (x64) | `packaging/windows/ci.ps1` | ephemeral `build/windows-beta3/installer/` → staged installer in `PLUGSCRIBE_WORK_ROOT/ci-artifacts/` |
 
+Both lanes also ship the read-only MCP stdio entrypoint: macOS
+`Contents/Resources/bin/plugscribe-mcp`, Windows
+`backend/mcp/PlugScribeMCP.exe`. The in-app MCP settings page generates the
+matching `mcpServers` command for the current installation.
+
 Each lane ends by staging its own candidate: it verifies the payload it just
 built, copies it with its checksum, and writes `RELEASE-CANDIDATE.json`. The
 workflow steps only run the lane; publishing is a separate tag-gated step that

@@ -68,6 +68,23 @@ class MacOSConfigImportTests(unittest.TestCase):
                 IMPORT_CONFIG.prepare_import(source, target)
             self.assertEqual(target.read_text(encoding="utf-8"), '{"keep": true}')
 
+    def test_installed_app_bundle_contains_sourceless_mcp_module_and_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "Resources"
+            BUILD_APP.copy_source_package(resources)
+            package = resources / "app" / "plugscribe"
+            self.assertTrue((package / "mcp_server.pyc").is_file())
+            self.assertTrue((package / "runtime_endpoint.pyc").is_file())
+            self.assertFalse((package / "mcp_server.py").exists())
+            launcher = BUILD_APP.write_mcp_launcher(resources)
+            self.assertTrue(launcher.is_file())
+            self.assertTrue(os.access(launcher, os.X_OK))
+            text = launcher.read_text(encoding="utf-8")
+            self.assertIn("plugscribe.mcp_server", text)
+            self.assertIn('PYTHONPATH="$RESOURCES/app"', text)
+            self.assertIn("Library/Application Support/PlugScribe/config.json", text)
+            self.assertIn("Frameworks/Python.framework", text)
+
 
 if __name__ == "__main__":
     unittest.main()

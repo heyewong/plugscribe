@@ -137,11 +137,16 @@ def _python_smoke(app: Path, *, architecture: str = "arm64") -> dict[str, Any]:
             prefix + [str(python), "-m", "plugscribe", "--help"], cwd=directory, env=environment,
             capture_output=True, text=True, check=False,
         )
+        mcp_help_result = subprocess.run(
+            prefix + [str(python), "-m", "plugscribe.mcp_server", "--help"], cwd=directory, env=environment,
+            capture_output=True, text=True, check=False,
+        )
     return {
-        "ok": result.returncode == 0 and help_result.returncode == 0,
+        "ok": result.returncode == 0 and help_result.returncode == 0 and mcp_help_result.returncode == 0,
         "imports": result.stdout.strip(),
         "help_exit": help_result.returncode,
-        "error": (result.stderr or help_result.stderr).strip()[:500],
+        "mcp_help_exit": mcp_help_result.returncode,
+        "error": (result.stderr or help_result.stderr or mcp_help_result.stderr).strip()[:500],
     }
 
 
@@ -209,6 +214,13 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False, archi
     checks["python_smoke"] = smoke
     if not smoke["ok"]:
         errors.append("bundled Python 导入或 CLI smoke test 失败")
+    mcp_launcher = app / "Contents/Resources/bin/plugscribe-mcp"
+    checks["mcp_launcher"] = {
+        "path": str(mcp_launcher.relative_to(app)),
+        "executable": mcp_launcher.is_file() and os.access(mcp_launcher, os.X_OK),
+    }
+    if not checks["mcp_launcher"]["executable"]:
+        errors.append("包内缺少可执行的 MCP stdio 启动器")
 
     external = {tool: shutil.which(tool) for tool in REQUIRED_EXTERNAL_TOOLS}
     checks["external_tools_on_audit_host"] = external
