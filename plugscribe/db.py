@@ -253,6 +253,8 @@ class Database:
                       OR display_name LIKE '%虚拟磁盘%'"""
             )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_task_sources_source ON task_sources(source_id, last_seen_at)")
+        from .references import ensure_library_identity
+        ensure_library_identity(self)
 
     @staticmethod
     def _ensure_columns(connection: sqlite3.Connection, table: str, definitions: dict[str, str]) -> None:

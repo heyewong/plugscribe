@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .references import format_recording_ref
 from .util import atomic_copy_verified, atomic_write_json, atomic_write_text, file_hash
 
 
@@ -72,12 +73,14 @@ class Exporter:
         include_timestamps: bool = True,
         include_speakers: bool = True,
         language: str = "zh",
+        library_id: str | None = None,
     ):
         self.output_root = output_root
         self.formats = frozenset(formats or {"markdown"})
         self.include_timestamps = include_timestamps
         self.include_speakers = include_speakers
         self.language = language
+        self.library_id = library_id
         self.labels = _labels(language)
 
     def set_language(self, language: str) -> None:
@@ -121,7 +124,18 @@ class Exporter:
         return " ".join(part for part in parts if part)
 
     def _markdown(self, task: Any, transcript: dict[str, Any], audio_name: str) -> str:
-        lines = [
+        lines = []
+        if self.library_id:
+            try:
+                lines.extend([
+                    "---",
+                    f"source_ref: {format_recording_ref(self.library_id, str(task['content_hash']))}",
+                    "---",
+                    "",
+                ])
+            except ValueError:
+                pass
+        lines += [
             f"# {Path(task['original_filename']).stem}",
             "",
             f"- {self.labels['source_file']}: `{task['original_filename']}`",

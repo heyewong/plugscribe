@@ -52,6 +52,7 @@ class Pipeline:
             include_timestamps=config.include_timestamps,
             include_speakers=config.include_speakers,
             language=config.ui_language,
+            library_id=self.db.get_state("library_id"),
         )
         self.copy_func = copy_func or atomic_copy_verified
         self.title_service = title_service

@@ -13,6 +13,7 @@ from typing import Any
 
 from .chunking import probe_duration
 from .db import Database
+from .references import format_recording_permalink, format_recording_ref
 
 
 def _row_dict(row: Any) -> dict[str, Any]:
@@ -79,8 +80,21 @@ class RecordingService:
         value = _row_dict(row)
         title = value.get("topic_title") or self._fallback_title(row)
         sources = [_row_dict(item) for item in self.db.recording_sources(value["id"])]
+        content_hash = str(value.get("content_hash") or "")
+        library_id = self.db.get_state("library_id")
+        try:
+            recording_ref = format_recording_ref(library_id, content_hash) if library_id else None
+            permalink = format_recording_permalink(library_id, content_hash) if library_id else None
+        except ValueError:
+            # A legacy row without a SHA-256 content hash has no public ref.
+            recording_ref = None
+            permalink = None
         dto = {
             "id": value["id"],
+            "library_id": library_id,
+            "ref": recording_ref,
+            "recording_key": content_hash,
+            "permalink": permalink,
             "topic_title": title,
             "original_filename": value["original_filename"],
             "recorded_at": value.get("source_mtime") or value.get("created_at"),
@@ -94,7 +108,7 @@ class RecordingService:
             "title_confidence": value.get("title_confidence"),
             "title_error": value.get("title_error"),
             "transcript_hash": value.get("transcript_hash"),
-            "content_hash": value.get("content_hash"),
+            "content_hash": content_hash,
             "imported_at": value.get("imported_at"),
             "completed_at": value.get("completed_at"),
             "last_error": value.get("last_error"),

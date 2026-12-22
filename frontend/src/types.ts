@@ -36,6 +36,10 @@ export interface VoiceprintProfile {
 
 export interface Recording {
   id: string
+  ref?: string | null
+  recording_key?: string | null
+  permalink?: string | null
+  content_hash?: string | null
   filename: string
   topic_title?: string | null
   title_source?: "llm" | "manual" | "fallback" | null
@@ -153,6 +157,7 @@ export interface UpdateState {
 export interface Snapshot {
   configured: boolean
   generated_at?: string
+  library_id?: string | null
   device: DeviceState
   devices?: DeviceState[]
   model: {
