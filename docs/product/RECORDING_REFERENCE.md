@@ -33,6 +33,8 @@ http://plugscribe.internal/v/<library_id>/r/<recording_key>?t=142.5&end=150.0
 
 ### 客户端重定向（本机浏览器）
 
+完整的多客户端配置（Redirector / Header Editor / Surge / Quantumult X / Clash）见 [RECORDING_PERMALINK_SETUP.md](./RECORDING_PERMALINK_SETUP.md)。
+
 Redirector / Header Editor / 同类 `webRequest` 层插件，改写到当前本机服务：
 
 | 字段 | 值 |
