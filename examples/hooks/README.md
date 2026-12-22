@@ -1,5 +1,7 @@
 # PlugScribe 本地事件钩子与 Obsidian 适配器
 
+本目录是仓库内的外部消费者案例参考，不是 PlugScribe 的内置功能，也不进入 app 安装包。产品只提供通用的 `event_hook` 出口；第三方笔记应用适配由各自的消费者实现。
+
 `event_hook` 是 PlugScribe 的可选本地事件出口。默认关闭；开启后，单条录音进入
 `completed` 终态时，核心只把一个极简的 `transcription.completed` 载荷交给
 配置的命令（stdin）或 HTTP(S) Webhook。载荷只含 `ref` 等定位信息，不含逐字稿

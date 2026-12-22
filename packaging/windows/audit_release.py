@@ -21,6 +21,7 @@ def audit(root: Path) -> list[str]:
         if not any(p.name.lower() == required.lower() for p in files): failures.append(f"missing: {required}")
     if not any("backend" in p.parts for p in files): failures.append("missing: backend")
     if not any("shell" in p.parts for p in files): failures.append("missing: shell")
+    if not any(p.name.lower() == "plugscribemcp.exe" for p in files): failures.append("missing: PlugScribeMCP.exe")
     return sorted(set(failures))
 
 if __name__ == "__main__":

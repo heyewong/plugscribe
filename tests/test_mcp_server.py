@@ -10,6 +10,7 @@ import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 from plugscribe.app import AppService
@@ -19,6 +20,7 @@ from plugscribe.mcp_server import McpServer, McpStartupError, read_local_library
 from plugscribe.pipeline import Pipeline
 from plugscribe.recordings import RecordingService
 from plugscribe.ui import create_server
+from plugscribe import runtime_endpoint
 
 
 def _add_recording(db, root: Path, *, suffix: str, title: str, recorded_at: str,
@@ -373,6 +375,7 @@ class RecordingSearchApiTests(unittest.TestCase):
             self.skipTest(f"当前测试沙箱不允许绑定本地端口：{error}")
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+        self.service.set_dashboard_url(f"http://127.0.0.1:{self.server.server_port}/")
 
     def tearDown(self):
         self.server.shutdown()
@@ -445,6 +448,66 @@ class RecordingSearchApiTests(unittest.TestCase):
     def test_recording_detail_dto_exposes_transcript_revision(self):
         recording = RecordingService(self.db).get(self.one["id"])
         self.assertEqual(recording["transcript_revision"], "rev-one")
+
+    def test_public_settings_expose_event_hook_and_mcp_and_client_config(self):
+        settings = self.service.public_settings()
+        self.assertIn("event_hook", settings)
+        self.assertFalse(settings["event_hook"]["enabled"])
+        self.assertEqual(settings["event_hook"]["events"], ["transcription.completed"])
+        self.assertIn("mcp", settings)
+        self.assertFalse(settings["mcp"]["enabled"])
+        self.assertEqual(settings["mcp"]["allowed_library_ids"], [])
+        snapshot = self.service.snapshot()
+        client = snapshot["mcp_client"]["mcpServers"]["plugscribe"]
+        self.assertEqual(client["args"][:2], ["-m", "plugscribe.mcp_server"])
+        self.assertEqual(client["args"][-2:], ["--config", str(self.service.config_path)])
+        self.assertIn("PYTHONPATH", client["env"])
+        self.assertNotIn("secret", json.dumps(snapshot["mcp_client"]).lower())
+        runtime = self.service.runtime()
+        self.assertEqual(runtime["library_id"], self.library_id)
+        self.assertEqual(runtime["mcp_client"], snapshot["mcp_client"])
+
+    def test_mcp_discovers_runtime_port_when_configured_base_url_is_stale(self):
+        record = runtime_endpoint.read(self.service.config.app_data_dir)
+        self.assertEqual(record["api_base_url"], f"http://127.0.0.1:{self.server.server_port}")
+        self.assertEqual(record["library_id"], self.library_id)
+        config = replace(self.service.config, mcp=McpConfig(
+            enabled=True,
+            allowed_library_ids=(self.library_id,),
+            api_base_url="http://127.0.0.1:1",
+        ))
+        server = McpServer(config, local_library_id=self.library_id)
+        result = server.call_tool("list_libraries", {})
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["libraries"][0]["recording_count"], 3)
+
+    def test_mcp_ignores_runtime_endpoint_for_another_library(self):
+        config = replace(self.service.config, mcp=McpConfig(enabled=True, allowed_library_ids=(self.library_id,)))
+        other = runtime_endpoint.read(self.service.config.app_data_dir)
+        record = dict(other or {})
+        record["library_id"] = "v_0000000000"
+        runtime_endpoint.publish(self.service.config.app_data_dir, api_base_url=record["api_base_url"], library_id=record["library_id"])
+        # The fallback default is intentionally wrong (no listener in this test).
+        config = replace(config, mcp=McpConfig(
+            enabled=True, allowed_library_ids=(self.library_id,), api_base_url="http://127.0.0.1:1"
+        ))
+        server = McpServer(config, local_library_id=self.library_id)
+        self.assertEqual(server.api.base_url, "http://127.0.0.1:1")
+
+    def test_runtime_endpoint_is_removed_when_service_stops(self):
+        path = runtime_endpoint.endpoint_path(self.service.config.app_data_dir)
+        self.assertTrue(path.is_file())
+        self.service.stop()
+        self.assertFalse(path.exists())
+
+    def test_frozen_windows_build_points_client_at_bundled_mcp_executable(self):
+        backend = self.root / "backend" / "PlugScribeBackend.exe"
+        with patch("plugscribe.app.sys.frozen", True, create=True), patch(
+            "plugscribe.app.sys.executable", str(backend),
+        ):
+            client = self.service.mcp_client_config()["mcpServers"]["plugscribe"]
+        self.assertEqual(client["command"], str(backend.parent / "mcp" / "PlugScribeMCP.exe"))
+        self.assertEqual(client["args"], ["--config", str(self.service.config_path)])
 
 
 if __name__ == "__main__":

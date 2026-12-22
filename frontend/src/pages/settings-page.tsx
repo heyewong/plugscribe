@@ -5,9 +5,11 @@ import {
   FolderOpen,
   HardDrive,
   Loader2,
+  Plug,
   Plus,
   Play,
   SlidersHorizontal,
+  Webhook,
   X,
 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -26,11 +28,27 @@ import { useVolumeCandidates } from "@/hooks/use-volume-candidates"
 import { cn } from "@/lib/utils"
 import type { Snapshot, VolumeCandidate, VoiceprintProfile } from "@/types"
 
-type Pane = "transcription" | "titles" | "files" | "general"
+type Pane = "transcription" | "titles" | "files" | "general" | "events" | "mcp"
 
 interface SettingsPageProps {
   snapshot: Snapshot
   onSaved: () => void
+}
+
+interface EventHookForm {
+  enabled: boolean
+  events: string[]
+  webhook_url: string
+  command: string
+  timeout_seconds: number
+  allow_remote_webhook: boolean
+}
+
+interface McpForm {
+  enabled: boolean
+  allowed_library_ids: string[]
+  api_base_url: string
+  max_transcript_chars: number
 }
 
 interface FormValues {
@@ -69,6 +87,8 @@ interface FormValues {
   stt_hub_chunk_seconds: number
   stt_hub_chunking: string
   stt_hub_overlap_seconds: number
+  event_hook: EventHookForm
+  mcp: McpForm
 }
 
 const panes: Array<{ id: Pane; label: string; icon: typeof AudioLines }> = [
@@ -76,6 +96,8 @@ const panes: Array<{ id: Pane; label: string; icon: typeof AudioLines }> = [
   { id: "titles", label: "AI 标题", icon: Bot },
   { id: "files", label: "文件与设备", icon: HardDrive },
   { id: "general", label: "启动与诊断", icon: SlidersHorizontal },
+  { id: "events", label: "事件钩子", icon: Webhook },
+  { id: "mcp", label: "MCP Server", icon: Plug },
 ]
 
 const paneIds = new Set<Pane>(panes.map((pane) => pane.id))
@@ -96,6 +118,17 @@ function settingsFrom(snapshot: Snapshot): FormValues {
   const provider = string("transcription_provider", snapshot.model.provider || (supportsLocal ? "local" : "minimax"))
   const endpointProfile = string("minimax_endpoint_profile", "minimax")
   const selectedProvider = provider === "minimax" && endpointProfile === "stt-hub" ? "stt-hub" : provider
+  const hookValue = (value.event_hook && typeof value.event_hook === "object" ? value.event_hook : {}) as Record<string, unknown>
+  const hookEvents = Array.isArray(hookValue.events)
+    ? hookValue.events.filter((item): item is string => typeof item === "string")
+    : ["transcription.completed"]
+  const hookCommand = Array.isArray(hookValue.command)
+    ? hookValue.command.filter((item): item is string => typeof item === "string")
+    : []
+  const mcpValue = (value.mcp && typeof value.mcp === "object" ? value.mcp : {}) as Record<string, unknown>
+  const allowedLibraryIds = Array.isArray(mcpValue.allowed_library_ids)
+    ? mcpValue.allowed_library_ids.filter((item): item is string => typeof item === "string")
+    : []
   return {
     transcription_provider: !supportsLocal && selectedProvider === "local" ? "minimax" : selectedProvider,
     language: string("language", "zh"),
@@ -132,6 +165,20 @@ function settingsFrom(snapshot: Snapshot): FormValues {
     stt_hub_chunk_seconds: number("stt_hub_chunk_seconds", 120),
     stt_hub_chunking: string("stt_hub_chunking", "silence"),
     stt_hub_overlap_seconds: number("stt_hub_overlap_seconds", 2),
+    event_hook: {
+      enabled: typeof hookValue.enabled === "boolean" ? hookValue.enabled : false,
+      events: hookEvents.length ? hookEvents : ["transcription.completed"],
+      webhook_url: typeof hookValue.webhook_url === "string" ? hookValue.webhook_url : "",
+      command: hookCommand.join("\n"),
+      timeout_seconds: typeof hookValue.timeout_seconds === "number" ? hookValue.timeout_seconds : 5,
+      allow_remote_webhook: typeof hookValue.allow_remote_webhook === "boolean" ? hookValue.allow_remote_webhook : false,
+    },
+    mcp: {
+      enabled: typeof mcpValue.enabled === "boolean" ? mcpValue.enabled : false,
+      allowed_library_ids: allowedLibraryIds,
+      api_base_url: typeof mcpValue.api_base_url === "string" ? mcpValue.api_base_url : "http://127.0.0.1:8765",
+      max_transcript_chars: typeof mcpValue.max_transcript_chars === "number" ? mcpValue.max_transcript_chars : 20000,
+    },
   }
 }
 
@@ -167,7 +214,10 @@ function preflightErrors(error: unknown): PreflightItem[] {
 }
 
 function paneForPreflight(item: PreflightItem): Pane {
-  return ["source", "output", "app_data", "path_boundary", "config"].includes(item.key) ? "files" : "transcription"
+  if (["source", "output", "app_data", "path_boundary"].includes(item.key)) return "files"
+  if (item.key === "config" && item.message.includes("event_hook")) return "events"
+  if (item.key === "config" && item.message.includes("mcp")) return "mcp"
+  return item.key === "config" ? "files" : "transcription"
 }
 
 export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
@@ -254,9 +304,19 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
       toast.error(t("请先填写 DeepSeek API Key"))
       return
     }
+    if (form.event_hook.enabled && !form.event_hook.webhook_url.trim() && !form.event_hook.command.trim()) {
+      setPane("events")
+      toast.error(t("事件钩子已启用，请至少填写一个 Webhook URL 或命令"))
+      return
+    }
     setSaving(true)
     try {
       const settings: Record<string, unknown> = { ...form }
+      settings.event_hook = {
+        ...form.event_hook,
+        events: form.event_hook.events.length ? form.event_hook.events : ["transcription.completed"],
+        command: form.event_hook.command.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      }
       delete settings.login_start
       delete settings.title_credentials_configured
       delete settings.minimax_api_key_configured
@@ -437,6 +497,8 @@ export function SettingsPage({ snapshot, onSaved }: SettingsPageProps) {
             {pane === "titles" && <TitlesPane form={form} set={set} apiKey={apiKey} setApiKey={setApiKey} checking={checking} onCheck={checkTitleProvider} />}
             {pane === "files" && <FilesPane form={form} set={set} choose={choosePath} addSource={addSource} removeSource={removeSource} devices={snapshot.devices || [snapshot.device]} focusRoot={focusVolume} onSaved={onSaved} />}
             {pane === "general" && <GeneralPane form={form} set={set} snapshot={snapshot} locale={locale} onLocaleChange={changeUiLanguage} />}
+            {pane === "events" && <EventHookPane form={form} set={set} />}
+            {pane === "mcp" && <McpPane form={form} set={set} snapshot={snapshot} />}
           </main>
         </div>
       </div>
@@ -775,6 +837,119 @@ function GeneralPane({ form, set, snapshot, locale, onLocaleChange }: { form: Fo
       <Diagnostic label={t("后台处理")} ok={snapshot.runtime?.worker_status === "running"} value={snapshot.runtime?.worker_status ? t(snapshot.runtime.worker_status) : t("未知")} />
       <Diagnostic label={t("转录服务")} ok={snapshot.model.available} value={t(snapshot.model.label)} />
     </section>
+  </>
+}
+
+function EventHookPane({ form, set }: { form: FormValues; set: SetValue }) {
+  const { t } = useI18n()
+  const hook = form.event_hook
+  const update = (patch: Partial<EventHookForm>) => set("event_hook", { ...hook, ...patch })
+  return <>
+    <PaneTitle title={t("事件钩子")} description={t("在录音完成转录和导出后，向显式配置的本地命令或 Webhook 发送只含引用与版本信息的轻量事件。")} />
+    <section className="rounded-xl border bg-card px-5">
+      <SettingRow label={t("启用事件钩子")} hint={t("仅影响之后完成的录音；投递失败不会改变录音任务状态。")}>
+        <Switch checked={hook.enabled} onCheckedChange={(enabled) => update({ enabled })} />
+      </SettingRow>
+    </section>
+    <section className="mt-6 rounded-xl border bg-card px-5">
+      <SettingRow label={t("事件")} hint={t("首版只发送 transcription.completed；载荷不含逐字稿或音频。")}>
+        <code className="rounded bg-muted px-2 py-1 text-xs">{hook.events.join(", ") || "transcription.completed"}</code>
+      </SettingRow>
+      <Separator />
+      <SettingRow label={t("Webhook URL")} hint={t("留空表示不发送 Webhook。默认只允许回环 HTTP 或 HTTPS。")}>
+        <Input className="w-[320px] max-w-full" type="url" value={hook.webhook_url} onChange={(event) => update({ webhook_url: event.target.value })} placeholder="http://127.0.0.1:9000/hook" />
+      </SettingRow>
+      <Separator />
+      <SettingRow label={t("允许远程明文 HTTP")} hint={t("仅在你明确信任远程接收端时开启。")}>
+        <Switch checked={hook.allow_remote_webhook} onCheckedChange={(allow_remote_webhook) => update({ allow_remote_webhook })} />
+      </SettingRow>
+    </section>
+    <section className="mt-6 rounded-xl border bg-card px-5 py-4">
+      <div className="text-sm font-medium">{t("本地命令")}</div>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("每行一个参数，第一行是可执行文件；不经过 shell，stdin 收到事件 JSON。留空表示不执行命令。")}</p>
+      <textarea
+        aria-label={t("事件钩子命令参数")}
+        className="mt-3 min-h-24 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        value={hook.command}
+        onChange={(event) => update({ command: event.target.value })}
+        placeholder={"/usr/local/bin/my-hook\n--flag"}
+      />
+      <Separator className="mt-4" />
+      <SettingRow label={t("投递超时")} hint={t("后台投递超时后只记录 warning，不改变录音任务状态。")}>
+        <div className="flex items-center gap-2"><Input type="number" min={0.1} step={0.5} className="w-24" value={hook.timeout_seconds} onChange={(event) => update({ timeout_seconds: Number(event.target.value) })} /><span className="text-xs text-muted-foreground">{t("秒")}</span></div>
+      </SettingRow>
+    </section>
+  </>
+}
+
+function McpPane({ form, set, snapshot }: { form: FormValues; set: SetValue; snapshot: Snapshot }) {
+  const { t } = useI18n()
+  const mcp = form.mcp
+  const libraryId = snapshot.library_id || ""
+  const allowed = Boolean(libraryId) && mcp.allowed_library_ids.includes(libraryId)
+  const clientConfig = snapshot.mcp_client ? JSON.stringify(snapshot.mcp_client, null, 2) : ""
+  const update = (patch: Partial<McpForm>) => set("mcp", { ...mcp, ...patch })
+  const setAllowed = (value: string) => update({
+    allowed_library_ids: value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+  })
+  const allowCurrent = () => {
+    if (!libraryId || allowed) return
+    update({ allowed_library_ids: [...new Set([...mcp.allowed_library_ids, libraryId])] })
+  }
+  const copyConfig = async () => {
+    if (!clientConfig) return
+    try {
+      await navigator.clipboard.writeText(clientConfig)
+      toast.success(t("已复制 MCP 客户端配置"))
+    } catch {
+      toast.error(t("复制失败，请手动选择配置文本"))
+    }
+  }
+  return <>
+    <PaneTitle title={t("MCP Server")} description={t("通过本地 stdio 提供只读录音检索工具；不直接读取 SQLite。需要保持 PlugScribe 本地服务运行。")} />
+    <section className="rounded-xl border bg-card px-5">
+      <SettingRow label={t("启用 MCP Server")} hint={t("关闭时，即使客户端启动本服务，也不会暴露工具。修改后需保存设置。")}>
+        <Switch checked={mcp.enabled} onCheckedChange={(enabled) => update({ enabled })} />
+      </SettingRow>
+      <Separator />
+      <div className="py-4">
+        <div className="text-sm font-medium">{t("允许的录音库")}</div>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("只有列出的 library_id 才能被查询和读取。每行一个，空列表会拒绝所有录音库。")}</p>
+        <textarea
+          aria-label={t("允许的录音库 ID")}
+          className="mt-3 min-h-20 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          value={mcp.allowed_library_ids.join("\n")}
+          onChange={(event) => setAllowed(event.target.value)}
+          placeholder="v_XXXXXXXXXX"
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>{t("当前录音库")}</span>
+          <code className="rounded bg-muted px-1.5 py-0.5">{libraryId || t("尚未初始化")}</code>
+          <Button type="button" variant="outline" size="sm" disabled={!libraryId || allowed} onClick={allowCurrent}>
+            {allowed ? t("当前库已允许") : t("加入当前录音库")}
+          </Button>
+        </div>
+        {mcp.enabled && !mcp.allowed_library_ids.length && <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">{t("MCP 已启用但尚未允许任何录音库；所有查询都会被拒绝。")}</div>}
+      </div>
+      <Separator />
+      <SettingRow label={t("API 地址")} hint={t("安装版会自动发现运行中的本地服务端口（包含 Windows 随机端口）；这里是回退地址。")}>
+        <Input className="w-[320px] max-w-full" value={mcp.api_base_url} onChange={(event) => update({ api_base_url: event.target.value })} placeholder="http://127.0.0.1:8765" />
+      </SettingRow>
+      <Separator />
+      <SettingRow label={t("单次逐字稿上限")} hint={t("get_transcript 超过该字符数会截断，并提示用 start_ms / end_ms 分段读取。")}>
+        <Input type="number" min={1} className="w-28" value={mcp.max_transcript_chars} onChange={(event) => update({ max_transcript_chars: Number(event.target.value) })} />
+      </SettingRow>
+    </section>
+    {clientConfig && <section className="mt-6 rounded-xl border bg-card px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-medium">{t("MCP 客户端配置")}</div>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("适用于 Claude Desktop / Cursor 的 mcpServers 格式；其他客户端可按其中的 command、args、env 接入。")}</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={copyConfig}>{t("复制配置")}</Button>
+      </div>
+      <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs leading-5">{clientConfig}</pre>
+    </section>}
   </>
 }
 

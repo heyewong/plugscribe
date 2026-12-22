@@ -44,6 +44,10 @@ Pop-Location
 & $Python -m PyInstaller --clean --noconfirm --distpath $PyInstallerDist --workpath $PyInstallerWork (Join-Path $PSScriptRoot 'PlugScribeBackend.spec')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 Copy-Item (Join-Path $PyInstallerDist 'backend/*') (Join-Path $Build 'backend') -Recurse -Force
+& $Python -m PyInstaller --clean --noconfirm --distpath $PyInstallerDist --workpath $PyInstallerWork (Join-Path $PSScriptRoot 'PlugScribeMCP.spec')
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+New-Item -ItemType Directory -Force (Join-Path $Build 'backend/mcp') | Out-Null
+Copy-Item (Join-Path $PyInstallerDist 'mcp/*') (Join-Path $Build 'backend/mcp') -Recurse -Force
 @{ version = $Version } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Build 'backend/_internal/plugscribe/release.json')
 Remove-Item $Work -Recurse -Force
 foreach ($name in @('ffmpeg.exe','ffprobe.exe','LICENSES.txt')) {

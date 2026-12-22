@@ -5,6 +5,7 @@ import json
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -12,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import Config, expand_path, load_optional
+from .config import Config, EventHookConfig, McpConfig, expand_path, load_optional
 from .lock import SingleInstanceLock
 from .pipeline import Pipeline
 from .preflight import run_preflight
@@ -22,6 +23,7 @@ from .update_check import UpdateChecker
 from .update_install import InstallError, download_installer, launch_installer
 from .util import atomic_write_json, now_iso, short_error
 from .volume_identity import volume_identity, volume_is_removable
+from . import runtime_endpoint
 
 
 def release_version() -> str:
@@ -164,6 +166,24 @@ class AppService:
             self._dashboard_url = url.rstrip("/") + "/"
             if self._pipeline is not None:
                 self._pipeline.api_base_url = self._dashboard_url.rstrip("/")
+        self._publish_runtime_endpoint()
+
+    def _publish_runtime_endpoint(self, config: Config | None = None) -> None:
+        selected = config if config is not None else self.config
+        if selected is None:
+            return
+        database = self.database
+        library_id = database.get_state("library_id") if database is not None else None
+        try:
+            runtime_endpoint.publish(
+                selected.app_data_dir,
+                api_base_url=self._dashboard_url.rstrip("/"),
+                library_id=library_id,
+            )
+        except OSError:
+            # This record is a convenience for the optional MCP server; it
+            # must never make the main local service fail.
+            pass
 
     def _set_worker_status(self, status: str, error: str | None = None) -> None:
         with self._lock:
@@ -197,6 +217,7 @@ class AppService:
             self._config_error = None
         pipeline.db.set_state("config_version", 3)
         pipeline.db.set_state("worker_status", "stopped")
+        self._publish_runtime_endpoint(config)
 
     def _load_from_disk(self) -> None:
         config, error = load_optional(self.config_path)
@@ -264,6 +285,12 @@ class AppService:
         pipeline = self._pipeline
         if pipeline and not thread_alive:
             pipeline.db.set_state("worker_status", "stopped")
+        config = self.config
+        if config is not None:
+            try:
+                runtime_endpoint.clear(config.app_data_dir, pid=os.getpid())
+            except OSError:
+                pass
 
     def request_exit(self, *, confirm: bool = False) -> dict[str, Any]:
         """Request a local, explicit application shutdown.
@@ -542,7 +569,28 @@ class AppService:
             }
         snapshot = build_snapshot(config, database, runtime=runtime)
         snapshot["settings"]["login_start"] = login_start_enabled()
+        snapshot["mcp_client"] = self.mcp_client_config()
         return snapshot
+
+    def mcp_client_config(self) -> dict[str, Any]:
+        """Return the current install's MCP client command template.
+
+        The template contains paths only, never credentials.  It is shown in
+        the settings UI so packaged-app users do not have to guess where the
+        bundled Python or MCP executable lives.
+        """
+        config_path = str(self.config_path)
+        if getattr(sys, "frozen", False):
+            command = str(Path(sys.executable).with_name("mcp") / "PlugScribeMCP.exe")
+            client: dict[str, Any] = {"command": command, "args": ["--config", config_path]}
+        else:
+            package_root = Path(__file__).resolve().parent.parent
+            client = {
+                "command": sys.executable,
+                "args": ["-m", "plugscribe.mcp_server", "--config", config_path],
+                "env": {"PYTHONPATH": str(package_root)},
+            }
+        return {"mcpServers": {"plugscribe": client}}
 
     def recordings(self, *, query: str | None = None, status: str | None = None,
                    limit: int = 100, offset: int = 0) -> dict[str, Any]:
@@ -682,6 +730,8 @@ class AppService:
                 "stt_hub_api_key_configured": stt_hub_configured,
                 "title_credentials_configured": self._title_credentials_configured,
                 "login_start": login_start_enabled(),
+                "event_hook": EventHookConfig().to_dict(),
+                "mcp": McpConfig().to_dict(),
             }
         values = config.to_dict()
         allowed = {
@@ -696,6 +746,7 @@ class AppService:
             "minimax_silence_threshold_db", "minimax_silence_duration",
             "stt_hub_chunk_seconds", "stt_hub_chunking", "stt_hub_overlap_seconds",
             "stt_hub_silence_threshold_db", "stt_hub_silence_duration",
+            "event_hook", "mcp",
         }
         result = {key: values[key] for key in allowed if key in values}
         result["login_start"] = login_start_enabled()
@@ -1218,6 +1269,8 @@ class AppService:
         worker["active_task"] = active_task
         return {
             "configured": self.configured,
+            "library_id": database.get_state("library_id") if database else None,
+            "mcp_client": self.mcp_client_config(),
             "platform": platform_support.platform_info(),
             "release_version": release_version(),
             "worker": worker,

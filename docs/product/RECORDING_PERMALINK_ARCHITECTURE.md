@@ -184,7 +184,7 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 3. 新增 `GET /api/recordings/by-key/<recording_key>`（返回 `{ref, library_id, recording_key, ...}`）与 `GET /v/<library_id>/r/<recording_key>` 302（透传 `?t=` / `?end=`）；工作台加 `#recording=` 路由并解析 `t`。旧 `#id=` / `tasks.id` 入口保留只读兼容。
 4. 复制引用、导出 frontmatter 统一走 `PUBLIC_CANONICAL_ORIGIN=http://plugscribe.internal`；部署文档写 Redirector/Header Editor 规则和手机 URL Rewrite。
 5. 之后：读 API v1 → 只读 MCP → 等 Hub。Hub 的个人版数据库不能被当网络共享盘。
-6. 本地事件钩子：转录进入 `completed` 后异步投递 `transcription.completed` 的极简载荷；支持本地命令（stdin JSON）或 Webhook。载荷规范、安全边界与 Obsidian 适配器见 `RECORDING_REFERENCE.md` 第 6 节与 `examples/hooks/`。
+6. 本地事件钩子：转录进入 `completed` 后异步投递 `transcription.completed` 的极简载荷；支持本地命令（stdin JSON）或 Webhook。载荷规范与安全边界见 `RECORDING_REFERENCE.md` 第 6 节；`examples/hooks/` 仅是仓库内的外部消费者案例，不属于产品内置功能。
 
 ## 不做什么
 
@@ -209,7 +209,7 @@ source_ref: ps:v_7Q2M9X4TKA:8f14e45f...
 
 - v1（2026-12-23 00:30）：初稿。
 - v2（2026-12-23 00:35）：默认 `PUBLIC_CANONICAL_ORIGIN` 改 `http://plugscribe.internal`（避免 https 在 webRequest 前卡 TLS 握手、手机端要 MitM）；补 `?t=` 时间轴锚点的 URL 格式、302 透传、前端 seek 与 MCP permalink 规则；落地顺序与未决补本地事件钩子留白。
-- v3（2026-12-23）：实施本地事件钩子与 Obsidian 适配器；`transcription.completed` 薄载荷、异步投递与安全边界见 `RECORDING_REFERENCE.md` 第 6 节。
+- v3（2026-12-23）：实施本地事件钩子；`transcription.completed` 薄载荷、异步投递与安全边界见 `RECORDING_REFERENCE.md` 第 6 节。仓库内另有独立的外部消费者示例。
 
 ## 依据
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from plugscribe.config import Config
 from plugscribe.pipeline import Pipeline
-from plugscribe.ui import PAGE, SETUP_PAGE, build_snapshot
+from plugscribe.ui import PAGE, SETUP_PAGE, STATIC_DIR, build_snapshot
 
 
 class UITests(unittest.TestCase):
@@ -70,6 +70,16 @@ class UITests(unittest.TestCase):
             self.assertEqual(snapshot["summary"]["completed"], 1)
             self.assertEqual(snapshot["files"][0]["stage"], "completed")
             self.assertEqual(snapshot["tasks"][0]["stage_label"], "已完成")
+
+    def test_built_settings_page_has_event_hook_and_mcp_sections(self):
+        assets = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (STATIC_DIR / "assets").glob("*.js")
+        )
+        self.assertIn("事件钩子", assets)
+        self.assertIn("启用 MCP Server", assets)
+        self.assertIn("加入当前录音库", assets)
+        self.assertIn("mcpServers", assets)
 
 
 if __name__ == "__main__":

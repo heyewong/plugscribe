@@ -44,6 +44,8 @@ export async function fetchSnapshot(): Promise<Snapshot> {
   const runtimeState = runtime as {
     release_version?: string
     configured?: boolean
+    library_id?: string | null
+    mcp_client?: Snapshot["mcp_client"]
     worker?: { status?: string }
     devices?: Array<Record<string, unknown>>
     batch?: Record<string, unknown> | null
@@ -69,6 +71,8 @@ export async function fetchSnapshot(): Promise<Snapshot> {
   const completed = tasks.filter((item) => ["completed", "no_speech"].includes(item.stage)).length
   return {
     configured: runtimeState.configured !== false,
+    library_id: runtimeState.library_id || null,
+    mcp_client: runtimeState.mcp_client,
     device: fallbackDevice,
     devices,
     model: runtimeState.transcription || { provider: String(settings.transcription_provider || "local"), label: "转录服务", available: true },
