@@ -1,6 +1,6 @@
 # 仓库镜像、反向同步与发版窗口的最佳实践
 
-本文记录 Forgejo ⇄ GitHub 拓扑下最容易踩的两个坑：**10 分钟反向同步窗口内的双向写冲突**，
+本文记录 Forgejo ⇄ GitHub 拓扑下最容易踩的两个坑：**每日反向同步窗口内的双向写冲突**，
 以及 **Push Mirror 自动同步 tag 带来的「空壳发布」窗口**。
 
 ## 当前拓扑（速查）
@@ -14,7 +14,8 @@
   Metadata: Read-only，过期 2027-12-19）；它同时用在 Forgejo push mirror 的
   remote_password 和 Woodpecker 的 `github_release_token` secret。旧的可写全账号
   OAuth token 不再用于 CI。到期前换新 token 并同时更新这两处。
-- 反向同步是 Woodpecker repo 4 的 cron `github-main-sync`（`*/10 * * * *`），执行
+- 反向同步是 Woodpecker repo 4 的 cron `github-main-sync`（`0 0 * * *`，时区
+  `Asia/Shanghai`，每天零点），执行
   `.woodpecker/sync-github-main.yml`（`event: [cron, manual]`）：fetch GitHub main →
   GitHub 领先则 fast-forward Forgejo main → 双方都动则 merge（冲突会让它失败，人工处理）
   → 推回 Forgejo main → push mirror 再镜像回 GitHub（no-op）。
@@ -23,32 +24,29 @@
   `macos-test-and-package` / `windows-test-and-package` 也接受 manual，所以别选错 ——
   只选 `sync-github-main` 就不会触发打包。
 
-## 风险 1：10 分钟 Cron 窗口内的「双向写冲突」
+## 风险 1：每日 Cron 窗口内的「双向写冲突」
 
 ### 场景
 
-1. 10:01 你在 GitHub 网页合了一个 PR → GitHub main 变成 Commit A；下一次 cron 在 10:10，
-   这 9 分钟内 Forgejo 还没把 A 拉回来。
-2. 10:03 你不知道刚合过 PR，在本地基于 Forgejo main 提交了 Commit B，并
+1. 09:01 你在 GitHub 网页合了一个 PR → GitHub main 变成 Commit A；下一次 cron 在次日
+   00:00，期间 Forgejo 还没把 A 拉回来。
+2. 09:03 你不知道刚合过 PR，在本地基于 Forgejo main 提交了 Commit B，并
    `git push forgejo main`。
-3. Forgejo 的 `sync_on_commit` 立刻触发 push mirror 把 B 推 GitHub：GitHub 上有 A
-   （不在 B 的历史里）→ **non-fast-forward 被拒**（push mirror 只记下 `last_error`，
-   不会损坏数据）。到 10:10 cron 把 GitHub main 合并进 Forgejo main 才会解开；如果
-   A 和 B 改了同一行，还会产生合并冲突，cron 失败，得人工解决。
+3. Forgejo 的 `sync_on_commit` 立刻触发 push mirror 把 B 推 GitHub。镜像使用强制推送时，
+   GitHub 上尚未同步的 A 可能被覆盖；若推送被拒，则需先合并两边的提交。双方改了同一行时，
+   合并会失败，得人工解决。
 
 ### 最佳实践
 
-- **在 GitHub 网页合完 PR 之后**：马上去 Woodpecker 手动运行 `sync-github-main`（只选
-  这一个 workflow），等 Forgejo main 的 sha 变成 GitHub main 的 sha；或者等 ≤10 分钟
-  再往 Forgejo 推代码。
+- **在 GitHub 网页合完 PR 之后**：往 Forgejo 推代码前，先在 Woodpecker 手动运行
+  `sync-github-main`（只选这一个 workflow），等 Forgejo main 包含 GitHub main 的提交。
+  定时同步最长需等待 24 小时。
 - 推之前看一眼两边 main：
   `git ls-remote forgejo refs/heads/main` 与 `git ls-remote origin refs/heads/main`；
   如果 GitHub 的 sha 不在 `git log main` 里 → 先同步。
 - 已经冲突时：在 Forgejo main 上 `git fetch origin main && git merge origin/main`，
   解决冲突、提交、推回 Forgejo —— **不要强推 GitHub**。
-- 想更快可以调密 cron（别低于 1 分钟），或者以后接个 Cloudflare Worker / 隧道接收
-  GitHub webhook 自动触发同步。个人/小团队 **10 分钟 cron + manual 兜底** 已够用，
-  不必过度设计。
+- 当前使用 **每日 cron + manual 兜底**。同步周期在 Woodpecker 的仓库设置 → Crons 中修改。
 
 ## 风险 2：Push Mirror 会同步 Tag —— 「空壳发布」窗口
 

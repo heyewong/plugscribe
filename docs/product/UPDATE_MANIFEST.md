@@ -103,7 +103,8 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 - GitHub 仍然接受 PR：GitHub Actions 的 `CI` 对 PR 跑单测与前端 lint/build。PR 合并到
   GitHub main 后，GitHub main 会领先于 Forgejo main。GitHub 云端 runner 到不了内网
   Forgejo，所以回推不在 GitHub Action 里做。
-- **反向同步**由 Woodpecker repo 4 的 cron `github-main-sync`（每 10 分钟，`event: [cron, manual]`；
+- **反向同步**由 Woodpecker repo 4 的 cron `github-main-sync`（每天上海时间零点，
+  `0 0 * * *`，`event: [cron, manual]`；
   手动触发时在 Run pipeline 里只选 `sync-github-main`）
   执行 `.woodpecker/sync-github-main.yml`：fetch GitHub main → GitHub 领先则 fast-forward
   Forgejo main；双方都前进时把 GitHub main 合并进 Forgejo main（冲突会让该 cron 失败，
