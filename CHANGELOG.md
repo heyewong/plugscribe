@@ -2,6 +2,21 @@
 
 本项目遵循 [SemVer 2.0](docs/VERSIONING.md)。安装包版本以 Git tag 为准；`pyproject.toml` 中的版本只是开发基线。
 
+## 0.2.0-beta.1 — 2026-12-23
+
+### Added
+
+- 新增稳定录音引用：`ps:<library_id>:<recording_key>`、录音永久链接，以及 `?t=` / `?end=` 时间锚点；可在录音详情复制引用，并通过带时间锚点的链接定位到对应录音。
+- 新增只读 MCP Server（本地 stdio）：提供 `list_libraries`、`search_recordings`、`get_recording`、`get_transcript`；支持关键词/日期检索、带 `?t=` 的字幕段永久链接、允许录音库白名单和逐字稿分段读取。搜索不返回全文或本地路径。
+- 新增本地事件钩子：录音完成并导出后可向显式配置的本地命令或 Webhook 异步投递轻量的 `transcription.completed` 事件。
+- 设置页新增「事件钩子」与「MCP Server」面板：可配置启用开关、投递目标、允许的录音库、逐字稿上限，并复制当前安装生成的 `mcpServers` 配置。
+- macOS 与 Windows 安装包都包含 MCP 入口；MCP 会自动发现正在运行的本地服务端口（包括 Windows 随机端口）。
+
+### Changed
+
+- 新增 `/api/v1/libraries` 与 `/api/v1/libraries/<library_id>/recordings` 只读搜索接口；跨录音库引用返回 `421`，不再静默读取错误库。
+- 录音引用、事件钩子和 MCP 新配置默认关闭，升级不会改变现有行为。
+
 ## 0.1.2 — 2026-12-20
 
 ### Added
