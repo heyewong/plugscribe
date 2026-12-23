@@ -81,6 +81,11 @@ class UITests(unittest.TestCase):
         self.assertIn("加入当前录音库", assets)
         self.assertIn("mcpServers", assets)
 
+    def test_about_channel_switch_is_a_direct_toggle(self):
+        source = (Path(__file__).resolve().parents[1] / "frontend/src/pages/about-page.tsx").read_text(encoding="utf-8")
+        self.assertIn('postAction("/api/actions/update-channel"', source)
+        self.assertNotIn("window.confirm", source)
+
 
 if __name__ == "__main__":
     unittest.main()
