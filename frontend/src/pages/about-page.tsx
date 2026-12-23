@@ -107,7 +107,6 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
   }
   const switchChannel = async (target: "stable" | "beta") => {
     if (target === channel) return
-    if (target === "beta" && !window.confirm(t("测试版会先收到新功能，也可能更不稳定。确定切换到测试版吗？"))) return
     setSwitching(true)
     try {
       await postAction("/api/actions/update-channel", { channel: target })
