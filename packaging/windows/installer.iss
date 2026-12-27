@@ -14,11 +14,14 @@ PrivilegesRequired=lowest
 OutputBaseFilename=PlugScribe-{#AppVersion}-windows-x64
 OutputDir=..\..\build\windows-beta3\installer
 Uninstallable=yes
+SetupIconFile=PlugScribe.ico
+UninstallDisplayIcon={app}\assets\PlugScribe.ico
 [Files]
 Source: "..\..\build\windows-beta3\shell\*"; DestDir: "{app}\shell"; Flags: recursesubdirs ignoreversion
 Source: "..\..\build\windows-beta3\backend\*"; DestDir: "{app}\backend"; Flags: recursesubdirs ignoreversion
 Source: "..\..\third_party\webview2\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall ignoreversion
 Source: "PlugScribe.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\..\assets\tray\windows\*.ico"; DestDir: "{app}\shell\assets\tray"; Flags: ignoreversion
 [InstallDelete]
 ; Frontend assets are content-hashed and change name between builds, and an
 ; upgrade only adds and overwrites files. Without this, every earlier build's

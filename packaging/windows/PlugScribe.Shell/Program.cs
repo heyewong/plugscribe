@@ -29,6 +29,7 @@ internal sealed class ShellForm : Form
     Process? backend; bool closing; int port; string? lastLaunchError;
     readonly System.Windows.Forms.Timer languageTimer = new() { Interval = 1000 };
     ContextMenuStrip? trayMenu; ToolStripMenuItem? trayOpen; ToolStripMenuItem? trayQuit;
+    Icon? trayStateIcon; string trayState = ""; string localTrayState = "";
     bool english;
     string OpenText => english ? "Open Library" : "打开录音库";
     string QuitText => english ? "Quit PlugScribe" : "退出 PlugScribe";
@@ -40,7 +41,12 @@ internal sealed class ShellForm : Form
         Text = "PlugScribe"; Width = 1200; Height = 800; StartPosition = FormStartPosition.CenterScreen;
         var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "PlugScribe.ico");
         if (File.Exists(iconPath)) Icon = new Icon(iconPath);
-        web.Dock = DockStyle.Fill; Controls.Add(web); tray.Icon = Icon ?? SystemIcons.Application; tray.Text = "PlugScribe"; tray.Visible = true;
+        web.Dock = DockStyle.Fill; Controls.Add(web);
+        // The window icon stays the fallback: a missing or unreadable state icon
+        // must never keep the shell from reaching the tray.
+        tray.Icon = Icon ?? SystemIcons.Application; tray.Text = "PlugScribe"; tray.Visible = true;
+        localTrayState = "starting";
+        SetTrayState("starting");
         trayMenu = new ContextMenuStrip();
         trayOpen = new ToolStripMenuItem(OpenText, null, (_, _) => ShowWindow());
         trayQuit = new ToolStripMenuItem(QuitText, null, async (_, _) => await ExitAsync());
@@ -58,6 +64,81 @@ internal sealed class ShellForm : Form
         _ = Task.Run(() => { while (!closing) { if (activation.WaitOne(500) && !closing) BeginInvoke((Action)ShowWindow); } });
     }
     void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    // Tray state icons live in assets\tray next to the shell executable. The
+    // icon instance is owned by this form so it can be disposed when the state
+    // changes; NotifyIcon does not take ownership of the icon it is given.
+    static Icon? LoadTrayIcon(string state)
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "assets", "tray", state + ".ico");
+            return File.Exists(path) ? new Icon(path) : null;
+        }
+        catch { return null; }
+    }
+    string TrayTooltip(string state)
+    {
+        var text = state switch
+        {
+            "starting" => english ? "Starting" : "正在启动",
+            "idle" => english ? "Idle" : "空闲",
+            "processing" => english ? "Processing" : "处理中",
+            "disconnected" => english ? "Disconnected" : "连接中断",
+            "stopped" => english ? "Stopped" : "已停止",
+            "restarting" => english ? "Restarting service" : "正在重启服务",
+            "quitting" => english ? "Quitting" : "正在退出",
+            "startup_failed" => english ? "Startup failed" : "启动失败",
+            "gave_up" => english ? "Stopped (auto-restart gave up)" : "已停止（自动重启已放弃）",
+            _ => "PlugScribe",
+        };
+        // NotifyIcon.Text is capped at 63 characters by the shell.
+        return text.Length <= 63 ? text : text[..63];
+    }
+    // Must run on the UI thread: NotifyIcon and Icon disposal are not
+    // thread safe.
+    void SetTrayState(string state)
+    {
+        if (closing || IsDisposed) return;
+        if (state == trayState) return;
+        var next = LoadTrayIcon(state);
+        if (next is null) return;
+        trayState = state;
+        var previous = trayStateIcon;
+        trayStateIcon = next;
+        tray.Icon = next;
+        previous?.Dispose();
+        tray.Text = TrayTooltip(state);
+    }
+    // Mirrors the macOS menu bar: the service reports whether work is running,
+    // the shell reports its own lifecycle, and the shell lifecycle wins.
+    async Task PollTrayStateAsync()
+    {
+        while (!closing)
+        {
+            var observed = "stopped";
+            if (backend is { HasExited: false })
+            {
+                try
+                {
+                    var response = await http.GetAsync(BaseUrl + "/api/status");
+                    if (!response.IsSuccessStatusCode) observed = "disconnected";
+                    else
+                    {
+                        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+                        var active = 0;
+                        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("summary", out var summary)
+                            && summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty("active", out var value)
+                            && value.TryGetInt32(out var count)) active = count;
+                        observed = active > 0 ? "processing" : "idle";
+                    }
+                }
+                catch { observed = "disconnected"; }
+            }
+            var state = localTrayState.Length > 0 ? localTrayState : observed;
+            OnUi(() => SetTrayState(state));
+            try { await Task.Delay(2000); } catch { break; }
+        }
+    }
     static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
     static string SupportDirectory() { var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlugScribe"); Directory.CreateDirectory(d); return d; }
     static string ConfigPath() => Path.Combine(SupportDirectory(), "config.json");
@@ -131,10 +212,13 @@ internal sealed class ShellForm : Form
             Thread.Sleep(Math.Min(2000 * attempt, 10000));
             if (closing) return;
             if (!LaunchBackend().GetAwaiter().GetResult()) continue;
+            localTrayState = "";
             OnUi(() => { if (!closing) web.Source = new Uri(BaseUrl + "/"); });
             _ = Task.Run(WatchBackend);
             return;
         }
+        localTrayState = "gave_up";
+        OnUi(() => SetTrayState("gave_up"));
     }
     async Task StartAsync()
     {
@@ -144,6 +228,8 @@ internal sealed class ShellForm : Form
                 ? (english ? "The PlugScribe backend did not become ready in time. Check backend\\PlugScribeBackend.exe and the configuration file." : "PlugScribe 后端未能在规定时间内就绪。请检查 backend\\PlugScribeBackend.exe 和配置文件。")
                 : (english ? $"Could not start the PlugScribe backend:\n{lastLaunchError}" : $"无法启动 PlugScribe 后端：\n{lastLaunchError}");
             StopBackend();
+            localTrayState = "startup_failed";
+            SetTrayState("startup_failed");
             MessageBox.Show(detail, "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Shutdown();
             return;
@@ -163,17 +249,23 @@ internal sealed class ShellForm : Form
         }
         catch (Exception error)
         {
+            localTrayState = "startup_failed";
+            SetTrayState("startup_failed");
             MessageBox.Show(english ? $"Could not initialize the built-in browser:\n{error.Message}" : $"无法初始化内置浏览器：\n{error.Message}", "PlugScribe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             StopBackend();
             Shutdown();
             return;
         }
+        localTrayState = "";
+        _ = PollTrayStateAsync();
         _ = Task.Run(WatchBackend);
     }
     void OnClosing(object? sender, FormClosingEventArgs e) { if (closing) return; e.Cancel = true; Hide(); }
     async Task ExitAsync()
     {
         if (closing) return;
+        localTrayState = "quitting";
+        SetTrayState("quitting");
         try
         {
             using var first = await http.PostAsJsonAsync(BaseUrl + "/api/lifecycle/exit", new { confirm = false });
@@ -191,5 +283,5 @@ internal sealed class ShellForm : Form
         if (backend is { HasExited: false }) { if (!backend.WaitForExit(8000)) StopBackend(); }
         Close();
     }
-    protected override void Dispose(bool disposing) { if (disposing) { closing = true; languageTimer.Stop(); languageTimer.Dispose(); trayMenu?.Dispose(); tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { closing = true; languageTimer.Stop(); languageTimer.Dispose(); trayMenu?.Dispose(); trayStateIcon?.Dispose(); tray.Dispose(); web.Dispose(); http.Dispose(); activation.Dispose(); mutex.ReleaseMutex(); mutex.Dispose(); } base.Dispose(disposing); }
 }

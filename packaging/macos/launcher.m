@@ -7,6 +7,7 @@
 @property(nonatomic,strong) NSStatusItem *statusItem;
 @property(nonatomic,strong) NSMenuItem *statusLine;
 @property(nonatomic,copy) NSString *statusKey;
+@property(nonatomic,copy) NSString *statusImageKey;
 @property(nonatomic,copy) NSString *menuLanguage;
 @property(nonatomic,strong) NSTimer *languageTimer;
 @property(nonatomic,strong) NSTask *task;
@@ -57,8 +58,61 @@
     return [self localized:@"状态：正在启动" english:@"Status: Starting"];
 }
 - (void)applyStatusKey:(NSString *)key {
+    if (!key) return;
+    if (self.statusKey && [self.statusKey isEqualToString:key]) {
+        [self refreshStatusImage];
+        return;
+    }
     self.statusKey = key;
     if (self.statusLine) self.statusLine.title = [self statusTextForKey:key];
+    [self refreshStatusImage];
+}
+// The icon lives on the status item, while the first state is recorded before
+// that item exists. The image is therefore refreshed on its own so the menu
+// bar always shows the icon for the current state.
+- (void)refreshStatusImage {
+    if (!self.statusItem || !self.statusKey) return;
+    if (self.statusImageKey && [self.statusImageKey isEqualToString:self.statusKey] && self.statusItem.button.image) return;
+    self.statusItem.button.image = [self templateImageForKey:self.statusKey];
+    self.statusImageKey = self.statusKey;
+}
+// The brand library ships one template PNG per state and per scale: 18px for
+// 1x displays and 36px for 2x (Retina). Every frame is pure black plus an
+// alpha channel, so template=YES lets macOS recolour it for light and dark
+// menu bars instead of baking a colour into the icon.
+- (NSImage *)templateImageForKey:(NSString *)key {
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSString *oneX = [bundle pathForResource:[key stringByAppendingString:@"-18"] ofType:@"png" inDirectory:@"PlugScribeTray"];
+    NSString *twoX = [bundle pathForResource:[key stringByAppendingString:@"-36"] ofType:@"png" inDirectory:@"PlugScribeTray"];
+    NSMutableArray<NSBitmapImageRep *> *reps = [NSMutableArray array];
+    if (oneX) {
+        NSData *data = [NSData dataWithContentsOfFile:oneX];
+        NSBitmapImageRep *rep = data ? [[NSBitmapImageRep alloc] initWithData:data] : nil;
+        if (rep) { [rep setSize:NSMakeSize(18, 18)]; [reps addObject:rep]; }
+    }
+    if (twoX) {
+        NSData *data = [NSData dataWithContentsOfFile:twoX];
+        NSBitmapImageRep *rep = data ? [[NSBitmapImageRep alloc] initWithData:data] : nil;
+        if (rep) { [rep setSize:NSMakeSize(18, 18)]; [reps addObject:rep]; }
+    }
+    if (reps.count > 0) {
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(18, 18)];
+        for (NSBitmapImageRep *rep in reps) [image addRepresentation:rep];
+        [image setTemplate:YES];
+        return image;
+    }
+    NSString *fallbackPath = [bundle pathForResource:@"PlugScribeMenu" ofType:@"png"];
+    if (fallbackPath) {
+        NSImage *fallback = [[NSImage alloc] initWithContentsOfFile:fallbackPath];
+        if (fallback) {
+            [fallback setSize:NSMakeSize(18, 18)];
+            [fallback setTemplate:YES];
+            return fallback;
+        }
+    }
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"PlugScribe"];
+    [symbol setTemplate:YES];
+    return symbol;
 }
 - (void)applyMenuLanguage {
     self.menuLanguage = [self uiLanguage] ?: @"zh-CN";
@@ -95,14 +149,8 @@
     self.statusItem.menu = status;
 }
 - (void)buildMenus {
-    [self applyStatusKey:@"starting"];
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    NSString *iconPath = [[NSBundle mainBundle] pathForResource:@"PlugScribeMenu" ofType:@"png"];
-    NSImage *statusIcon = iconPath ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
-    if (!statusIcon) statusIcon = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"PlugScribe"];
-    statusIcon.size = NSMakeSize(18, 18);
-    statusIcon.template = YES;
-    self.statusItem.button.image = statusIcon;
+    [self applyStatusKey:self.statusKey ?: @"starting"];
     [self applyMenuLanguage];
 }
 - (void)startLanguageWatch {

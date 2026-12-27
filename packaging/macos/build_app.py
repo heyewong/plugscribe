@@ -24,8 +24,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+PACKAGING_DIR = Path(__file__).resolve().parent
+if str(PACKAGING_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGING_DIR))
 
 from plugscribe import versioning  # noqa: E402
+from tray_icons import TRAY_ICON_SIZES, TRAY_STATES  # noqa: E402
 
 DEFAULT_OUTPUT = ROOT / "build" / "macos"
 APP_NAME = "PlugScribe.app"
@@ -122,21 +126,23 @@ def bundle_local_runtime(resources: Path, runtime_source: Path | None) -> None:
 
 
 def build_icon(resources: Path) -> None:
-    source = ROOT / "assets" / "PlugScribe-app-icon.svg"
+    source = ROOT / "assets" / "PlugScribe-app-icon-macos.svg"
     menu_source = ROOT / "assets" / "PlugScribe-menu-icon.svg"
+    iconset_source = ROOT / "assets" / "PlugScribe.iconset"
     if not source.is_file():
         raise SystemExit(f"缺少应用图标源文件：{source}")
     if not menu_source.is_file():
         raise SystemExit(f"缺少菜单栏图标源文件：{menu_source}")
+    if not iconset_source.is_dir():
+        raise SystemExit(f"缺少应用图标 iconset：{iconset_source}")
     rsvg = command("rsvg-convert")
     run([rsvg, "-w", "36", "-h", "36", "-o", str(resources / "PlugScribeMenu.png"), str(menu_source)])
     iconutil = command("iconutil")
+    # The brand library ships the approved iconset, including the 16px frame
+    # whose tightened spacing a scaled render of the master cannot reproduce.
+    # Copy it verbatim so the bundle carries exactly the reviewed artwork.
     iconset = resources / "PlugScribe.iconset"
-    iconset.mkdir(parents=True)
-    for size in (16, 32, 128, 256, 512):
-        run([rsvg, "-w", str(size), "-h", str(size), "-o", str(iconset / f"icon_{size}x{size}.png"), str(source)])
-        doubled = size * 2
-        run([rsvg, "-w", str(doubled), "-h", str(doubled), "-o", str(iconset / f"icon_{size}x{size}@2x.png"), str(source)])
+    shutil.copytree(iconset_source, iconset)
     # iconutil is the native path on a full macOS developer installation.
     # Some Command Line Tools images ship an iconutil that is present but
     # cannot consume iconsets; the PNG-backed ICNS container below keeps the
@@ -149,6 +155,20 @@ def build_icon(resources: Path) -> None:
         _write_icns_from_pngs(iconset, output)
     finally:
         shutil.rmtree(iconset, ignore_errors=True)
+
+
+def build_tray_icons(resources: Path) -> None:
+    """Copy the menu bar state icons into the application bundle."""
+    source = ROOT / "assets" / "tray" / "macos"
+    target = resources / "PlugScribeTray"
+    target.mkdir(parents=True, exist_ok=True)
+    for state in TRAY_STATES:
+        for size in TRAY_ICON_SIZES:
+            name = f"{state}-{size}.png"
+            icon = source / name
+            if not icon.is_file():
+                raise SystemExit(f"缺少菜单栏状态图标：{icon}")
+            shutil.copy2(icon, target / name)
 
 
 def _write_icns_from_pngs(iconset: Path, output: Path) -> None:
@@ -394,6 +414,7 @@ def build(output: Path, *, framework: Path | None, skip_dmg: bool, version: str 
     copy_source_package(resources)
     bundle_local_runtime(resources, local_runtime)
     build_icon(resources)
+    build_tray_icons(resources)
     python_binary = bundle_framework(contents, framework_source)
     write_mcp_launcher(resources)
     write_info(contents, version, architecture)

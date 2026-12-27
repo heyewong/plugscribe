@@ -24,6 +24,12 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGING_DIR = Path(__file__).resolve().parent
+if str(PACKAGING_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGING_DIR))
+
+from tray_icons import TRAY_ICON_SIZES, TRAY_STATES  # noqa: E402
+
 REQUIRED_EXTERNAL_TOOLS = ("ffmpeg", "ffprobe", "whisper-cli")
 REQUIRED_BUNDLED_TOOLS = ("ffmpeg", "ffprobe", "whisper-cli")
 FORBIDDEN_NAMES = {"config.json", "my_config.json"}
@@ -62,6 +68,21 @@ def application_source_files(app: Path) -> list[str]:
     if not source_root.is_dir():
         return []
     return sorted(str(path.relative_to(app)) for path in source_root.rglob("*.py") if path.is_file())
+
+
+def missing_brand_icons(app: Path) -> list[str]:
+    """Return the brand resources the bundle must ship for Dock and menu bar."""
+    resources = app / "Contents/Resources"
+    missing: list[str] = []
+    for name in ("PlugScribe.icns", "PlugScribeMenu.png"):
+        if not (resources / name).is_file():
+            missing.append(str(Path("Contents") / "Resources" / name))
+    for state in TRAY_STATES:
+        for size in TRAY_ICON_SIZES:
+            name = f"{state}-{size}.png"
+            if not (resources / "PlugScribeTray" / name).is_file():
+                missing.append(str(Path("Contents") / "Resources" / "PlugScribeTray" / name))
+    return missing
 
 
 def bundled_runtime_files(app: Path) -> list[str]:
@@ -172,9 +193,10 @@ def audit(app: Path, dmg: Path | None = None, *, verify_dmg: bool = False, archi
     executable = app / "Contents/MacOS/PlugScribe"
     if not executable.is_file():
         errors.append("缺少原生启动入口 Contents/MacOS/PlugScribe")
-    icon = app / "Contents/Resources/PlugScribe.icns"
-    if not icon.is_file():
-        errors.append("缺少 PlugScribe.icns")
+    missing_icons = missing_brand_icons(app)
+    checks["missing_brand_icons"] = missing_icons
+    if missing_icons:
+        errors.append("应用包缺少图标资源：" + ", ".join(missing_icons[:5]))
 
     forbidden = forbidden_bundle_files(app)
     checks["forbidden_files"] = forbidden

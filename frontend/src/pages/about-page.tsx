@@ -129,7 +129,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
       <div className="mx-auto max-w-2xl space-y-8">
         <section className="space-y-4">
           <div className="flex items-center gap-4">
-            <div className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground"><BrandMark className="size-8" /></div>
+            <BrandMark className="size-14 shrink-0" />
             <div><h2 className="text-2xl font-semibold tracking-tight">PlugScribe</h2><p className="mt-1 text-sm text-muted-foreground">{t("当前版本 {version}", { version: snapshot.runtime?.release_version || t("未获取") })}</p></div>
           </div>
           <p className="text-base leading-7">{t("让普通 USB 录音设备，变成你的 AI 录音卡。")}</p>

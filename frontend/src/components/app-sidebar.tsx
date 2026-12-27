@@ -51,8 +51,8 @@ export function AppSidebar({ snapshot, filter, selectedDevice, onFilter, onDevic
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="px-3 py-3">
         <button className="flex h-10 items-center gap-2.5 rounded-lg px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring" onClick={() => chooseFilter("all")}>
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-            <BrandMark />
+          <span className="grid size-8 shrink-0 place-items-center">
+            <BrandMark className="size-8" />
           </span>
           <span className="truncate text-[15px] font-semibold tracking-[-0.02em] group-data-[collapsible=icon]:hidden">PlugScribe</span>
         </button>

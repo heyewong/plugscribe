@@ -5,10 +5,6 @@
       <stop offset="0.55" stop-color="#0d1728"/>
       <stop offset="1" stop-color="#111d31"/>
     </linearGradient>
-    <linearGradient id="icon" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3865e8"/>
-      <stop offset="1" stop-color="#2446ac"/>
-    </linearGradient>
     <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
     </pattern>
@@ -31,14 +27,16 @@
   <rect width="1280" height="640" fill="url(#bg)"/>
   <rect width="1280" height="640" fill="url(#grid)"/>
 
-  <g transform="translate(64 54) scale(0.09375)">
-    <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#icon)"/>
-    <g transform="translate(128 128) scale(32)" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M7.25 3.75v4.5M11.25 3.75v4.5"/>
-      <path d="M5.25 8.25h8v1.5a4 4 0 0 1-4 4 4 4 0 0 1-4-4v-1.5Z"/>
-      <path d="M9.25 13.75v3.5c0 1.1.9 2 2 2h1.25"/>
-      <path d="M14.25 17.25c.7-1.35 1.55-2.05 2.55-2.05 1.15 0 1.7 1.3 2.95 1.3"/>
-      <path d="M14.25 20.25c.7-1.35 1.55-2.05 2.55-2.05 1.15 0 1.7 1.3 2.95 1.3"/>
+  <g transform="translate(67 57) scale(0.9)">
+    <rect width="100" height="100" rx="24" fill="#3865e8"/>
+    <path d="M25 22Q25 14 33 14H67Q75 14 75 22ZM18 34Q18 26 26 26H74Q82 26 82 34Z" fill="#ffffff"/>
+    <rect x="11" y="38" width="78" height="48" rx="10" fill="#ffffff"/>
+    <g fill="#3865e8">
+      <rect x="25" y="57.2" width="6" height="9.6" rx="3"/>
+      <rect x="36" y="46" width="6" height="32" rx="3"/>
+      <rect x="47" y="50.8" width="6" height="22.4" rx="3"/>
+      <rect x="58" y="54" width="6" height="16" rx="3"/>
+      <rect x="69" y="57.2" width="6" height="9.6" rx="3"/>
     </g>
   </g>
   <text x="180" y="112" class="sans ink" font-size="46" font-weight="900" letter-spacing="0.2">PlugScribe</text>

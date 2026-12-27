@@ -30,6 +30,18 @@ from .util import iter_files, source_metadata
 
 
 STATIC_DIR = Path(__file__).with_name("static")
+# Brand assets served from the root of the built frontend. This is an explicit
+# allow list rather than a mapping of whatever happens to sit in the build
+# output, and the content types are pinned because WebView2 refuses an SVG
+# served with a generic type.
+ROOT_STATIC_ASSETS = {
+    "/favicon.ico": "image/x-icon",
+    "/favicon.svg": "image/svg+xml",
+    "/apple-touch-icon.png": "image/png",
+    "/PlugScribe-180.png": "image/png",
+    "/PlugScribe-192.png": "image/png",
+    "/PlugScribe-512.png": "image/png",
+}
 
 
 STAGE_LABELS = {
@@ -682,6 +694,13 @@ def make_handler(service: Any):
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             path = unquote(parsed.path)
+            if path in ROOT_STATIC_ASSETS:
+                asset = _static_file(path)
+                if asset is None:
+                    self._send("Not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+                else:
+                    self._send(asset[0], ROOT_STATIC_ASSETS[path])
+                return
             if path.startswith("/assets/"):
                 asset = _static_file(path)
                 if asset is None:
@@ -828,6 +847,7 @@ def make_handler(service: Any):
                 return
             if path == "/api/runtime":
                 self._json(service.runtime())
+                return
             if path == "/api/update":
                 self._json(service.update_status())
                 return
