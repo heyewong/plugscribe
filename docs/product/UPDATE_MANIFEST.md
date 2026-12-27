@@ -2,9 +2,13 @@
 
 PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范地址是：
 
-- 可变：`https://release.0ma.ai/plugscribe/<channel>/latest.json`
-- 不可变：`https://release.0ma.ai/plugscribe/<channel>/v<release>/release.json`
-- 安装包：`https://release.0ma.ai/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>`
+- 可变清单（核心路由）：`https://release.0ma.ai/meta/plugscribe/<channel>/desktop/latest.json`
+- 不可变清单（核心路由）：`https://release.0ma.ai/meta/plugscribe/<channel>/desktop/v<release>/release.json`
+- 安装包（核心数据面）：`https://release.0ma.ai/artifacts/plugscribe/desktop/<platform>/v<release>/<sha256>/<filename>`
+
+历史客户端使用的 `/plugscribe/<channel>/latest.json`、`/plugscribe/<channel>/v<release>/release.json`
+与 `/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>` 由网关兼容层继续提供，已有清单
+和对象不需要改写；新版本清单统一生成 `/artifacts/...` 地址。
 
 `<channel>` 当前为 `stable` 或 `beta`；未来新增 `alpha` / `dev` 时沿用同一路径规则，
 不需要改客户端路由。`stable` 的 `release` 必须是 `X.Y.Z`，其他通道必须是
@@ -24,14 +28,14 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
   "desktop": {
     "darwin-arm64": {
       "filename": "PlugScribe-1.1.0-macos-arm64.dmg",
-      "url": "https://release.0ma.ai/dl/plugscribe/stable/v1.1.0/<sha256>/PlugScribe-1.1.0-macos-arm64.dmg",
+      "url": "https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v1.1.0/<sha256>/PlugScribe-1.1.0-macos-arm64.dmg",
       "size": 50055705,
       "sha256": "60374d82…"
     },
     "darwin-x86_64": { "…": "…" },
     "windows-x64": {
       "filename": "PlugScribe-1.1.0-windows-x64.exe",
-      "url": "https://release.0ma.ai/dl/plugscribe/stable/v1.1.0/<sha256>/PlugScribe-1.1.0-windows-x64.exe",
+      "url": "https://release.0ma.ai/artifacts/plugscribe/desktop/windows-x64/v1.1.0/<sha256>/PlugScribe-1.1.0-windows-x64.exe",
       "size": 334142805,
       "sha256": "9abae709…"
     }
@@ -47,7 +51,9 @@ PlugScribe 的机器可读下载入口由 `0ma-release` 控制面提供，规范
 - `published_at` 必须是 `YYYY-MM-DDTHH:MM:SSZ`（UTC，秒级，无时区偏移、无小数秒）。
 - `desktop` 的键只允许 `darwin-arm64` / `darwin-x86_64`（`.dmg`）与 `windows-x64`（`.exe`）；每项恰好是 `filename` / `url` / `size` / `sha256`。
 - 安装包文件名统一为 `PlugScribe-<release>-<platform>.<ext>`，版本前不加 `v`。
-- `url` 用内容寻址形式 `…/v<release>/<sha256>/<filename>`；不带 sha256 段的旧形式只在安装包小于 300 MB 时被接受，大于 300 MB 的必须用内容寻址形式。
+- 新清单的 `url` 使用内容寻址的 `/artifacts/plugscribe/desktop/<platform>/v<release>/<sha256>/<filename>`；
+  历史 `/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>` 形式继续被校验器接受，
+  不带 sha256 段的旧形式只在安装包小于 300 MB 时被接受，大于 300 MB 的必须用内容寻址形式。
 - 通道不发布源码归档。
 
 ## 产出方式
@@ -67,7 +73,7 @@ python packaging/update/update_manifest.py render \
 python packaging/update/update_manifest.py validate release.json --channel stable
 ```
 
-`published_at` 默认取当前 UTC 秒。生成的清单必须与 `0ma-release/public/plugscribe/<channel>/` 下的现有文件同构。
+`published_at` 默认取当前 UTC 秒。生成的清单必须与 `0ma-release/manifests/plugscribe/<channel>/` 下的现有文件同构。
 
 ## CI 与发布步骤
 
@@ -146,24 +152,27 @@ Woodpecker 的 workflow 名取自 `.woodpecker/` 下的文件名。三个 workfl
 不重新构建。GitHub Release 先以 draft 建立、上传并校验完 4 个资产后才 publish；上传后逐项核对
 两份资产清单，任一远端缺失或大小不符都不得进入控制面 promote。
 
-GitHub Release 仅用于人工下载与归档，不参与客户端更新；应用内更新仍只读
-`release.0ma.ai/plugscribe/<channel>/latest.json`。
+GitHub Release 继续作为人工下载与同字节备份镜像保留，不参与应用内更新；应用内更新只读取
+`release.0ma.ai` 的签名清单。
 
 ## 交给控制面
 
-`0ma-release` 的发布器从它自己的 `public/plugscribe/stable/` 与
-`public/plugscribe/beta/` 读取清单，然后：
+`0ma-release` 的发布器从它自己的 `manifests/plugscribe/stable/` 与
+`manifests/plugscribe/beta/` 读取 reviewed 清单，然后：
 
 1. 校验清单；
-2. 读取本仓库 Forgejo Release `v<release>`，要求**其资产集合恰好等于清单里的 filename 集合**（多一个或少一个都会失败）；
+2. 读取本仓库 Forgejo Release `v<release>`，要求其资产集合恰好等于清单里的 filename 集合加上
+   `SHA256SUMS.txt`（多一个或少一个都会失败）；
 3. 逐一下载并核对 `size` 与 `sha256`；
-4. 把安装包上传到 R2 键 `dl/plugscribe/<channel>/v<release>/<sha256>/<filename>`，写对应通道的
-   `plugscribe/<channel>/<release>/release.json` 与 `plugscribe/<channel>/latest.json`，再部署 Pages。
+4. 把安装包写入 R2 键 `artifacts/plugscribe/desktop/<platform>/v<release>/<sha256>/<filename>`
+   （历史 `/dl/plugscribe/...` 清单继续映射到对应的 `dl/plugscribe/...` 键），写对应通道的
+   `meta/plugscribe/<channel>/desktop/v<release>/release.json` 与
+   `meta/plugscribe/<channel>/desktop/latest.json`，再部署 Pages。
 
 所以落地一个版本的步骤是：先按「产物镜像（双远端）」把 Forgejo 与 GitHub 两个 Release
 补齐并核对一致；然后把本次 `release.json` 放进 `0ma-release` 的
-`public/plugscribe/<channel>/v<release>/release.json`，把同内容（可额外带公告）
-更新到对应通道的 `latest.json`，再走控制面的发布（preview → production）。
+`manifests/plugscribe/<channel>/v<release>/release.json`，把同内容（可额外带公告）
+更新到对应通道的 `latest.json`，再走控制面的 Candidate → Promote。
 **这一步不改本仓库的 CI**：Forgejo Release 仍是构建记录，公开页面只提供控制面
 产出的清单与安装包。stable 与 beta 的 `latest.json` 相互独立，不能互相覆盖。
 
@@ -190,7 +199,8 @@ python packaging/update/sign_manifest.py verify --public-key <hex> --manifest re
 1. 读取本地 `update_channel`；缺省时按已安装版本推断：含 prerelease 为 `beta`，否则为 `stable`。
 2. 按通道链取候选 feed：`stable → [stable]`，`beta → [stable, beta]`，
    未来 `alpha → [stable, beta, alpha]`。每个 feed 独立读取
-   `https://release.0ma.ai/plugscribe/<channel>/latest.json`，按平台
+   `https://release.0ma.ai/meta/plugscribe/<channel>/desktop/latest.json`（旧版客户端仍读取
+   `/plugscribe/<channel>/latest.json`，由网关兼容层映射到同一份字节），按平台
    （macOS Apple Silicon / Intel、Windows x64）取条目。
 3. 每个 feed 校验签名和 `channel` 字段：`invalid` 只淘汰该 feed；
    `verified` / `absent` 继续（后者不满足自动安装条件）。清单声明的通道与

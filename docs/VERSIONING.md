@@ -33,7 +33,8 @@ tag 的预发布标识同时决定更新通道：
 | `v1.1.0-alpha.1` | alpha（未来） | 内部预览 |
 | `v1.1.0-dev.1` | dev（未来） | 开发构建 |
 
-清单路径为 `/plugscribe/<channel>/...`。客户端的通道链按稳定度排列：
+清单路径为 `/meta/plugscribe/<channel>/desktop/latest.json`（旧客户端使用的
+`/plugscribe/<channel>/...` 兼容别名继续保留）。客户端的通道链按稳定度排列：
 `stable` 只读 stable；`beta` 读 stable + beta；未来 `alpha` 读
 stable + beta + alpha。候选版本必须严格高于当前版本，按 SemVer 优先级取最高者。
 

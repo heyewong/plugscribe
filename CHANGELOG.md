@@ -2,6 +2,19 @@
 
 本项目遵循 [SemVer 2.0](docs/VERSIONING.md)。安装包版本以 Git tag 为准；`pyproject.toml` 中的版本只是开发基线。
 
+## 0.2.0-beta.2 — 2026-12-27
+
+### Changed
+
+- 更新检查切换到新的发布控制面路径 `/meta/plugscribe/<channel>/desktop/latest.json`，安装包改走
+  `/artifacts/plugscribe/desktop/<platform>/v<release>/<sha256>/<filename>` 内容寻址地址；旧版客户端
+  使用的 `/plugscribe/<channel>/latest.json` 与历史安装包地址继续兼容。
+- GitHub Release 继续保留同字节安装包与 `SHA256SUMS.txt`，作为人工下载与备用镜像。
+
+### Fixed
+
+- 修复在关于页切换更新通道后未能立即生效的问题。
+
 ## 0.2.0-beta.1 — 2026-12-23
 
 ### Added

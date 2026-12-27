@@ -2,9 +2,12 @@
 """Build and validate a PlugScribe stable/beta release manifest.
 
 The manifest is the machine-readable feed the self-hosted download entry serves
-at ``https://release.0ma.ai/plugscribe/<channel>/latest.json`` (and the
-immutable ``/plugscribe/<channel>/v<release>/release.json``). The public contract lives in the
-``0ma-release`` control-plane repo (``docs/contracts/plugscribe-beta-manifest.md``,
+at ``https://release.0ma.ai/meta/plugscribe/<channel>/desktop/latest.json``
+(and the immutable
+``/meta/plugscribe/<channel>/desktop/v<release>/release.json``). The legacy
+``/plugscribe/<channel>/...`` routes remain available through the edge adapter.
+The public contract lives in the ``0ma-release`` control-plane repo
+(``docs/contracts/plugscribe-beta-manifest.md``,
 ``scripts/validate_plugscribe_manifest.py``); this module reproduces those rules
 so a release fails locally instead of at publish time.
 
@@ -18,10 +21,12 @@ Contract (installer-only):
 - ``published_at`` in ``YYYY-MM-DDTHH:MM:SSZ`` (UTC, seconds, no offset);
 - ``desktop`` maps ``darwin-arm64`` / ``darwin-x86_64`` (``.dmg``) and
   ``windows-x64`` (``.exe``) to ``{filename, url, size, sha256}``;
-- each ``url`` is the content-addressed
-  ``https://release.0ma.ai/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>``;
-  a legacy URL without the digest segment is only accepted for payloads under
-  300 MB (larger installers must be content-addressed).
+- each new ``url`` is the content-addressed
+  ``https://release.0ma.ai/artifacts/plugscribe/desktop/<platform>/v<release>/<sha256>/<filename>``;
+  legacy manifests using
+  ``https://release.0ma.ai/dl/plugscribe/<channel>/v<release>/<sha256>/<filename>``
+  remain valid, and a legacy URL without the digest segment is only accepted
+  for payloads under 300 MB (larger installers must be content-addressed).
 
 Channels publish no source archive. All three desktop platforms are bound to
 the same release, so the manifest is assembled once the release carries every
@@ -70,7 +75,11 @@ def release_re(channel: str) -> re.Pattern[str]:
     return re.compile(rf"^{core}-{re.escape(channel)}\.\d+$")
 
 
-def content_addressed_url(channel: str, release: str, digest: str, filename: str) -> str:
+def content_addressed_url(platform: str, release: str, digest: str, filename: str) -> str:
+    return f"{PUBLIC_BASE}/artifacts/plugscribe/desktop/{platform}/v{release}/{digest}/{filename}"
+
+
+def legacy_content_addressed_url(channel: str, release: str, digest: str, filename: str) -> str:
     return f"{PUBLIC_BASE}/dl/plugscribe/{channel}/v{release}/{digest}/{filename}"
 
 
@@ -96,7 +105,7 @@ def build_manifest(
         digest = sha256_file(path)
         entries[platform] = {
             "filename": path.name,
-            "url": content_addressed_url(channel, release, digest, path.name),
+            "url": content_addressed_url(platform, release, digest, path.name),
             "size": path.stat().st_size,
             "sha256": digest,
         }
@@ -112,8 +121,18 @@ def build_manifest(
     return manifest
 
 
-def _allowed_urls(channel: str, release: str, filename: str, digest: str, size: int) -> set[str]:
-    allowed = {content_addressed_url(channel, release, digest, filename)}
+def _allowed_urls(
+    channel: str,
+    release: str,
+    platform: str,
+    filename: str,
+    digest: str,
+    size: int,
+) -> set[str]:
+    allowed = {
+        content_addressed_url(platform, release, digest, filename),
+        legacy_content_addressed_url(channel, release, digest, filename),
+    }
     if size <= CONTENT_ADDRESSED_MIN_BYTES:
         allowed.add(legacy_url(channel, release, filename))
     return allowed
@@ -148,7 +167,7 @@ def validate(manifest: Any, *, channel: str = DEFAULT_CHANNEL) -> None:
         digest = artifact["sha256"]
         if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
             raise ManifestError(f"invalid {platform} installer digest")
-        if artifact["url"] not in _allowed_urls(channel, release, filename, digest, size):
+        if artifact["url"] not in _allowed_urls(channel, release, platform, filename, digest, size):
             raise ManifestError(f"invalid {platform} installer URL")
 
 

@@ -85,7 +85,7 @@ def routed_opener(payloads: dict[str, bytes], *, failing: set[str] | None = None
     def _open(request, timeout=None):  # noqa: ARG001
         url = request.full_url
         for channel, payload in payloads.items():
-            if f"/{channel}/latest.json" in url:
+            if f"/{channel}/desktop/latest.json" in url or f"/{channel}/latest.json" in url:
                 if channel in missing:
                     raise HTTPError(url, 404, "Not Found", None, None)
                 if channel in failing:
@@ -179,6 +179,29 @@ class MultiFeedTests(unittest.TestCase):
         self.assertEqual(status["state"], "available")
         self.assertEqual(status["feed"], "beta")
 
+    def test_default_feeds_use_canonical_meta_route(self):
+        seen: list[str] = []
+
+        def _opener(request, timeout=None):  # noqa: ARG001
+            seen.append(request.full_url)
+            raise OSError("offline")
+
+        checker = UpdateChecker(
+            lambda: "1.1.0-beta.1",
+            channel_provider=lambda: "beta",
+            opener=_opener,
+            platform_key=lambda: "darwin-arm64",
+        )
+        checker.status(force=True)
+        self.assertEqual(
+            seen,
+            [
+                "https://release.0ma.ai/meta/plugscribe/stable/desktop/latest.json",
+                "https://release.0ma.ai/meta/plugscribe/beta/desktop/latest.json",
+            ],
+        )
+        self.assertEqual(MANIFEST_URL, "https://release.0ma.ai/meta/plugscribe/beta/desktop/latest.json")
+
 
 class VersionTests(unittest.TestCase):
     def test_parse_and_compare(self):
@@ -243,6 +266,19 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(status["latest"], "0.1.0-beta.7")
         self.assertEqual(status["current"], "0.1.0-beta.6")
         self.assertIn("release.0ma.ai", status["download_url"])
+
+    def test_artifact_download_url_is_preserved(self):
+        payload = json.loads(manifest_bytes())
+        payload["desktop"]["darwin-arm64"]["url"] = (
+            "https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/"
+            "v0.1.0-beta.7/" + "a" * 64 + "/a.dmg"
+        )
+        status = self.checker(
+            "0.1.0-beta.6",
+            payload=json.dumps(payload).encode(),
+        ).status(force=True)
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["download_url"], payload["desktop"]["darwin-arm64"]["url"])
 
     def test_same_or_older_release_reports_up_to_date(self):
         self.assertEqual(self.checker("0.1.0-beta.7").status(force=True)["state"], "up_to_date")

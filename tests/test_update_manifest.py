@@ -45,7 +45,8 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(entry["size"], 3)
             self.assertEqual(
                 entry["url"],
-                f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{UPDATE.sha256_file(arm)}/{arm.name}",
+                f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v{RELEASE}/"
+                f"{UPDATE.sha256_file(arm)}/{arm.name}",
             )
             UPDATE.validate(manifest)
 
@@ -65,7 +66,10 @@ class BuildTests(unittest.TestCase):
             )
             self.assertEqual(manifest["channel"], "stable")
             self.assertEqual(manifest["release"], "1.1.0")
-            self.assertIn("/plugscribe/stable/v1.1.0/", manifest["desktop"]["darwin-arm64"]["url"])
+            self.assertIn(
+                "/artifacts/plugscribe/desktop/darwin-arm64/v1.1.0/",
+                manifest["desktop"]["darwin-arm64"]["url"],
+            )
             UPDATE.validate(manifest, channel="stable")
             with self.assertRaises(UPDATE.ManifestError):
                 UPDATE.validate(manifest, channel="beta")
@@ -90,7 +94,10 @@ class ValidateTests(unittest.TestCase):
             "desktop": {
                 "darwin-arm64": {
                     "filename": "PlugScribe-unsigned-arm64.dmg",
-                    "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
+                    "url": (
+                        f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/"
+                        f"v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg"
+                    ),
                     "size": 10,
                     "sha256": digest,
                 }
@@ -124,7 +131,10 @@ class ValidateTests(unittest.TestCase):
         base = self.valid()
         base["desktop"]["windows-x64"] = {
             "filename": f"PlugScribe-{RELEASE}-windows-x64.exe",
-            "url": f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-{RELEASE}-windows-x64.exe",
+            "url": (
+                f"https://release.0ma.ai/artifacts/plugscribe/desktop/windows-x64/"
+                f"v{RELEASE}/{digest}/PlugScribe-{RELEASE}-windows-x64.exe"
+            ),
             "size": 5,
             "sha256": digest,
         }
@@ -134,7 +144,10 @@ class ValidateTests(unittest.TestCase):
             manifest = self.valid()
             entry = manifest["desktop"].get(platform) or manifest["desktop"]["darwin-arm64"]
             entry["filename"] = filename
-            entry["url"] = f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{entry['sha256']}/{filename}"
+            entry["url"] = (
+                f"https://release.0ma.ai/artifacts/plugscribe/desktop/{platform}/"
+                f"v{RELEASE}/{entry['sha256']}/{filename}"
+            )
             if platform == "windows-x64":
                 manifest["desktop"]["windows-x64"] = entry
             with self.assertRaises(UPDATE.ManifestError, msg=f"{platform} {filename}"):
@@ -143,16 +156,26 @@ class ValidateTests(unittest.TestCase):
     def test_url_must_match_platform_digest_and_filename(self):
         digest = "a" * 64
         mutations = [
-            f"https://release.0ma.ai/dl/plugscribe/beta/v0.1.0-beta.5/{digest}/PlugScribe-unsigned-arm64.dmg",
-            f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/other.dmg",
-            f"http://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
-            f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/{'c' * 64}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v0.1.0-beta.5/{digest}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v{RELEASE}/{digest}/other.dmg",
+            f"http://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/v{RELEASE}/{'c' * 64}/PlugScribe-unsigned-arm64.dmg",
+            f"https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-x86_64/v{RELEASE}/{digest}/PlugScribe-unsigned-arm64.dmg",
         ]
         for url in mutations:
             manifest = self.valid()
             manifest["desktop"]["darwin-arm64"]["url"] = url
             with self.assertRaises(UPDATE.ManifestError, msg=url):
                 UPDATE.validate(manifest)
+
+    def test_legacy_content_addressed_url_stays_valid(self):
+        manifest = self.valid()
+        entry = manifest["desktop"]["darwin-arm64"]
+        entry["url"] = (
+            f"https://release.0ma.ai/dl/plugscribe/beta/v{RELEASE}/"
+            f"{entry['sha256']}/{entry['filename']}"
+        )
+        UPDATE.validate(manifest)
 
     def test_large_payload_requires_content_addressed_url(self):
         manifest = self.valid()

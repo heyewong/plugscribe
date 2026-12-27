@@ -1,10 +1,12 @@
 """Read the self-hosted PlugScribe release manifests to find a newer build.
 
 The public contract is one mutable manifest per channel under
-``https://release.0ma.ai/plugscribe/<channel>/latest.json``. A client on a
-channel may also install releases from any more stable channel, so a beta
-client promotes itself to a newer stable release without a separate build.
-The manifest, not the client, carries the download URL, size, and SHA-256.
+``https://release.0ma.ai/meta/plugscribe/<channel>/desktop/latest.json``. The
+legacy ``/plugscribe/<channel>/latest.json`` paths remain available for older
+clients through the edge adapter. A client on a channel may also install
+releases from any more stable channel, so a beta client promotes itself to a
+newer stable release without a separate build. The manifest, not the client,
+carries the download URL, size, and SHA-256.
 """
 
 from __future__ import annotations
@@ -23,8 +25,8 @@ from . import channels, versioning
 from .update_signing import verify_manifest
 
 
-MANIFEST_BASE_URL = "https://release.0ma.ai/plugscribe"
-MANIFEST_URL = f"{MANIFEST_BASE_URL}/beta/latest.json"
+MANIFEST_BASE_URL = "https://release.0ma.ai/meta/plugscribe"
+MANIFEST_URL = f"{MANIFEST_BASE_URL}/beta/desktop/latest.json"
 DEFAULT_TTL_SECONDS = 6 * 60 * 60
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
@@ -109,7 +111,7 @@ class UpdateChecker:
         if self.url:
             return ((channel, self.url),)
         return tuple(
-            (name, f"{self.base_url}/{name}/latest.json")
+            (name, f"{self.base_url}/{name}/desktop/latest.json")
             for name in channels.candidates(channel)
         )
 

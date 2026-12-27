@@ -62,6 +62,17 @@ class ValidateEntryTests(unittest.TestCase):
         prepared = validate_installer_entry(entry_for(b"win", filename="PlugScribe-0.1.0-beta.6-windows-x64.exe"))
         self.assertTrue(prepared["filename"].endswith(".exe"))
 
+    def test_content_addressed_artifacts_url_is_accepted(self):
+        digest = "a" * 64
+        prepared = validate_installer_entry(entry_for(
+            b"payload",
+            url=(
+                "https://release.0ma.ai/artifacts/plugscribe/desktop/darwin-arm64/"
+                f"v0.1.0-beta.6/{digest}/PlugScribe-unsigned-arm64.dmg"
+            ),
+        ))
+        self.assertIn("/artifacts/plugscribe/desktop/darwin-arm64/", prepared["url"])
+
     def test_untrusted_entries_are_rejected(self):
         cases = [
             {"filename": "app.bin", "url": "https://release.0ma.ai/x/app.bin", "size": 1, "sha256": "a" * 64},
