@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
-import { AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Download, Layers3, LoaderCircle, PackageOpen, RefreshCw, Sparkles } from "lucide-react"
+import { AlertCircle, ArrowUpRight, Check, CheckCircle2, Download, LoaderCircle, PackageOpen, RefreshCw } from "lucide-react"
 import { BrandMark } from "@/components/brand-mark"
+import { EcosystemCard } from "@/components/ecosystem-card"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { postAction } from "@/lib/api"
@@ -201,34 +202,7 @@ export function AboutPage({ snapshot }: { snapshot: Snapshot }) {
             </div>
           </div>
         </section>
-        <section className="overflow-hidden rounded-2xl border border-indigo-950/10 bg-[#171b35] text-white shadow-[0_12px_36px_-16px_rgba(35,43,93,0.4)]">
-          <a href="https://0ma.ai" className="group relative block overflow-hidden px-6 py-7 outline-none transition-colors hover:bg-white/[0.03] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300 sm:px-8 sm:py-8">
-            <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-24 size-80 rounded-full bg-indigo-500/15 blur-3xl" />
-            <div className="relative flex items-center justify-between">
-              <span className="text-sm font-semibold tracking-tight">0ma.ai <span className="ml-2 font-normal text-white/45">{t("出品")}</span></span>
-              <ArrowUpRight className="size-5 text-white/50 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white" />
-            </div>
-            <div className="relative mt-6 flex items-center justify-between gap-5">
-              <div>
-                <h2 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[30px]">{t("让一人公司")}<br />{t("轻松运行。")}</h2>
-                <p className="mt-4 max-w-[22rem] text-sm leading-6 text-indigo-100/70">{t("让一个人也能拥有")}<br className="sm:hidden" />{t("过去需要团队才能获得的能力。")}</p>
-                <span className="mt-6 inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-[#171b35] shadow-sm transition-colors group-hover:bg-indigo-50">{t("探索 0ma.ai")}<ArrowRight className="size-4 transition-transform group-hover:translate-x-1" /></span>
-              </div>
-              <div aria-hidden="true" className="relative hidden h-36 w-36 shrink-0 min-[480px]:block">
-                <div className="absolute left-1 top-8 grid size-24 -rotate-12 place-items-center rounded-2xl border border-white/10 bg-indigo-400/10" />
-                <div className="absolute left-5 top-4 grid size-24 rotate-6 place-items-center rounded-2xl border border-white/15 bg-indigo-300/10" />
-                <div className="absolute left-9 top-0 grid size-24 place-items-center rounded-2xl border border-indigo-200/25 bg-gradient-to-br from-indigo-300/25 to-indigo-500/10 shadow-xl"><Layers3 className="size-10 text-indigo-200" strokeWidth={1.25} /></div>
-                <div className="absolute bottom-4 right-1 grid size-9 place-items-center rounded-xl border border-white/20 bg-[#343b68]"><Sparkles className="size-4 text-indigo-100" /></div>
-              </div>
-            </div>
-          </a>
-          <a href="https://0ma.ai/club" className="group flex items-center gap-3 border-t border-white/10 bg-white/[0.035] px-6 py-4 outline-none transition-colors hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300 sm:px-8">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-amber-200/15 bg-amber-200/10"><Sparkles className="size-4 text-amber-200" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{t("0 人公司俱乐部")}</span><span className="mt-1 block text-xs leading-5 text-white/55">{t("能力包 · 工作流 · 答疑")}</span></span>
-            <span className="hidden text-xs text-white/60 sm:block">{t("了解会员")}</span>
-            <ArrowUpRight className="size-4 shrink-0 text-white/60 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white" />
-          </a>
-        </section>
+        <EcosystemCard />
       </div>
     </main>
   </>
